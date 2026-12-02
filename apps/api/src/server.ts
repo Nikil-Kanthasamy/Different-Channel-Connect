@@ -35,16 +35,6 @@ app.post("/api/v1/channels/webhook/unipile", express.raw({ type: "application/js
 });
 app.use(express.json({ limit: "1mb" }));
 
-app.use((error: unknown, _request: express.Request, response: express.Response, next: express.NextFunction) => {
-  if (response.headersSent) {
-    next(error);
-    return;
-  }
-  console.error("Unhandled API error", error);
-  response.status(500).json({ error: "Internal server error" });
-});
-
-
 app.get("/health", async (_request, response) => {
   try {
     await prisma.$queryRawUnsafe("SELECT 1");
@@ -247,6 +237,15 @@ app.post("/api/v1/providers/account-capacity/check", requireAuth, async (request
     configuredMaximum: maximum,
   });
   response.json(decision);
+});
+
+app.use((error: unknown, _request: express.Request, response: express.Response, next: express.NextFunction) => {
+  if (response.headersSent) {
+    next(error);
+    return;
+  }
+  console.error("Unhandled API error", error);
+  response.status(500).json({ error: "Internal server error" });
 });
 
 const server = app.listen(port, () => {
