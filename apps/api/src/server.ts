@@ -1,4 +1,5 @@
 import "dotenv/config";
+import "express-async-errors";
 import cors from "cors";
 import express from "express";
 import helmet from "helmet";
@@ -152,6 +153,15 @@ app.post("/api/v1/agents", requireAuth, async (request, response) => {
     select: { id: true, name: true, createdAt: true },
   });
   response.status(201).json({ agent });
+});
+
+app.use((error: unknown, _request: express.Request, response: express.Response, next: express.NextFunction) => {
+  if (response.headersSent) {
+    next(error);
+    return;
+  }
+  console.error("Unhandled API error", error);
+  response.status(500).json({ error: "Internal server error" });
 });
 
 app.get("/api/v1/agents/:agentId/accounts", requireAuth, async (request, response) => {
