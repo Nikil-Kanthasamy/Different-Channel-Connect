@@ -61,11 +61,17 @@ app.get("/api/v1/providers", (_request, response) => {
 
 app.get("/api/v1/providers/readiness", (_request, response) => {
   const email = emailOAuthReadiness();
-  const unipile = Boolean(process.env.UNIPILE_DSN && process.env.UNIPILE_ACCESS_TOKEN);
+  const publicCallbackBase = process.env.UNIPILE_WEBHOOK_BASE_URL || process.env.API_BASE_URL || "";
+  const unipile = Boolean(
+    process.env.UNIPILE_DSN &&
+    process.env.UNIPILE_ACCESS_TOKEN &&
+    process.env.UNIPILE_WEBHOOK_SECRET &&
+    publicCallbackBase.startsWith("https://")
+  );
   response.json({
     providers: {
       whatsapp: unipile, instagram: unipile, linkedin: unipile, telegram: unipile,
-      gmail: email.gmail, outlook: email.outlook, imap_smtp: false,
+      gmail: email.gmail, outlook: email.outlook, imap_smtp: unipile,
     },
     note: "Readiness indicates configuration presence only; it does not verify credentials or provider connectivity.",
   });
