@@ -231,7 +231,15 @@ export function createEmailOAuthRouter(prisma: PrismaClient, requireAuth: Reques
       response.redirect(303, appUrl.toString());
     } catch (error) {
       const message = error instanceof Error ? error.message : "OAuth callback failed";
-      response.status(message.includes("capacity") ? 409 : 400).json({ error: message });
+      if (message.includes("capacity")) {
+        const appUrl = new URL("/", process.env.APP_BASE_URL || "http://localhost:5173");
+        appUrl.searchParams.set("error", "Provider account capacity reached.");
+        response.redirect(303, appUrl.toString());
+        return;
+      }
+      const appUrl = new URL("/", process.env.APP_BASE_URL || "http://localhost:5173");
+      appUrl.searchParams.set("error", "Mailbox connection failed. Check provider configuration and try again.");
+      response.redirect(303, appUrl.toString());
     }
   }
 
