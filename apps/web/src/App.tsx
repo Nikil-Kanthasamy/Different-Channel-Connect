@@ -2,6 +2,7 @@ import { FormEvent, useEffect, useState } from "react";
 
 type Provider = { id: string; label: string; family: "messaging" | "email"; minimumAccountsPerAgent: number; capabilities: string[] };
 type Account = { id: string; provider: string; externalAccountId: string; emailAddress?: string; displayName?: string; status: string };
+type Folder = { id: string; name: string };
 type Agent = { id: string; name: string };
 type Thread = { externalThreadId: string; subject?: string; participants?: Array<{ name?: string; address?: string; displayName?: string; externalId?: string }>; lastMessageAt?: string };
 type Message = { externalMessageId: string; direction: string; sender?: { externalId?: string; displayName?: string; address?: string }; subject?: string; textBody?: string; htmlBody?: string; sentAt?: string };
@@ -30,6 +31,8 @@ export default function App() {
   const [agentId, setAgentId] = useState("");
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [accountId, setAccountId] = useState("");
+  const [folders, setFolders] = useState<Folder[]>([]);
+  const [folderId, setFolderId] = useState("");
   const [threads, setThreads] = useState<Thread[]>([]);
   const [threadId, setThreadId] = useState("");
   const [messages, setMessages] = useState<Message[]>([]);
@@ -80,17 +83,36 @@ export default function App() {
   }, [token, agentId, notice]);
 
   useEffect(() => {
+    if (!token || !agentId || !accountId) { setFolders([]); setFolderId(""); return; }
+    const selected = accounts.find((a) => a.id === accountId);
+    if (selected && ["WHATSAPP", "INSTAGRAM", "LINKEDIN", "TELEGRAM"].includes(selected.provider)) {
+      setFolders([]);
+      setFolderId("");
+      return;
+    }
+    let live = true;
+    api<{ folders: Folder[] }>("/api/v1/agents/" + agentId + "/email/accounts/" + accountId + "/folders", token)
+      .then((r) => {
+        if (!live) return;
+        setFolders(r.folders);
+        setFolderId((old) => r.folders.some((folder) => folder.id === old) ? old : (r.folders.find((folder) => folder.name.toUpperCase() === "INBOX") ?? r.folders[0])?.id ?? "");
+      })
+      .catch((e: unknown) => live && setError(e instanceof Error ? e.message : "Could not load folders"));
+    return () => { live = false; };
+  }, [token, agentId, accountId, accounts]);
+
+  useEffect(() => {
     if (!token || !agentId || !accountId) { setThreads([]); setMessages([]); return; }
     let live = true;
     const isSocial = ["WHATSAPP", "INSTAGRAM", "LINKEDIN", "TELEGRAM"].includes(accounts.find((a) => a.id === accountId)?.provider ?? "");
     const threadPath = isSocial
       ? "/api/v1/agents/" + agentId + "/channels/" + accountId + "/conversations?limit=50"
-      : "/api/v1/agents/" + agentId + "/email/accounts/" + accountId + "/threads?limit=50";
+      : "/api/v1/agents/" + agentId + "/email/accounts/" + accountId + "/threads?folderId=" + encodeURIComponent(folderId || "INBOX") + "&limit=50";
     api<{ items: Thread[] }>(threadPath, token)
       .then((r) => { if (live) { setThreads(r.items); setThreadId((old) => r.items.some((t) => t.externalThreadId === old) ? old : r.items[0]?.externalThreadId || ""); } })
       .catch((e: unknown) => live && setError(e instanceof Error ? e.message : "Could not load inbox"));
     return () => { live = false; };
-  }, [token, agentId, accountId]);
+  }, [token, agentId, accountId, folderId]);
 
   useEffect(() => {
     if (!token || !agentId || !accountId || !threadId) { setMessages([]); return; }
@@ -190,6 +212,7 @@ export default function App() {
       <section className="section"><div className="section-heading"><div><p className="eyebrow">EMAIL</p><h3>Email accounts</h3></div><span>{emailProviders.length} providers</span></div><div className="provider-grid">{emailProviders.map((p) => <ProviderCard key={p.id} provider={p} ready={readiness[p.id] ?? false} onConnect={() => connect(p.id)} busy={busy} />)}</div></section>
       {accountId && <section className="inbox-panel">
         <div className="section-heading"><div><p className="eyebrow">UNIFIED EMAIL</p><h3>Inbox · {accounts.find((a) => a.id === accountId)?.emailAddress}</h3></div><span>{threads.length} conversations</span></div>
+        {folders.length > 0 && <label className="folder-picker">Folder<select value={folderId} onChange={(e) => { setFolderId(e.target.value); setThreadId(""); }} >{folders.map((folder) => <option key={folder.id} value={folder.id}>{folder.name}</option>)}</select></label>}
         <div className="inbox-layout">
           <div className="thread-list">{threads.map((t) => <button key={t.externalThreadId} className={"thread-item " + (threadId === t.externalThreadId ? "active" : "")} onClick={() => setThreadId(t.externalThreadId)}><strong>{t.subject || "(No subject)"}</strong><span>{t.participants?.map((p) => p.name || p.displayName || p.address || p.externalId).join(", ")}</span>{t.lastMessageAt && <small>{new Date(t.lastMessageAt).toLocaleString()}</small>}</button>)}{!threads.length && <p className="muted">No conversations in this mailbox.</p>}</div>
           <div className="message-view">
