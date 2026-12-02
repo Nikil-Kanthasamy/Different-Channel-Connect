@@ -57,7 +57,7 @@ export class UnipileEmailAdapter implements EmailProviderAdapter {
     );
     return rows(page).map((folder) => ({
       id: folder.id,
-      name: folder.name ?? folder.role ?? folder.id,
+      name: folder.role ?? folder.name ?? folder.id,
       unreadCount: folder.unread_count,
       totalCount: folder.total_count,
     }));
@@ -79,7 +79,7 @@ export class UnipileEmailAdapter implements EmailProviderAdapter {
       const recipients = addresses([...(email.to_attendees ?? []), ...(email.cc_attendees ?? [])]);
       if (!existing) {
         grouped.set(threadId, {
-          externalThreadId: threadId,
+          externalThreadId: folderId + "::" + threadId,
           subject: email.subject,
           participants: [...(from ? [from] : []), ...recipients],
           lastMessageAt: parseDate(email.date),
@@ -98,13 +98,16 @@ export class UnipileEmailAdapter implements EmailProviderAdapter {
   async listThreadMessages(input: {
     account: ConnectedAccount; threadId: string; cursor?: string; limit: number;
   }) {
+    const [folderId, ...threadParts] = input.threadId.split("::");
+    const threadId = threadParts.length ? threadParts.join("::") : folderId;
+    const selectedFolder = threadParts.length ? folderId : "INBOX";
     const params = new URLSearchParams({
       limit: String(Math.min(Math.max(input.limit, 1), 100)),
-      thread_id: input.threadId,
+      thread_id: threadId,
     });
     if (input.cursor) params.set("cursor", input.cursor);
     const page = await this.request<Page<UnipileEmail>>(
-      this.folderEmailsPath(input.account, "INBOX", params),
+      this.folderEmailsPath(input.account, selectedFolder, params),
     );
     const owner = input.account.address?.toLowerCase();
     const items: NormalizedMessage[] = rows(page).map((email) => {
