@@ -35,14 +35,14 @@ The callback exchanges the code with PKCE, retrieves the mailbox identity, enfor
 
 ## Social messaging through Unipile
 
-- POST /agents/:agentId/providers/:providerId/connect — for whatsapp, instagram, linkedin, or telegram, returns a short-lived Hosted Auth URL. The Unipile callback token is random and stored only as a hash.
+- POST /agents/:agentId/providers/:providerId/connect — for whatsapp, instagram, linkedin, telegram, or imap_smtp, returns a short-lived Hosted Auth URL. The Unipile callback token is random and stored only as a hash.
 - GET /agents/:agentId/channels/:accountId/conversations?cursor=&limit=
 - GET /agents/:agentId/channels/:accountId/conversations/:conversationId/messages?cursor=&limit=
 - POST /agents/:agentId/channels/:accountId/conversations/:conversationId/messages — body { text, idempotencyKey }.
 - POST /channels/unipile/callback/:callbackToken — Unipile Hosted Auth notification callback; not a user-facing route.
 - POST /channels/webhook/unipile — receives signed Unipile v2 events. Verify unipile-signature against the raw request body using UNIPILE_WEBHOOK_SECRET.
 
-The messaging adapter uses Unipile v2 account-scoped chat/message endpoints. The webhook handler stores unique events and upserts conversation/message records. Provider webhook endpoints must be registered in the Unipile dashboard with message and account lifecycle event types.
+The messaging adapter uses Unipile v2 account-scoped chat/message endpoints. The IMAP email adapter uses folder-scoped Unipile v2 email endpoints. The webhook handler stores unique events and upserts conversation/message records. Provider webhook endpoints must be registered in the Unipile dashboard with message and account lifecycle event types.
 
 
 ## Email inbox and delivery
@@ -63,4 +63,4 @@ Send/reply/forward bodies include `to`, optional `cc`/`bcc`, `subject`, `textBod
 
 ## Not yet implemented
 
-Live Unipile connection/webhook workers, IMAP/SMTP support, email background sync, attachment download/storage, production UI, and robust production rate limiting/monitoring remain outstanding. This API is still a development branch; review security controls and deploy migrations before public use.
+Unipile webhook-to-agent automation workers, email background sync/initial IMAP sync, attachment download/storage, folder picker, production UI polish, and robust production rate limiting/monitoring remain outstanding. This API is still a development branch; review security controls and deploy migrations before public use.
