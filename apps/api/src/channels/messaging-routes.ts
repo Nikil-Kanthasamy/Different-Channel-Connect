@@ -1,7 +1,8 @@
 import { Router, type RequestHandler } from "express";
 import { PrismaClient } from "@prisma/client";
 import { z } from "zod";
-import type { ConnectedAccount, ProviderId } from "./adapter.js";
+import type { ConnectedAccount } from "./adapter.js";
+import type { ProviderId } from "./catalog.js";
 import { getProvider } from "./catalog.js";
 import { UnipileMessagingAdapter } from "./unipile-adapter.js";
 
