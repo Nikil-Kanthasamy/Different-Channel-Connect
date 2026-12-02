@@ -14,6 +14,7 @@ const providerMap: Record<string, Provider> = {
   instagram: "INSTAGRAM",
   linkedin: "LINKEDIN",
   telegram: "TELEGRAM",
+  imap: "IMAP_SMTP",
 };
 
 export function verifyUnipileSignature(
@@ -84,7 +85,7 @@ export async function handleUnipileWebhook(
       }
       const account = await tx.channelAccount.findUnique({
         where: { provider_externalAccountId: { provider, externalAccountId: accountId } },
-        select: { id: true },
+        select: { id: true, emailAddress: true },
       });
       if (!account) {
         await tx.providerEvent.update({
@@ -98,7 +99,7 @@ export async function handleUnipileWebhook(
         data: { channelAccountId: account.id },
       });
 
-      if (eventType === "account.add" || eventType === "account.reconnect" || eventType === "account.status.running") {
+      if (eventType === "account.add" || eventType === "account.reconnect" || eventType === "account.unlocked" || eventType === "account.status.running") {
         await tx.channelAccount.update({ where: { id: account.id }, data: { status: "CONNECTED" } });
       } else if (eventType === "account.status.disconnected") {
         await tx.channelAccount.update({ where: { id: account.id }, data: { status: "RECONNECT_REQUIRED" } });
@@ -110,7 +111,7 @@ export async function handleUnipileWebhook(
 
       if (eventType === "message.new" || eventType === "message.update") {
         const messageId = asString(payload.id);
-        const chatId = asString(payload.chat_id);
+        const chatId = asString(payload.chat_id) ?? asString(payload.thread_id);
         if (messageId && chatId) {
           const timestamp = toDate(payload.timestamp) ?? toDate(event.created_at);
           const conversation = await tx.conversation.upsert({
@@ -149,7 +150,57 @@ export async function handleUnipileWebhook(
             update: messageData,
           });
         }
-      } else if (eventType === "message.delete") {
+      } else if (eventType === "email.new" || eventType === "email.update") {
+        const messageId = asString(payload.id);
+        const threadId = asString(payload.thread_id) ?? messageId;
+        const fromAttendee = typeof payload.from_attendee === "object" && payload.from_attendee !== null
+          ? payload.from_attendee as Record<string, unknown>
+          : {};
+        const fromAddress = asString(fromAttendee.identifier);
+        const senderName = asString(fromAttendee.display_name);
+        if (messageId && threadId) {
+          const timestamp = toDate(payload.date) ?? toDate(event.created_at);
+          const outbound = Boolean(fromAddress && account.emailAddress && fromAddress.toLowerCase() === account.emailAddress.toLowerCase());
+          const conversation = await tx.conversation.upsert({
+            where: { channelAccountId_externalThreadId: { channelAccountId: account.id, externalThreadId: threadId } },
+            create: {
+              channelAccountId: account.id,
+              externalThreadId: threadId,
+              subject: asString(payload.subject),
+              lastMessageAt: timestamp,
+            },
+            update: {
+              subject: asString(payload.subject),
+              lastMessageAt: timestamp,
+            },
+            select: { id: true },
+          });
+          const messageData = {
+            direction: outbound ? "OUTBOUND" as const : "INBOUND" as const,
+            senderExternalId: fromAddress,
+            senderDisplayName: senderName,
+            subject: asString(payload.subject),
+            textBody: asString(payload.body_plain) ?? "",
+            htmlBody: asString(payload.body),
+            sentAt: outbound ? timestamp : undefined,
+            receivedAt: outbound ? undefined : timestamp,
+            metadata: {
+              provider,
+              unread: payload.is_unread === true,
+              attachments: Array.isArray(payload.attachments) ? payload.attachments : [],
+            } as Prisma.InputJsonValue,
+          };
+          await tx.message.upsert({
+            where: { conversationId_externalMessageId: { conversationId: conversation.id, externalMessageId: messageId } },
+            create: {
+              conversationId: conversation.id,
+              externalMessageId: messageId,
+              ...messageData,
+            },
+            update: messageData,
+          });
+        }
+      } else if (eventType === "message.delete" || eventType === "email.delete") {
         const messageId = asString(payload.id);
         const chatId = asString(payload.chat_id);
         if (messageId && chatId) {
