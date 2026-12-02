@@ -31,7 +31,7 @@ app.get("/health", async (_request, response) => {
 app.get("/api/v1/providers", (_request, response) => {
   response.json({
     providers: PROVIDERS,
-    defaultMaxAccountsPerProviderPerAgent: Number(process.env.MAX_ACCOUNTS_PER_PROVIDER_PER_AGENT) || 4,
+    defaultMaxAccountsPerProviderPerAgent: Number(process.env.MAX_ACCOUNTS_PER_PROVIDER_PER_AGENT) || 10,
   });
 });
 
@@ -202,7 +202,7 @@ app.post("/api/v1/providers/account-capacity/check", requireAuth, async (request
   const currentCount = await prisma.channelAccount.count({
     where: { agentId: agent.id, tenantId: request.auth!.tenantId, provider: providerEnum, status: { not: "DISCONNECTED" } },
   });
-  const maximum = Number(process.env.MAX_ACCOUNTS_PER_PROVIDER_PER_AGENT) || 4;
+  const maximum = Number(process.env.MAX_ACCOUNTS_PER_PROVIDER_PER_AGENT) || 10;
   const decision = evaluateAccountCapacity({
     providerId: parsed.data.providerId,
     currentCount,
