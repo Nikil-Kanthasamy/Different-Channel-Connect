@@ -32,6 +32,19 @@ These endpoints create a one-time persisted OAuth attempt and return `{ authoriz
 
 The callback exchanges the code with PKCE, retrieves the mailbox identity, enforces one-agent ownership, encrypts access/refresh tokens with AES-256-GCM, and creates or reconnects the account. Requires valid provider app credentials, a public callback URL, `OAUTH_STATE_SECRET` (at least 32 characters), and a base64-encoded 32-byte `TOKEN_ENCRYPTION_KEY`.
 
+
+## Social messaging through Unipile
+
+- POST /agents/:agentId/providers/:providerId/connect — for whatsapp, instagram, linkedin, or telegram, returns a short-lived Hosted Auth URL. The Unipile callback token is random and stored only as a hash.
+- GET /agents/:agentId/channels/:accountId/conversations?cursor=&limit=
+- GET /agents/:agentId/channels/:accountId/conversations/:conversationId/messages?cursor=&limit=
+- POST /agents/:agentId/channels/:accountId/conversations/:conversationId/messages — body { text, idempotencyKey }.
+- POST /channels/unipile/callback/:callbackToken — Unipile Hosted Auth notification callback; not a user-facing route.
+- POST /channels/webhook/unipile — receives signed Unipile v2 events. Verify unipile-signature against the raw request body using UNIPILE_WEBHOOK_SECRET.
+
+The messaging adapter uses Unipile v2 account-scoped chat/message endpoints. The webhook handler stores unique events and upserts conversation/message records. Provider webhook endpoints must be registered in the Unipile dashboard with message and account lifecycle event types.
+
+
 ## Email inbox and delivery
 
 All paths below are scoped to an authenticated tenant and agent and require a connected Gmail or Outlook account.
