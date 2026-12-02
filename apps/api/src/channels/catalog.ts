@@ -38,7 +38,7 @@ export const PROVIDERS: readonly ProviderDefinition[] = [
   { id: "imap_smtp", label: "Other email (IMAP/SMTP)", family: "email", auth: "imap_smtp", minimumAccountsPerAgent: 4, capabilities: emailCapabilities },
 ] as const;
 
-export const DEFAULT_MAX_ACCOUNTS_PER_PROVIDER_PER_AGENT = 4;
+export const DEFAULT_MAX_ACCOUNTS_PER_PROVIDER_PER_AGENT = 10;
 
 export function getProvider(providerId: string): ProviderDefinition | undefined {
   return PROVIDERS.find((provider) => provider.id === providerId);
