@@ -51,17 +51,20 @@ function findBody(payload: GmailMessage["payload"], mime: string): string | unde
   }
   return undefined;
 }
-function toNormalized(message: GmailMessage) {
+function toNormalized(message: GmailMessage, ownerAddress?: string) {
+  const sender = parseAddressList(header(message, "From"))[0];
+  const outbound = Boolean(ownerAddress && sender?.address.toLowerCase() === ownerAddress.toLowerCase());
+  const timestamp = message.internalDate ? new Date(Number(message.internalDate)) : undefined;
   return {
     externalMessageId: message.id,
     externalThreadId: message.threadId,
-    direction: "INBOUND" as const,
-    sender: { externalId: header(message, "From") ?? "", address: header(message, "From") },
+    direction: outbound ? "OUTBOUND" as const : "INBOUND" as const,
+    sender: sender ? { externalId: sender.address, address: sender.address, displayName: sender.name } : undefined,
     subject: header(message, "Subject"),
     textBody: findBody(message.payload, "text/plain") ?? message.snippet ?? "",
     htmlBody: findBody(message.payload, "text/html"),
-    sentAt: message.internalDate ? new Date(Number(message.internalDate)) : undefined,
-    receivedAt: message.internalDate ? new Date(Number(message.internalDate)) : undefined,
+    sentAt: outbound ? timestamp : undefined,
+    receivedAt: outbound ? undefined : timestamp,
     metadata: { labels: message.labelIds ?? [] },
   };
 }
@@ -122,7 +125,7 @@ export class GmailAdapter implements EmailProviderAdapter {
 
   async listThreadMessages(input: { account: ConnectedAccount; threadId: string; cursor?: string; limit: number }) {
     const thread = await this.request<GmailThread>(input.account, "/threads/" + encodeURIComponent(input.threadId) + "?format=full");
-    const items = (thread.messages ?? []).slice(-Math.min(Math.max(input.limit, 1), 100)).map(toNormalized);
+    const items = (thread.messages ?? []).slice(-Math.min(Math.max(input.limit, 1), 100)).map((message) => toNormalized(message, input.account.address));
     return { items };
   }
 
