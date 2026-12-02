@@ -24,12 +24,11 @@ model Tenant {
 model User {
   id           String    @id @default(cuid())
   tenantId     String
-  email        String
+  email        String   @unique
   passwordHash String
   createdAt    DateTime  @default(now())
   tenant       Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   sessions     Session[]
-  @@unique([tenantId, email])
   @@index([tenantId])
 }
 
