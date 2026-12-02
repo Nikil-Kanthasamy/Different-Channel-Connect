@@ -211,16 +211,10 @@ export function createEmailOAuthRouter(prisma: PrismaClient, requireAuth: Reques
         });
         return saved;
       });
-      response.status(200).json({
-        connected: true,
-        account: {
-          id: account.id,
-          provider: providerId,
-          emailAddress: account.emailAddress,
-          displayName: account.displayName,
-          status: account.status,
-        },
-      });
+      const appUrl = new URL("/", process.env.APP_BASE_URL || "http://localhost:5173");
+      appUrl.searchParams.set("connected", providerId);
+      appUrl.searchParams.set("account", account.id);
+      response.redirect(303, appUrl.toString());
     } catch (error) {
       response.status(400).json({
         error: error instanceof Error ? error.message : "OAuth callback failed",
