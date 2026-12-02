@@ -3,7 +3,7 @@ import { FormEvent, useEffect, useState } from "react";
 type Provider = { id: string; label: string; family: "messaging" | "email"; minimumAccountsPerAgent: number; capabilities: string[] };
 type Account = { id: string; provider: string; externalAccountId: string; emailAddress?: string; displayName?: string; status: string };
 type Agent = { id: string; name: string };
-type Thread = { externalThreadId: string; subject?: string; participants?: Array<{ name?: string; address: string }>; lastMessageAt?: string };
+type Thread = { externalThreadId: string; subject?: string; participants?: Array<{ name?: string; address?: string; displayName?: string; externalId?: string }>; lastMessageAt?: string };
 type Message = { externalMessageId: string; direction: string; sender?: { displayName?: string; address?: string }; subject?: string; textBody?: string; htmlBody?: string; sentAt?: string };
 const API = import.meta.env.VITE_API_BASE_URL ?? "http://localhost:4101";
 
@@ -82,7 +82,11 @@ export default function App() {
   useEffect(() => {
     if (!token || !agentId || !accountId) { setThreads([]); setMessages([]); return; }
     let live = true;
-    api<{ items: Thread[] }>("/api/v1/agents/" + agentId + "/email/accounts/" + accountId + "/threads?limit=50", token)
+    const isSocial = ["WHATSAPP", "INSTAGRAM", "LINKEDIN", "TELEGRAM"].includes(accounts.find((a) => a.id === accountId)?.provider ?? "");
+    const threadPath = isSocial
+      ? "/api/v1/agents/" + agentId + "/channels/" + accountId + "/conversations?limit=50"
+      : "/api/v1/agents/" + agentId + "/email/accounts/" + accountId + "/threads?limit=50";
+    api<{ items: Thread[] }>(threadPath, token)
       .then((r) => { if (live) { setThreads(r.items); setThreadId((old) => r.items.some((t) => t.externalThreadId === old) ? old : r.items[0]?.externalThreadId || ""); } })
       .catch((e: unknown) => live && setError(e instanceof Error ? e.message : "Could not load inbox"));
     return () => { live = false; };
@@ -91,7 +95,11 @@ export default function App() {
   useEffect(() => {
     if (!token || !agentId || !accountId || !threadId) { setMessages([]); return; }
     let live = true;
-    api<{ items: Message[] }>("/api/v1/agents/" + agentId + "/email/accounts/" + accountId + "/threads/" + encodeURIComponent(threadId) + "/messages", token)
+    const isSocial = ["WHATSAPP", "INSTAGRAM", "LINKEDIN", "TELEGRAM"].includes(accounts.find((a) => a.id === accountId)?.provider ?? "");
+    const messagePath = isSocial
+      ? "/api/v1/agents/" + agentId + "/channels/" + accountId + "/conversations/" + encodeURIComponent(threadId) + "/messages"
+      : "/api/v1/agents/" + agentId + "/email/accounts/" + accountId + "/threads/" + encodeURIComponent(threadId) + "/messages";
+    api<{ items: Message[] }>(messagePath, token)
       .then((r) => live && setMessages(r.items))
       .catch((e: unknown) => live && setError(e instanceof Error ? e.message : "Could not read messages"));
     return () => { live = false; };
@@ -121,16 +129,24 @@ export default function App() {
   async function send(event: FormEvent) {
     event.preventDefault(); setBusy(true); setError("");
     try {
-      const isReply = messages.length > 0;
-      const route = isReply ? "/reply" : "/send";
-      const payload = {
-        to: to.split(",").map((address) => ({ address: address.trim() })).filter((x) => x.address),
-        subject, textBody: body, threadId, idempotencyKey: crypto.randomUUID(),
-        ...(isReply ? { inReplyTo: messages[messages.length - 1]!.externalMessageId } : {}),
-      };
-      await api("/api/v1/agents/" + agentId + "/email/accounts/" + accountId + route, token, {
-        method: "POST", body: JSON.stringify(payload),
-      });
+      const isSocial = ["WHATSAPP", "INSTAGRAM", "LINKEDIN", "TELEGRAM"].includes(accounts.find((a) => a.id === accountId)?.provider ?? "");
+      if (isSocial) {
+        await api("/api/v1/agents/" + agentId + "/channels/" + accountId + "/conversations/" + encodeURIComponent(threadId) + "/messages", token, {
+          method: "POST",
+          body: JSON.stringify({ text: body, idempotencyKey: crypto.randomUUID() }),
+        });
+      } else {
+        const isReply = messages.length > 0;
+        const route = isReply ? "/reply" : "/send";
+        const payload = {
+          to: to.split(",").map((address) => ({ address: address.trim() })).filter((x) => x.address),
+          subject, textBody: body, threadId, idempotencyKey: crypto.randomUUID(),
+          ...(isReply ? { inReplyTo: messages[messages.length - 1]!.externalMessageId } : {}),
+        };
+        await api("/api/v1/agents/" + agentId + "/email/accounts/" + accountId + route, token, {
+          method: "POST", body: JSON.stringify(payload),
+        });
+      }
       setNotice("Email submitted to provider."); setTo(""); setSubject(""); setBody("");
     } catch (e) { setError(e instanceof Error ? e.message : "Could not send email"); }
     finally { setBusy(false); }
@@ -175,10 +191,10 @@ export default function App() {
       {accountId && <section className="inbox-panel">
         <div className="section-heading"><div><p className="eyebrow">UNIFIED EMAIL</p><h3>Inbox · {accounts.find((a) => a.id === accountId)?.emailAddress}</h3></div><span>{threads.length} conversations</span></div>
         <div className="inbox-layout">
-          <div className="thread-list">{threads.map((t) => <button key={t.externalThreadId} className={"thread-item " + (threadId === t.externalThreadId ? "active" : "")} onClick={() => setThreadId(t.externalThreadId)}><strong>{t.subject || "(No subject)"}</strong><span>{t.participants?.map((p) => p.name || p.address).join(", ")}</span>{t.lastMessageAt && <small>{new Date(t.lastMessageAt).toLocaleString()}</small>}</button>)}{!threads.length && <p className="muted">No conversations in this mailbox.</p>}</div>
+          <div className="thread-list">{threads.map((t) => <button key={t.externalThreadId} className={"thread-item " + (threadId === t.externalThreadId ? "active" : "")} onClick={() => setThreadId(t.externalThreadId)}><strong>{t.subject || "(No subject)"}</strong><span>{t.participants?.map((p) => p.name || p.displayName || p.address || p.externalId).join(", ")}</span>{t.lastMessageAt && <small>{new Date(t.lastMessageAt).toLocaleString()}</small>}</button>)}{!threads.length && <p className="muted">No conversations in this mailbox.</p>}</div>
           <div className="message-view">
             {messages.map((m) => <article key={m.externalMessageId} className={"message-card " + m.direction.toLowerCase()}><div className="message-meta"><strong>{m.sender?.displayName || m.sender?.address || m.direction}</strong><span>{m.sentAt ? new Date(m.sentAt).toLocaleString() : ""}</span></div>{m.subject && <h4>{m.subject}</h4>}<p>{m.textBody || m.htmlBody?.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim() || "(No text body)"}</p></article>)}
-            {threadId && <form className="compose-form" onSubmit={send}><h4>Send a message</h4><input value={to} onChange={(e) => setTo(e.target.value)} placeholder="Recipient email (comma-separated)" required /><input value={subject} onChange={(e) => setSubject(e.target.value)} placeholder="Subject" required /><textarea value={body} onChange={(e) => setBody(e.target.value)} placeholder="Write your message…" rows={4} required /><button className="primary-button" disabled={busy}>{busy ? "Sending…" : "Send email"}</button></form>}
+            {threadId && <form className="compose-form" onSubmit={send}><h4>Send a message</h4>{!["WHATSAPP", "INSTAGRAM", "LINKEDIN", "TELEGRAM"].includes(accounts.find((a) => a.id === accountId)?.provider ?? "") && <><input value={to} onChange={(e) => setTo(e.target.value)} placeholder="Recipient email (comma-separated)" required /><input value={subject} onChange={(e) => setSubject(e.target.value)} placeholder="Subject" required /></>}<textarea value={body} onChange={(e) => setBody(e.target.value)} placeholder="Write your message…" rows={4} required /><button className="primary-button" disabled={busy}>{busy ? "Sending…" : "Send email"}</button></form>}
           </div>
         </div>
       </section>}
@@ -190,7 +206,7 @@ export default function App() {
 
 function ProviderCard({ provider, ready, onConnect, busy }: { provider: Provider; ready: boolean; onConnect: () => void; busy: boolean }) {
   const symbols: Record<string, string> = { whatsapp: "WA", instagram: "IG", linkedin: "in", telegram: "TG", gmail: "G", outlook: "O", imap_smtp: "@" };
-  const available = provider.id === "gmail" || provider.id === "outlook";
+  const available = ["gmail", "outlook", "whatsapp", "instagram", "linkedin", "telegram"].includes(provider.id);
   return <article className="provider-card">
     <div className="provider-head"><div className="provider-icon">{symbols[provider.id] || "CH"}</div><div className="provider-status"><span className={ready ? "dot ready" : "dot"} />{ready ? "Configured" : "Setup needed"}</div></div>
     <h4>{provider.label}</h4><p className="provider-description">{provider.family === "email" ? "Read inboxes, manage threads, and send email." : "View conversations, read messages, and send replies."}</p>
