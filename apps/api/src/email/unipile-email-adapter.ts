@@ -98,7 +98,9 @@ export class UnipileEmailAdapter implements EmailProviderAdapter {
   async listThreadMessages(input: {
     account: ConnectedAccount; threadId: string; cursor?: string; limit: number;
   }) {
-    const [folderId, ...threadParts] = input.threadId.split("::");
+    const parts = input.threadId.split("::");
+    const folderId = parts[0] ?? "INBOX";
+    const threadParts = parts.slice(1);
     const threadId = threadParts.length ? threadParts.join("::") : folderId;
     const selectedFolder = threadParts.length ? folderId : "INBOX";
     const params = new URLSearchParams({
