@@ -2,77 +2,219 @@ import "dotenv/config";
 import cors from "cors";
 import express from "express";
 import helmet from "helmet";
+import { PrismaClient, Provider } from "@prisma/client";
 import { z } from "zod";
 import { PROVIDERS } from "./channels/catalog.js";
 import { evaluateAccountCapacity } from "./channels/capacity.js";
 import { emailOAuthReadiness } from "./email/oauth-config.js";
+import { createSessionToken, hashPassword, sessionAuth, verifyPassword } from "./security/auth.js";
 
 const app = express();
+const prisma = new PrismaClient();
 const port = Number(process.env.PORT ?? 4101);
 
 app.use(helmet());
 app.use(cors({ origin: process.env.WEB_ORIGIN?.split(",") ?? false }));
 app.use(express.json({ limit: "1mb" }));
 
-app.get("/health", (_request, response) => {
-  response.json({ status: "ok", service: "different-channel-connect-api" });
+app.get("/health", async (_request, response) => {
+  try {
+    await prisma.$queryRaw\`SELECT 1\`;
+    response.json({ status: "ok", database: "connected", service: "different-channel-connect-api" });
+  } catch {
+    response.status(503).json({ status: "degraded", database: "unavailable" });
+  }
 });
 
 app.get("/api/v1/providers", (_request, response) => {
   response.json({
     providers: PROVIDERS,
-    defaultMaxAccountsPerProviderPerAgent:
-      Number(process.env.MAX_ACCOUNTS_PER_PROVIDER_PER_AGENT) || 4,
+    defaultMaxAccountsPerProviderPerAgent: Number(process.env.MAX_ACCOUNTS_PER_PROVIDER_PER_AGENT) || 4,
   });
 });
 
 app.get("/api/v1/providers/readiness", (_request, response) => {
   const email = emailOAuthReadiness();
+  const unipile = Boolean(process.env.UNIPILE_DSN && process.env.UNIPILE_ACCESS_TOKEN);
   response.json({
     providers: {
-      whatsapp: Boolean(process.env.UNIPILE_DSN && process.env.UNIPILE_ACCESS_TOKEN),
-      instagram: Boolean(process.env.UNIPILE_DSN && process.env.UNIPILE_ACCESS_TOKEN),
-      linkedin: Boolean(process.env.UNIPILE_DSN && process.env.UNIPILE_ACCESS_TOKEN),
-      telegram: Boolean(process.env.UNIPILE_DSN && process.env.UNIPILE_ACCESS_TOKEN),
-      gmail: email.gmail,
-      outlook: email.outlook,
-      imap_smtp: false,
+      whatsapp: unipile, instagram: unipile, linkedin: unipile, telegram: unipile,
+      gmail: email.gmail, outlook: email.outlook, imap_smtp: false,
     },
     note: "Readiness indicates configuration presence only; it does not verify credentials or provider connectivity.",
   });
 });
 
-const accountLimitSchema = z.object({
-  providerId: z.string(),
-  currentCount: z.number().int().nonnegative(),
-  requestedCount: z.number().int().positive().default(1),
-  maxAccounts: z.number().int().positive().optional(),
+const registerSchema = z.object({
+  tenantName: z.string().trim().min(2).max(100),
+  email: z.string().trim().email().max(254).transform((value) => value.toLowerCase()),
+  password: z.string().min(12).max(256),
+});
+app.post("/api/v1/auth/register", async (request, response) => {
+  const parsed = registerSchema.safeParse(request.body);
+  if (!parsed.success) {
+    response.status(400).json({ error: "Invalid registration details", details: parsed.error.flatten() });
+    return;
+  }
+  try {
+    const passwordHash = await hashPassword(parsed.data.password);
+    const sessionToken = createSessionToken();
+    const created = await prisma.$transaction(async (tx) => {
+      const tenant = await tx.tenant.create({ data: { name: parsed.data.tenantName } });
+      const user = await tx.user.create({
+        data: { tenantId: tenant.id, email: parsed.data.email, passwordHash },
+      });
+      await tx.agent.create({ data: { tenantId: tenant.id, name: "Default agent" } });
+      const session = await tx.session.create({
+        data: { userId: user.id, tokenHash: sessionToken.tokenHash, expiresAt: sessionToken.expiresAt },
+      });
+      return { tenant, user, session };
+    });
+    response.status(201).json({
+      token: sessionToken.token,
+      expiresAt: created.session.expiresAt,
+      user: { id: created.user.id, email: created.user.email },
+      tenant: { id: created.tenant.id, name: created.tenant.name },
+    });
+  } catch (error) {
+    if (typeof error === "object" && error !== null && "code" in error && error.code === "P2002") {
+      response.status(409).json({ error: "An account with this email already exists" });
+      return;
+    }
+    response.status(500).json({ error: "Could not create account" });
+  }
 });
 
-app.post("/api/v1/providers/account-capacity/check", (request, response) => {
-  const parsed = accountLimitSchema.safeParse(request.body);
+const loginSchema = z.object({
+  email: z.string().trim().email().max(254).transform((value) => value.toLowerCase()),
+  password: z.string().min(1).max(256),
+});
+app.post("/api/v1/auth/login", async (request, response) => {
+  const parsed = loginSchema.safeParse(request.body);
+  if (!parsed.success) {
+    response.status(400).json({ error: "Invalid login details" });
+    return;
+  }
+  try {
+    const user = await prisma.user.findUnique({
+      where: { email: parsed.data.email },
+      include: { tenant: true },
+    });
+    if (!user || !(await verifyPassword(parsed.data.password, user.passwordHash))) {
+      response.status(401).json({ error: "Invalid email or password" });
+      return;
+    }
+    const sessionToken = createSessionToken();
+    const session = await prisma.session.create({
+      data: { userId: user.id, tokenHash: sessionToken.tokenHash, expiresAt: sessionToken.expiresAt },
+    });
+    response.json({
+      token: sessionToken.token,
+      expiresAt: session.expiresAt,
+      user: { id: user.id, email: user.email },
+      tenant: { id: user.tenant.id, name: user.tenant.name },
+    });
+  } catch {
+    response.status(503).json({ error: "Authentication service unavailable" });
+  }
+});
+
+const requireAuth = sessionAuth(prisma);
+app.get("/api/v1/auth/me", requireAuth, async (request, response) => {
+  response.json({ user: { id: request.auth!.userId, email: request.auth!.email }, tenantId: request.auth!.tenantId });
+});
+app.post("/api/v1/auth/logout", requireAuth, async (request, response) => {
+  await prisma.session.deleteMany({ where: { id: request.auth!.sessionId, userId: request.auth!.userId } });
+  response.status(204).end();
+});
+
+app.get("/api/v1/agents", requireAuth, async (request, response) => {
+  const agents = await prisma.agent.findMany({
+    where: { tenantId: request.auth!.tenantId },
+    select: { id: true, name: true, createdAt: true },
+    orderBy: { createdAt: "asc" },
+  });
+  response.json({ agents });
+});
+
+app.post("/api/v1/agents", requireAuth, async (request, response) => {
+  const parsed = z.object({ name: z.string().trim().min(2).max(100) }).safeParse(request.body);
+  if (!parsed.success) {
+    response.status(400).json({ error: "Agent name must be between 2 and 100 characters" });
+    return;
+  }
+  const agent = await prisma.agent.create({
+    data: { tenantId: request.auth!.tenantId, name: parsed.data.name },
+    select: { id: true, name: true, createdAt: true },
+  });
+  response.status(201).json({ agent });
+});
+
+app.get("/api/v1/agents/:agentId/accounts", requireAuth, async (request, response) => {
+  const agent = await prisma.agent.findFirst({
+    where: { id: request.params.agentId, tenantId: request.auth!.tenantId },
+    select: { id: true },
+  });
+  if (!agent) {
+    response.status(404).json({ error: "Agent not found" });
+    return;
+  }
+  const accounts = await prisma.channelAccount.findMany({
+    where: { agentId: agent.id, tenantId: request.auth!.tenantId },
+    select: {
+      id: true, provider: true, externalAccountId: true, displayName: true,
+      emailAddress: true, status: true, connectedAt: true, lastSyncAt: true,
+    },
+    orderBy: { createdAt: "desc" },
+  });
+  response.json({ accounts });
+});
+
+const capacitySchema = z.object({
+  agentId: z.string().min(1),
+  providerId: z.string(),
+  requestedCount: z.number().int().positive().max(20).default(1),
+});
+app.post("/api/v1/providers/account-capacity/check", requireAuth, async (request, response) => {
+  const parsed = capacitySchema.safeParse(request.body);
   if (!parsed.success) {
     response.status(400).json({ error: "Invalid request", details: parsed.error.flatten() });
     return;
   }
-
-  const configuredMaximum =
-    parsed.data.maxAccounts ??
-    (Number(process.env.MAX_ACCOUNTS_PER_PROVIDER_PER_AGENT) || 4);
-  const decision = evaluateAccountCapacity({
-    providerId: parsed.data.providerId,
-    currentCount: parsed.data.currentCount,
-    requestedCount: parsed.data.requestedCount,
-    configuredMaximum,
+  const agent = await prisma.agent.findFirst({
+    where: { id: parsed.data.agentId, tenantId: request.auth!.tenantId },
+    select: { id: true },
   });
-
-  if (!decision) {
+  if (!agent) {
+    response.status(404).json({ error: "Agent not found" });
+    return;
+  }
+  const provider = PROVIDERS.find((item) => item.id === parsed.data.providerId);
+  if (!provider) {
     response.status(404).json({ error: "Unknown provider" });
     return;
   }
+  const providerEnum = parsed.data.providerId.toUpperCase() as Provider;
+  const currentCount = await prisma.channelAccount.count({
+    where: { agentId: agent.id, tenantId: request.auth!.tenantId, provider: providerEnum, status: { not: "DISCONNECTED" } },
+  });
+  const maximum = Number(process.env.MAX_ACCOUNTS_PER_PROVIDER_PER_AGENT) || 4;
+  const decision = evaluateAccountCapacity({
+    providerId: parsed.data.providerId,
+    currentCount,
+    requestedCount: parsed.data.requestedCount,
+    configuredMaximum: maximum,
+  });
   response.json(decision);
 });
 
-app.listen(port, () => {
+const server = app.listen(port, () => {
   console.log("Different Channel Connect API listening on port " + port);
 });
+
+async function shutdown() {
+  server.close();
+  await prisma.$disconnect();
+}
+process.on("SIGINT", () => void shutdown());
+process.on("SIGTERM", () => void shutdown());
