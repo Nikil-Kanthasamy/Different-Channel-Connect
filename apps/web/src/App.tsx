@@ -121,9 +121,15 @@ export default function App() {
   async function send(event: FormEvent) {
     event.preventDefault(); setBusy(true); setError("");
     try {
-      await api("/api/v1/agents/" + agentId + "/email/accounts/" + accountId + "/send", token, {
-        method: "POST",
-        body: JSON.stringify({ to: to.split(",").map((address) => ({ address: address.trim() })).filter((x) => x.address), subject, textBody: body, threadId, idempotencyKey: crypto.randomUUID() }),
+      const isReply = messages.length > 0;
+      const route = isReply ? "/reply" : "/send";
+      const payload = {
+        to: to.split(",").map((address) => ({ address: address.trim() })).filter((x) => x.address),
+        subject, textBody: body, threadId, idempotencyKey: crypto.randomUUID(),
+        ...(isReply ? { inReplyTo: messages[messages.length - 1]!.externalMessageId } : {}),
+      };
+      await api("/api/v1/agents/" + agentId + "/email/accounts/" + accountId + route, token, {
+        method: "POST", body: JSON.stringify(payload),
       });
       setNotice("Email submitted to provider."); setTo(""); setSubject(""); setBody("");
     } catch (e) { setError(e instanceof Error ? e.message : "Could not send email"); }
