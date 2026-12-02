@@ -29,10 +29,11 @@ Do not expose this development branch publicly or connect production mailboxes u
 ## Local development
 1. Copy `.env.example` to `apps/api/.env` and set `DATABASE_URL`, `REDIS_URL`, `WEB_ORIGIN`, and `APP_BASE_URL`.
 2. For Google/Outlook connections, configure the matching OAuth client ID, secret and exact redirect URI, plus `OAUTH_STATE_SECRET` (at least 32 random characters), `TOKEN_ENCRYPTION_KEY` (base64-encoded 32-byte key), and optionally `TOKEN_ENCRYPTION_KEY_ID`.
-3. Start dependencies from the repository root: `docker compose up -d`.
-4. In `apps/api`, run `npm install`, `npm run db:push`, then `npm run dev`.
-5. In `apps/web`, run `npm install` and `npm run dev`.
-6. Open `http://localhost:5173`. API health is at `http://localhost:4101/health`.
+3. For WhatsApp, Instagram, LinkedIn, Telegram and IMAP, configure `UNIPILE_DSN`, `UNIPILE_ACCESS_TOKEN`, `UNIPILE_WEBHOOK_SECRET`, and a public HTTPS `UNIPILE_WEBHOOK_BASE_URL` (use an HTTPS tunnel for local development). Register the webhook endpoint in the Unipile dashboard as described in [provider setup](docs/PROVIDER_SETUP.md).
+4. Start dependencies from the repository root: `docker compose up -d`.
+5. In `apps/api`, run `npm install`, `npm run db:push`, then `npm run dev`.
+6. In `apps/web`, run `npm install` and `npm run dev`.
+7. Open `http://localhost:5173`. API health is at `http://localhost:4101/health`.
 
 ## Documentation
 - [Product requirements](docs/PRODUCT_REQUIREMENTS.md)
