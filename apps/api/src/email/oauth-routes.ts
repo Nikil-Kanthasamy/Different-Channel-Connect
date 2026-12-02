@@ -59,7 +59,7 @@ export function createEmailOAuthRouter(prisma: PrismaClient, requireAuth: Reques
     const currentCount = await prisma.channelAccount.count({
       where: { tenantId: auth.tenantId, agentId: agent.id, provider: providerEnum, status: { not: "DISCONNECTED" } },
     });
-    const maximum = Number(process.env.MAX_ACCOUNTS_PER_PROVIDER_PER_AGENT) || 4;
+    const maximum = Number(process.env.MAX_ACCOUNTS_PER_PROVIDER_PER_AGENT) || 10;
     const capacity = evaluateAccountCapacity({
       providerId,
       currentCount,
@@ -167,7 +167,7 @@ export function createEmailOAuthRouter(prisma: PrismaClient, requireAuth: Reques
               status: { not: "DISCONNECTED" },
             },
           });
-          const maximum = Number(process.env.MAX_ACCOUNTS_PER_PROVIDER_PER_AGENT) || 4;
+          const maximum = Number(process.env.MAX_ACCOUNTS_PER_PROVIDER_PER_AGENT) || 10;
           if (activeCount >= maximum) throw new Error("Provider account capacity reached");
         }
         const saved = existing
