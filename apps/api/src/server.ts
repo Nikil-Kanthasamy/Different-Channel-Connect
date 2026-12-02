@@ -15,6 +15,7 @@ import { createMessagingRouter } from "./channels/messaging-routes.js";
 import { createSenderRuleRouter } from "./channels/sender-rule-routes.js";
 import { handleUnipileWebhook } from "./channels/unipile-webhook.js";
 import { createSessionToken, hashPassword, sessionAuth, verifyPassword } from "./security/auth.js";
+import { createAuthRateLimit } from "./security/rate-limit.js";
 
 const app = express();
 const prisma = new PrismaClient();
@@ -83,7 +84,7 @@ const registerSchema = z.object({
   email: z.string().trim().email().max(254).transform((value) => value.toLowerCase()),
   password: z.string().min(12).max(256),
 });
-app.post("/api/v1/auth/register", async (request, response) => {
+app.post("/api/v1/auth/register", authRateLimit, async (request, response) => {
   const parsed = registerSchema.safeParse(request.body);
   if (!parsed.success) {
     response.status(400).json({ error: "Invalid registration details", details: parsed.error.flatten() });
@@ -122,7 +123,7 @@ const loginSchema = z.object({
   email: z.string().trim().email().max(254).transform((value) => value.toLowerCase()),
   password: z.string().min(1).max(256),
 });
-app.post("/api/v1/auth/login", async (request, response) => {
+app.post("/api/v1/auth/login", authRateLimit, async (request, response) => {
   const parsed = loginSchema.safeParse(request.body);
   if (!parsed.success) {
     response.status(400).json({ error: "Invalid login details" });
@@ -153,6 +154,7 @@ app.post("/api/v1/auth/login", async (request, response) => {
 });
 
 const requireAuth = sessionAuth(prisma);
+const authRateLimit = createAuthRateLimit();
 app.use("/api/v1", createUnipileRouter(prisma, requireAuth));
 app.use("/api/v1", createMessagingRouter(prisma, requireAuth));
 app.use("/api/v1", createSenderRuleRouter(prisma, requireAuth));
