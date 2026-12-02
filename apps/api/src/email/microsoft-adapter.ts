@@ -126,7 +126,7 @@ export class MicrosoftGraphAdapter implements EmailProviderAdapter {
       ? input.cursor.replace("https://graph.microsoft.com/v1.0", "")
       : "/me/messages?" + params;
     const data = await this.request<{ value?: GraphMessage[]; "@odata.nextLink"?: string }>(input.account, path);
-    return { items: (data.value ?? []).map(graphMessage), nextCursor: data["@odata.nextLink"] };
+    return { items: (data.value ?? []).map((message) => graphMessage(message, input.account.address)), nextCursor: data["@odata.nextLink"] };
   }
 
   async sendEmail(input: EmailComposeInput) {
