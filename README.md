@@ -3,7 +3,7 @@
 A multi-account communications workspace for agent-scoped messaging and email channels.
 
 ## Provider catalog
-- WhatsApp, Instagram, LinkedIn and Telegram — planned through Unipile.
+- WhatsApp, Instagram, LinkedIn and Telegram — Unipile Hosted Auth, chat/message API and signed webhook ingestion are implemented.
 - Gmail — Google OAuth and Gmail API.
 - Outlook / Microsoft 365 — Microsoft OAuth and Microsoft Graph.
 - Other email providers — IMAP/SMTP is listed in the catalog but its connector is not implemented yet.
@@ -17,7 +17,7 @@ The capacity policy supports a minimum baseline of four connected accounts per p
 - Gmail and Outlook OAuth start/callback flow with authorization code + PKCE, signed expiring state, one-time persisted attempts, mailbox identity lookup, tenant/agent ownership checks, and AES-256-GCM credential encryption.
 - Encrypted token refresh resolver for Google and Microsoft OAuth.
 - Gmail API and Microsoft Graph adapters for folders, conversation listing, message reading, sending, replying, reply-all, forwarding, mark-read and archive.
-- Authenticated email inbox endpoints and outbound delivery idempotency records. Account capacity is checked before OAuth and atomically rechecked in the database at callback time.
+- Authenticated email and social conversation/message endpoints, outbound delivery idempotency records, and the first workspace UI for both provider families. Account capacity is checked before linking and atomically rechecked in the database at callback time.
 - Unit tests, CI, local PostgreSQL/Redis Compose setup, and provider/API/architecture documentation.
 
 ## Not production-ready yet
