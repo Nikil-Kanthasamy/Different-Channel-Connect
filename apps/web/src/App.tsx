@@ -11,7 +11,7 @@ type Provider = {
 
 type CatalogResponse = {
   providers: Provider[];
-  defaultMaxAccountsPerAgentPerProvider: number;
+  defaultMaxAccountsPerProviderPerAgent: number;
 };
 
 type ReadinessResponse = {
@@ -64,16 +64,13 @@ export default function App() {
         </div>
         <span className="capacity">4+ accounts / provider</span>
       </header>
-
       <section className="intro">
         <p className="eyebrow">AGENT CHANNELS</p>
         <h2>All your conversations, in one place.</h2>
         <p>Connect messaging and email providers to an agent, then view, read, and send from the correct account.</p>
       </section>
-
       {error && <div className="notice error">{error}. Start the API service and refresh this page.</div>}
       {!catalog && !error && <div className="notice">Loading provider configuration…</div>}
-
       <section className="section">
         <div className="section-heading">
           <div><p className="eyebrow">MESSAGING</p><h3>Social and chat channels</h3></div>
@@ -83,7 +80,6 @@ export default function App() {
           {messaging.map((provider) => <ProviderCard key={provider.id} provider={provider} ready={readiness?.providers[provider.id] ?? false} />)}
         </div>
       </section>
-
       <section className="section">
         <div className="section-heading">
           <div><p className="eyebrow">EMAIL</p><h3>Email accounts</h3></div>
@@ -93,7 +89,6 @@ export default function App() {
           {email.map((provider) => <ProviderCard key={provider.id} provider={provider} ready={readiness?.providers[provider.id] ?? false} />)}
         </div>
       </section>
-
       <footer>
         <p>Provider readiness only checks whether configuration values exist. It does not confirm live authentication.</p>
         <p>Account capacity is configurable. Production account connections require OAuth/provider adapters and server-side authorization.</p>
@@ -120,7 +115,7 @@ function ProviderCard({ provider, ready }: { provider: Provider; ready: boolean 
       <p className="provider-description">{provider.family === "email" ? "Read inboxes, manage threads, and send email." : "View conversations, read messages, and send replies."}</p>
       <div className="capabilities">
         {provider.capabilities.filter((c) => ["read_messages", "send_messages", "search", "attachments"].includes(c)).map((capability) => (
-          <span key={capability}>{capability.replaceAll("_", " ")}</span>
+          <span key={capability}>{capability.replace(/_/g, " ")}</span>
         ))}
       </div>
       <div className="provider-foot">
