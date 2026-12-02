@@ -15,6 +15,8 @@ export interface EmailComposeInput {
   htmlBody?: string;
   replyToMessageId?: string;
   threadId?: string;
+  inReplyToHeader?: string;
+  referencesHeader?: string;
   attachments?: Array<{
     fileName: string;
     mimeType: string;
