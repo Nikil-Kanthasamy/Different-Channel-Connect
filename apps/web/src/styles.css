@@ -75,3 +75,6 @@ footer { border-top: 1px solid #252d42; margin-top: 44px; padding-top: 18px; col
 .muted { color: #8997b0; font-size: 12px; }
 .muted.small { font-size: 10px; }
 @media (max-width: 700px) { .inbox-layout { grid-template-columns: 1fr; } .thread-list { max-height: 260px; } .topbar { flex-wrap: wrap; } }
+
+.folder-picker { display: flex; align-items: center; gap: 10px; margin: 0 0 14px; color: #aab6ce; font-size: 11px; }
+.folder-picker select { min-width: 160px; border: 1px solid #34415e; background: #0c1426; color: #f4f6fb; border-radius: 8px; padding: 8px 10px; font: inherit; }
