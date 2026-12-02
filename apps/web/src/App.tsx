@@ -74,7 +74,7 @@ export default function App() {
     api<{ accounts: Account[] }>("/api/v1/agents/" + agentId + "/accounts", token).then((r) => {
       if (!live) return;
       setAccounts(r.accounts);
-      setAccountId((old) => r.accounts.some((a) => a.id === old) ? old : r.accounts.find((a) => a.provider === "GMAIL" || a.provider === "OUTLOOK")?.id || "");
+      setAccountId((old) => r.accounts.some((a) => a.id === old) ? old : (r.accounts.find((a) => a.provider === "GMAIL" || a.provider === "OUTLOOK") ?? r.accounts[0])?.id || "");
     }).catch((e: unknown) => live && setError(e instanceof Error ? e.message : "Could not load accounts"));
     return () => { live = false; };
   }, [token, agentId, notice]);
@@ -193,7 +193,7 @@ export default function App() {
         <div className="inbox-layout">
           <div className="thread-list">{threads.map((t) => <button key={t.externalThreadId} className={"thread-item " + (threadId === t.externalThreadId ? "active" : "")} onClick={() => setThreadId(t.externalThreadId)}><strong>{t.subject || "(No subject)"}</strong><span>{t.participants?.map((p) => p.name || p.displayName || p.address || p.externalId).join(", ")}</span>{t.lastMessageAt && <small>{new Date(t.lastMessageAt).toLocaleString()}</small>}</button>)}{!threads.length && <p className="muted">No conversations in this mailbox.</p>}</div>
           <div className="message-view">
-            {messages.map((m) => <article key={m.externalMessageId} className={"message-card " + m.direction.toLowerCase()}><div className="message-meta"><strong>{m.sender?.displayName || m.sender?.address || m.direction}</strong><span>{m.sentAt ? new Date(m.sentAt).toLocaleString() : ""}</span></div>{m.subject && <h4>{m.subject}</h4>}<p>{m.textBody || m.htmlBody?.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim() || "(No text body)"}</p></article>)}
+            {messages.map((m) => <article key={m.externalMessageId} className={"message-card " + m.direction.toLowerCase()}><div className="message-meta"><strong>{m.sender?.displayName || m.sender?.address || m.sender?.externalId || m.direction}</strong><span>{m.sentAt ? new Date(m.sentAt).toLocaleString() : ""}</span></div>{m.subject && <h4>{m.subject}</h4>}<p>{m.textBody || m.htmlBody?.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim() || "(No text body)"}</p></article>)}
             {threadId && <form className="compose-form" onSubmit={send}><h4>Send a message</h4>{!["WHATSAPP", "INSTAGRAM", "LINKEDIN", "TELEGRAM"].includes(accounts.find((a) => a.id === accountId)?.provider ?? "") && <><input value={to} onChange={(e) => setTo(e.target.value)} placeholder="Recipient email (comma-separated)" required /><input value={subject} onChange={(e) => setSubject(e.target.value)} placeholder="Subject" required /></>}<textarea value={body} onChange={(e) => setBody(e.target.value)} placeholder="Write your message…" rows={4} required /><button className="primary-button" disabled={busy}>{busy ? "Sending…" : "Send email"}</button></form>}
           </div>
         </div>
