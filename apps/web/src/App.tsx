@@ -206,7 +206,7 @@ export default function App() {
 
 function ProviderCard({ provider, ready, onConnect, busy }: { provider: Provider; ready: boolean; onConnect: () => void; busy: boolean }) {
   const symbols: Record<string, string> = { whatsapp: "WA", instagram: "IG", linkedin: "in", telegram: "TG", gmail: "G", outlook: "O", imap_smtp: "@" };
-  const available = ["gmail", "outlook", "whatsapp", "instagram", "linkedin", "telegram"].includes(provider.id);
+  const available = ["gmail", "outlook", "imap_smtp", "whatsapp", "instagram", "linkedin", "telegram"].includes(provider.id);
   return <article className="provider-card">
     <div className="provider-head"><div className="provider-icon">{symbols[provider.id] || "CH"}</div><div className="provider-status"><span className={ready ? "dot ready" : "dot"} />{ready ? "Configured" : "Setup needed"}</div></div>
     <h4>{provider.label}</h4><p className="provider-description">{provider.family === "email" ? "Read inboxes, manage threads, and send email." : "View conversations, read messages, and send replies."}</p>
