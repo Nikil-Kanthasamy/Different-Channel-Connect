@@ -21,7 +21,7 @@ function stateSecret(): string {
 function keyId(): string {
   return process.env.TOKEN_ENCRYPTION_KEY_ID || "local-v1";
 }
-function seal(value: string): Buffer {
+function seal(value: string) {
   const encrypted = encryptSecret(value, decodeEncryptionKey(), keyId());
   return new Uint8Array(Buffer.from(JSON.stringify(encrypted), "utf8"));
 }
