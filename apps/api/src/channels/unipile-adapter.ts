@@ -125,7 +125,11 @@ export class UnipileMessagingAdapter implements ProviderAdapter {
     const result = await unipileRequest<{ id?: string; message_id?: string; timestamp?: string }>(
       "/v2/" + encodeURIComponent(input.account.externalAccountId) +
       "/chats/" + encodeURIComponent(input.externalThreadId) + "/messages/send",
-      { method: "POST", body: JSON.stringify({ text: input.text }) },
+      {
+        method: "POST",
+        headers: { "Idempotency-Key": input.idempotencyKey },
+        body: JSON.stringify({ text: input.text }),
+      },
       this.fetcher,
     );
     return {
