@@ -4,8 +4,8 @@ import { PrismaClient, Provider } from "@prisma/client";
 import { evaluateAccountCapacity } from "./capacity.js";
 import { unipileOrigin, unipileRequest } from "./unipile-client.js";
 
-const SOCIAL = ["whatsapp", "instagram", "linkedin", "telegram"] as const;
-type SocialProvider = typeof SOCIAL[number];
+const HOSTED_PROVIDERS = ["whatsapp", "instagram", "linkedin", "telegram", "imap_smtp"] as const;
+type HostedProvider = typeof HOSTED_PROVIDERS[number];
 
 function hash(value: string): string {
   return createHash("sha256").update(value).digest("hex");
@@ -22,8 +22,8 @@ function publicApiBase(): string {
 function appBase(): string {
   return process.env.APP_BASE_URL || "http://localhost:5173";
 }
-function providerEnum(provider: SocialProvider): Provider {
-  return provider.toUpperCase() as Provider;
+function providerEnum(provider: HostedProvider): Provider {
+  return (provider === "imap_smtp" ? "IMAP_SMTP" : provider.toUpperCase()) as Provider;
 }
 function statusFromUnipile(status?: string): "CONNECTED" | "RECONNECT_REQUIRED" | "ERROR" | "PENDING" {
   if (status === "running" || status === "CREATION_SUCCESS" || status === "RECONNECTED") return "CONNECTED";
@@ -37,7 +37,7 @@ export function createUnipileRouter(prisma: PrismaClient, requireAuth: RequestHa
 
   router.post("/agents/:agentId/providers/:providerId/connect", requireAuth, async (request, response, next) => {
     const providerId = String(request.params.providerId);
-    if (!SOCIAL.includes(providerId as SocialProvider)) {
+    if (!HOSTED_PROVIDERS.includes(providerId as HostedProvider)) {
       next();
       return;
     }
@@ -46,7 +46,7 @@ export function createUnipileRouter(prisma: PrismaClient, requireAuth: RequestHa
       response.status(401).json({ error: "Authentication required" });
       return;
     }
-    const provider = providerId as SocialProvider;
+    const provider = providerId as HostedProvider;
     const agent = await prisma.agent.findFirst({
       where: { id: String(request.params.agentId), tenantId: auth.tenantId },
       select: { id: true },
@@ -98,7 +98,7 @@ export function createUnipileRouter(prisma: PrismaClient, requireAuth: RequestHa
           method: "POST",
           body: JSON.stringify({
             type: "create",
-            providers: [provider],
+            providers: [provider === "imap_smtp" ? "imap" : provider],
             api_url: apiOrigin,
             expiresOn: new Date(Date.now() + 30 * 60 * 1000).toISOString(),
             notify_url: callbackUrl,
@@ -142,7 +142,8 @@ export function createUnipileRouter(prisma: PrismaClient, requireAuth: RequestHa
       const accountInfo = await unipileRequest<{
         id: string; name?: string; status?: string; provider?: string; user_id?: string;
       }>("/v2/accounts/" + encodeURIComponent(externalAccountId));
-      if (accountInfo.provider?.toLowerCase() !== attempt.provider.toLowerCase()) {
+      const expectedProvider = attempt.provider === "IMAP_SMTP" ? "imap" : attempt.provider.toLowerCase();
+      if (accountInfo.provider?.toLowerCase() !== expectedProvider) {
         response.status(400).json({ error: "Unipile account provider did not match the requested provider" });
         return;
       }
