@@ -1,0 +1,197 @@
+import { Router, type RequestHandler } from "express";
+import { PrismaClient } from "@prisma/client";
+import { z } from "zod";
+import type { ConnectedAccount, ProviderId } from "./adapter.js";
+import { getProvider } from "./catalog.js";
+import { UnipileMessagingAdapter } from "./unipile-adapter.js";
+
+const SOCIAL = ["WHATSAPP", "INSTAGRAM", "LINKEDIN", "TELEGRAM"] as const;
+
+export function createMessagingRouter(prisma: PrismaClient, requireAuth: RequestHandler): Router {
+  const router = Router();
+  const base = "/agents/:agentId/channels/:accountId";
+
+  async function loadAccount(request: Parameters<RequestHandler>[0], response: Parameters<RequestHandler>[1]) {
+    if (!request.auth) {
+      response.status(401).json({ error: "Authentication required" });
+      return undefined;
+    }
+    const account = await prisma.channelAccount.findFirst({
+      where: {
+        id: String(request.params.accountId),
+        agentId: String(request.params.agentId),
+        tenantId: request.auth.tenantId,
+        status: "CONNECTED",
+        provider: { in: [...SOCIAL] },
+      },
+    });
+    if (!account) {
+      response.status(404).json({ error: "Connected messaging account not found" });
+      return undefined;
+    }
+    const providerId = account.provider.toLowerCase() as ProviderId;
+    const definition = getProvider(providerId);
+    if (!definition) {
+      response.status(400).json({ error: "Unsupported messaging provider" });
+      return undefined;
+    }
+    const connected: ConnectedAccount = {
+      provider: providerId,
+      externalAccountId: account.externalAccountId,
+      displayName: account.displayName ?? undefined,
+      address: account.emailAddress ?? undefined,
+      capabilities: definition.capabilities,
+      metadata: { channelAccountId: account.id },
+    };
+    return {
+      account,
+      connected,
+      adapter: new UnipileMessagingAdapter(providerId, connected, definition.capabilities),
+    };
+  }
+
+  router.get(base + "/conversations", requireAuth, async (request, response) => {
+    const context = await loadAccount(request, response);
+    if (!context) return;
+    const limit = Math.min(Math.max(Number(request.query.limit) || 30, 1), 100);
+    try {
+      const result = await context.adapter.listConversations({
+        account: context.connected,
+        cursor: typeof request.query.cursor === "string" ? request.query.cursor : undefined,
+        limit,
+      });
+      response.json(result);
+    } catch (error) {
+      response.status(502).json({ error: error instanceof Error ? error.message : "Could not load conversations" });
+    }
+  });
+
+  router.get(base + "/conversations/:conversationId/messages", requireAuth, async (request, response) => {
+    const context = await loadAccount(request, response);
+    if (!context) return;
+    const limit = Math.min(Math.max(Number(request.query.limit) || 50, 1), 100);
+    try {
+      const result = await context.adapter.listMessages({
+        account: context.connected,
+        externalThreadId: String(request.params.conversationId),
+        cursor: typeof request.query.cursor === "string" ? request.query.cursor : undefined,
+        limit,
+      });
+      response.json(result);
+    } catch (error) {
+      response.status(502).json({ error: error instanceof Error ? error.message : "Could not read messages" });
+    }
+  });
+
+  router.post(base + "/conversations/:conversationId/messages", requireAuth, async (request, response) => {
+    const context = await loadAccount(request, response);
+    if (!context) return;
+    const parsed = z.object({
+      text: z.string().min(1).max(20_000),
+      idempotencyKey: z.string().min(8).max(128),
+    }).safeParse(request.body);
+    if (!parsed.success) {
+      response.status(400).json({ error: "Invalid message", details: parsed.error.flatten() });
+      return;
+    }
+    const key = parsed.data.idempotencyKey;
+    const where = {
+      channelAccountId_idempotencyKey: {
+        channelAccountId: context.account.id,
+        idempotencyKey: key,
+      },
+    };
+    try {
+      const prior = await prisma.outboundDelivery.findUnique({ where });
+      if (prior?.status === "SENT") {
+        response.json({ sent: true, duplicate: true, externalMessageId: prior.externalMessageId });
+        return;
+      }
+      if (prior?.status === "PROCESSING") {
+        response.status(409).json({ error: "This send request is already being processed" });
+        return;
+      }
+      if (prior) {
+        const changed = await prisma.outboundDelivery.updateMany({
+          where: { id: prior.id, status: "FAILED" },
+          data: { status: "PROCESSING", errorCode: null },
+        });
+        if (changed.count !== 1) {
+          response.status(409).json({ error: "This send request is already being processed" });
+          return;
+        }
+      } else {
+        await prisma.outboundDelivery.create({
+          data: {
+            tenantId: context.account.tenantId,
+            agentId: context.account.agentId,
+            channelAccountId: context.account.id,
+            idempotencyKey: key,
+            status: "PROCESSING",
+          },
+        });
+      }
+    } catch (error) {
+      if (typeof error === "object" && error !== null && "code" in error && error.code === "P2002") {
+        response.status(409).json({ error: "This send request is already being processed" });
+        return;
+      }
+      response.status(503).json({ error: "Could not reserve outbound delivery" });
+      return;
+    }
+
+    try {
+      const sent = await context.adapter.sendMessage({
+        account: context.connected,
+        externalThreadId: String(request.params.conversationId),
+        recipient: "",
+        text: parsed.data.text,
+        idempotencyKey: key,
+      });
+      const conversation = await prisma.conversation.upsert({
+        where: {
+          channelAccountId_externalThreadId: {
+            channelAccountId: context.account.id,
+            externalThreadId: String(request.params.conversationId),
+          },
+        },
+        create: {
+          channelAccountId: context.account.id,
+          externalThreadId: String(request.params.conversationId),
+          lastMessageAt: sent.acceptedAt,
+        },
+        update: { lastMessageAt: sent.acceptedAt },
+        select: { id: true },
+      });
+      await prisma.message.upsert({
+        where: {
+          conversationId_externalMessageId: {
+            conversationId: conversation.id,
+            externalMessageId: sent.externalMessageId,
+          },
+        },
+        create: {
+          conversationId: conversation.id,
+          externalMessageId: sent.externalMessageId,
+          direction: "OUTBOUND",
+          textBody: parsed.data.text,
+          sentAt: sent.acceptedAt,
+        },
+        update: { textBody: parsed.data.text, sentAt: sent.acceptedAt },
+      });
+      await prisma.outboundDelivery.update({
+        where,
+        data: { status: "SENT", externalMessageId: sent.externalMessageId },
+      });
+      response.status(202).json({ sent: true, ...sent });
+    } catch (error) {
+      await prisma.outboundDelivery.update({
+        where,
+        data: { status: "FAILED", errorCode: "PROVIDER_SEND_FAILED" },
+      }).catch(() => undefined);
+      response.status(502).json({ error: error instanceof Error ? error.message : "Message delivery failed" });
+    }
+  });
+
+  return router;
+}
