@@ -73,6 +73,20 @@ model Agent {
   @@index([tenantId])
 }
 
+model OAuthAttempt {
+  id                 String   @id @default(cuid())
+  tenantId           String
+  agentId            String
+  provider           Provider
+  stateHash          String   @unique
+  codeVerifierCipher Bytes
+  expiresAt          DateTime
+  usedAt             DateTime?
+  createdAt          DateTime @default(now())
+  agent              Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  @@index([agentId, expiresAt])
+}
+
 model ChannelAccount {
   id                String        @id @default(cuid())
   tenantId          String
