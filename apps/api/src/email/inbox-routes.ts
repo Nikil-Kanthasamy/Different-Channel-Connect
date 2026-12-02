@@ -142,7 +142,18 @@ export function createEmailInboxRouter(prisma: PrismaClient, requireAuth: Reques
         return;
       }
       if (prior) {
-        await prisma.outboundDelivery.update({ where, data: { status: "PROCESSING", errorCode: null } });
+        if (prior.status !== "FAILED") {
+          response.status(409).json({ error: "This send request cannot be retried in its current state" });
+          return;
+        }
+        const claimed = await prisma.outboundDelivery.updateMany({
+          where: { id: prior.id, status: "FAILED" },
+          data: { status: "PROCESSING", errorCode: null },
+        });
+        if (claimed.count !== 1) {
+          response.status(409).json({ error: "This send request is already being processed" });
+          return;
+        }
       } else {
         await prisma.outboundDelivery.create({
           data: {
