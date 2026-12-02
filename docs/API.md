@@ -45,6 +45,16 @@ The callback exchanges the code with PKCE, retrieves the mailbox identity, enfor
 The messaging adapter uses Unipile v2 account-scoped chat/message endpoints. The IMAP email adapter uses folder-scoped Unipile v2 email endpoints. The webhook handler stores unique events and upserts conversation/message records. Provider webhook endpoints must be registered in the Unipile dashboard with message and account lifecycle event types.
 
 
+
+## Sender security rules
+
+- GET /agents/:agentId/accounts/:accountId/sender-rules — get the per-account rule mode and identifiers.
+- PUT /agents/:agentId/accounts/:accountId/sender-rules — body { mode: OFF|BLACKLIST|WHITELIST, senderIdentifiers: [] }.
+- POST /agents/:agentId/accounts/:accountId/sender-rules/import — body { csv, mode? }; imports the first CSV column, up to 100 rows.
+
+Inbound Unipile message/email events are checked against the account's rule before conversation/message persistence. WhatsApp identifiers are normalized to digits; other sender identifiers are trimmed and case-folded.
+
+
 ## Email inbox and delivery
 
 All paths below are scoped to an authenticated tenant and agent and require a connected Gmail or Outlook account.
