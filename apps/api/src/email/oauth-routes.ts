@@ -148,7 +148,7 @@ export function createEmailOAuthRouter(prisma: PrismaClient, requireAuth: Reques
 
       const existing = await prisma.channelAccount.findUnique({
         where: { provider_externalAccountId: { provider: providerEnum, externalAccountId } },
-        select: { id: true, tenantId: true, agentId: true },
+        select: { id: true, tenantId: true, agentId: true, status: true },
       });
       if (existing && (existing.tenantId !== payload.tenantId || existing.agentId !== payload.agentId)) {
         response.status(409).json({ error: "This mailbox is already connected to another agent" });
@@ -156,6 +156,20 @@ export function createEmailOAuthRouter(prisma: PrismaClient, requireAuth: Reques
       }
 
       const account = await prisma.$transaction(async (tx) => {
+        if (!existing || existing.status === "DISCONNECTED") {
+          const lockKey = payload.tenantId + ":" + payload.agentId + ":" + providerId;
+          await tx.$queryRawUnsafe("SELECT pg_advisory_xact_lock(hashtext($1))", lockKey);
+          const activeCount = await tx.channelAccount.count({
+            where: {
+              tenantId: payload.tenantId,
+              agentId: payload.agentId,
+              provider: providerEnum,
+              status: { not: "DISCONNECTED" },
+            },
+          });
+          const maximum = Number(process.env.MAX_ACCOUNTS_PER_PROVIDER_PER_AGENT) || 4;
+          if (activeCount >= maximum) throw new Error("Provider account capacity reached");
+        }
         const saved = existing
           ? await tx.channelAccount.update({
               where: { id: existing.id },
@@ -216,9 +230,8 @@ export function createEmailOAuthRouter(prisma: PrismaClient, requireAuth: Reques
       appUrl.searchParams.set("account", account.id);
       response.redirect(303, appUrl.toString());
     } catch (error) {
-      response.status(400).json({
-        error: error instanceof Error ? error.message : "OAuth callback failed",
-      });
+      const message = error instanceof Error ? error.message : "OAuth callback failed";
+      response.status(message.includes("capacity") ? 409 : 400).json({ error: message });
     }
   }
 
