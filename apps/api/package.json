@@ -5,12 +5,12 @@
   "type": "module",
   "scripts": {
     "dev": "tsx watch src/server.ts",
-    "build": "prisma generate && tsc -p tsconfig.json",
+    "build": "prisma generate --schema ../../prisma/schema.prisma && tsc -p tsconfig.json",
     "start": "node dist/server.js",
-    "typecheck": "prisma generate && tsc --noEmit -p tsconfig.json",
+    "typecheck": "prisma generate --schema ../../prisma/schema.prisma && tsc --noEmit -p tsconfig.json",
     "test": "tsx --test test/**/*.test.ts",
-    "db:generate": "prisma generate",
-    "db:push": "prisma db push"
+    "db:generate": "prisma generate --schema ../../prisma/schema.prisma",
+    "db:push": "prisma db push --schema ../../prisma/schema.prisma"
   },
   "dependencies": {
     "@prisma/client": "^6.2.1",
