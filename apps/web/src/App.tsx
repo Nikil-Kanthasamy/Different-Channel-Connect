@@ -33,6 +33,8 @@ export default function App() {
   const [accountId, setAccountId] = useState("");
   const [folders, setFolders] = useState<Folder[]>([]);
   const [folderId, setFolderId] = useState("");
+  const [senderMode, setSenderMode] = useState<"OFF" | "BLACKLIST" | "WHITELIST">("OFF");
+  const [senderIds, setSenderIds] = useState("");
   const [threads, setThreads] = useState<Thread[]>([]);
   const [threadId, setThreadId] = useState("");
   const [messages, setMessages] = useState<Message[]>([]);
@@ -81,6 +83,19 @@ export default function App() {
     }).catch((e: unknown) => live && setError(e instanceof Error ? e.message : "Could not load accounts"));
     return () => { live = false; };
   }, [token, agentId, notice]);
+
+  useEffect(() => {
+    if (!token || !agentId || !accountId) { setSenderMode("OFF"); setSenderIds(""); return; }
+    let live = true;
+    api<{ mode: "OFF" | "BLACKLIST" | "WHITELIST"; senderIdentifiers: string[] }>(
+      "/api/v1/agents/" + agentId + "/accounts/" + accountId + "/sender-rules", token,
+    ).then((rule) => {
+      if (!live) return;
+      setSenderMode(rule.mode);
+      setSenderIds(rule.senderIdentifiers.join("\n"));
+    }).catch((e: unknown) => live && setError(e instanceof Error ? e.message : "Could not load sender rules"));
+    return () => { live = false; };
+  }, [token, agentId, accountId]);
 
   useEffect(() => {
     if (!token || !agentId || !accountId) { setFolders([]); setFolderId(""); return; }
@@ -136,6 +151,22 @@ export default function App() {
       sessionStorage.setItem("dcc_session", result.token); setToken(result.token);
       setNotice(mode === "register" ? "Workspace created." : "Signed in.");
     } catch (e) { setError(e instanceof Error ? e.message : "Authentication failed"); }
+    finally { setBusy(false); }
+  }
+
+  async function saveSenderRules() {
+    if (!token || !agentId || !accountId) return;
+    setBusy(true); setError("");
+    try {
+      await api("/api/v1/agents/" + agentId + "/accounts/" + accountId + "/sender-rules", token, {
+        method: "PUT",
+        body: JSON.stringify({
+          mode: senderMode,
+          senderIdentifiers: senderIds.split(/\r?\n/).map((value) => value.trim()).filter(Boolean),
+        }),
+      });
+      setNotice("Sender security rules saved.");
+    } catch (e) { setError(e instanceof Error ? e.message : "Could not save sender rules"); }
     finally { setBusy(false); }
   }
 
@@ -207,6 +238,12 @@ export default function App() {
         <div className="section-heading"><div><p className="eyebrow">AGENT WORKSPACE</p><h3>Connected accounts</h3></div><span>{accounts.length} accounts</span></div>
         <label className="agent-picker">Active agent<select value={agentId} onChange={(e) => { setAgentId(e.target.value); setAccountId(""); setThreadId(""); }}>{agents.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
         <div className="account-list">{accounts.map((a) => <button key={a.id} className={"account-chip " + (accountId === a.id ? "active" : "")} onClick={() => setAccountId(a.id)}><strong>{a.emailAddress || a.displayName || a.externalAccountId}</strong><span>{a.provider} · {a.status}</span></button>)}{!accounts.length && <p className="muted">No accounts connected yet.</p>}</div>
+        {accountId && <div className="sender-rules">
+          <h4>Sender security</h4>
+          <label>Policy<select value={senderMode} onChange={(e) => setSenderMode(e.target.value as "OFF" | "BLACKLIST" | "WHITELIST")}><option value="OFF">Off — allow all senders</option><option value="BLACKLIST">Blacklist — block listed senders</option><option value="WHITELIST">Whitelist — allow only listed senders</option></select></label>
+          <label>Sender identifiers, one per line<textarea rows={3} value={senderIds} onChange={(e) => setSenderIds(e.target.value)} placeholder="Phone numbers, usernames, profile IDs or email addresses" /></label>
+          <button className="secondary-button" disabled={busy} onClick={saveSenderRules}>Save sender rules</button>
+        </div>}
       </section>
       <section className="section"><div className="section-heading"><div><p className="eyebrow">MESSAGING</p><h3>Social and chat channels</h3></div><span>{messaging.length} providers</span></div><div className="provider-grid">{messaging.map((p) => <ProviderCard key={p.id} provider={p} ready={readiness[p.id] ?? false} onConnect={() => connect(p.id)} busy={busy} />)}</div></section>
       <section className="section"><div className="section-heading"><div><p className="eyebrow">EMAIL</p><h3>Email accounts</h3></div><span>{emailProviders.length} providers</span></div><div className="provider-grid">{emailProviders.map((p) => <ProviderCard key={p.id} provider={p} ready={readiness[p.id] ?? false} onConnect={() => connect(p.id)} busy={busy} />)}</div></section>
