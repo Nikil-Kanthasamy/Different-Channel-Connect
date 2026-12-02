@@ -1,0 +1,66 @@
+import type { RequestHandler } from "express";
+
+type Bucket = { startedAt: number; count: number };
+
+export class FixedWindowRateLimiter {
+  private readonly buckets = new Map<string, Bucket>();
+
+  constructor(
+    private readonly windowMs: number,
+    private readonly maxRequests: number,
+    private readonly maxKeys = 10_000,
+  ) {
+    if (!Number.isSafeInteger(windowMs) || windowMs < 1) throw new Error("windowMs must be a positive integer");
+    if (!Number.isSafeInteger(maxRequests) || maxRequests < 1) throw new Error("maxRequests must be a positive integer");
+    if (!Number.isSafeInteger(maxKeys) || maxKeys < 1) throw new Error("maxKeys must be a positive integer");
+  }
+
+  consume(key: string, now = Date.now()): { allowed: boolean; remaining: number; retryAfterSeconds: number } {
+    let bucket = this.buckets.get(key);
+    if (!bucket || now - bucket.startedAt >= this.windowMs || now < bucket.startedAt) {
+      bucket = { startedAt: now, count: 0 };
+      this.buckets.set(key, bucket);
+    }
+
+    if (bucket.count >= this.maxRequests) {
+      return {
+        allowed: false,
+        remaining: 0,
+        retryAfterSeconds: Math.max(1, Math.ceil((bucket.startedAt + this.windowMs - now) / 1000)),
+      };
+    }
+
+    bucket.count += 1;
+    if (this.buckets.size > this.maxKeys) {
+      for (const [entryKey, entry] of this.buckets) {
+        if (now - entry.startedAt >= this.windowMs || now < entry.startedAt) this.buckets.delete(entryKey);
+      }
+      while (this.buckets.size > this.maxKeys) {
+        const oldest = this.buckets.keys().next().value;
+        if (oldest === undefined) break;
+        this.buckets.delete(oldest);
+      }
+    }
+    return { allowed: true, remaining: this.maxRequests - bucket.count, retryAfterSeconds: 0 };
+  }
+}
+
+export function createAuthRateLimit(options?: { windowMs?: number; maxRequests?: number }): RequestHandler {
+  const limiter = new FixedWindowRateLimiter(
+    options?.windowMs ?? 15 * 60 * 1000,
+    options?.maxRequests ?? 10,
+  );
+  return (request, response, next) => {
+    // Deliberately use the socket address, not an untrusted X-Forwarded-For header.
+    const key = request.socket.remoteAddress ?? "unknown";
+    const decision = limiter.consume(key);
+    response.setHeader("RateLimit-Limit", String(options?.maxRequests ?? 10));
+    response.setHeader("RateLimit-Remaining", String(decision.remaining));
+    if (!decision.allowed) {
+      response.setHeader("Retry-After", String(decision.retryAfterSeconds));
+      response.status(429).json({ error: "Too many authentication attempts. Please try again later." });
+      return;
+    }
+    next();
+  };
+}
