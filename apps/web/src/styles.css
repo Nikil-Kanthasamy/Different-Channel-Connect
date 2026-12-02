@@ -78,3 +78,9 @@ footer { border-top: 1px solid #252d42; margin-top: 44px; padding-top: 18px; col
 
 .folder-picker { display: flex; align-items: center; gap: 10px; margin: 0 0 14px; color: #aab6ce; font-size: 11px; }
 .folder-picker select { min-width: 160px; border: 1px solid #34415e; background: #0c1426; color: #f4f6fb; border-radius: 8px; padding: 8px 10px; font: inherit; }
+
+.sender-rules { display: grid; grid-template-columns: minmax(180px, 240px) 1fr auto; align-items: end; gap: 12px; border-top: 1px solid #27324a; margin-top: 16px; padding-top: 15px; }
+.sender-rules h4 { grid-column: 1 / -1; margin: 0; font-size: 13px; }
+.sender-rules label { display: grid; gap: 6px; color: #aab6ce; font-size: 11px; }
+.sender-rules select, .sender-rules textarea { border: 1px solid #34415e; background: #0c1426; color: #f4f6fb; border-radius: 8px; padding: 9px; font: inherit; }
+@media (max-width: 700px) { .sender-rules { grid-template-columns: 1fr; } }
