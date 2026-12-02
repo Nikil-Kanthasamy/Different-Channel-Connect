@@ -24,6 +24,16 @@ describe("evaluateAccountCapacity", () => {
     assert.equal(result?.allowed, false);
   });
 
+  it("supports more than the four-account baseline by default", () => {
+    const result = evaluateAccountCapacity({
+      providerId: "gmail",
+      currentCount: 4,
+      requestedCount: 1,
+    });
+    assert.equal(result?.allowed, true);
+    assert.equal(result?.configuredMaximum, 10);
+  });
+
   it("rejects unknown providers", () => {
     assert.equal(evaluateAccountCapacity({
       providerId: "unknown",
