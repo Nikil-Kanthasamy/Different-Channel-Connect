@@ -8,6 +8,7 @@ import { PROVIDERS } from "./channels/catalog.js";
 import { evaluateAccountCapacity } from "./channels/capacity.js";
 import { emailOAuthReadiness } from "./email/oauth-config.js";
 import { createEmailOAuthRouter } from "./email/oauth-routes.js";
+import { createEmailInboxRouter } from "./email/inbox-routes.js";
 import { createSessionToken, hashPassword, sessionAuth, verifyPassword } from "./security/auth.js";
 
 const app = express();
@@ -122,6 +123,7 @@ app.post("/api/v1/auth/login", async (request, response) => {
 
 const requireAuth = sessionAuth(prisma);
 app.use("/api/v1", createEmailOAuthRouter(prisma, requireAuth));
+app.use("/api/v1", createEmailInboxRouter(prisma, requireAuth));
 app.get("/api/v1/auth/me", requireAuth, async (request, response) => {
   response.json({ user: { id: request.auth!.userId, email: request.auth!.email }, tenantId: request.auth!.tenantId });
 });
