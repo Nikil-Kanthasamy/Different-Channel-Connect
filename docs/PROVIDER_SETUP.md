@@ -34,7 +34,7 @@
 ## Social channels through Unipile
 Configure UNIPILE_DSN (the Unipile API host/DSN), UNIPILE_ACCESS_TOKEN, UNIPILE_WEBHOOK_BASE_URL (a public HTTPS base URL), and UNIPILE_WEBHOOK_SECRET (the webhook endpoint secret from the Unipile dashboard). For local testing, expose the API through an HTTPS tunnel; localhost callback URLs are rejected.
 
-The application creates Hosted Auth links for WhatsApp, Instagram, LinkedIn and Telegram. The user completes provider authentication on Unipile's hosted page; the server callback matches the account to the tenant and agent, then stores the Unipile account ID. The messaging API uses Unipile v2 account-scoped chat/message endpoints.
+The application creates Hosted Auth links for WhatsApp, Instagram, LinkedIn and Telegram. The user completes provider authentication on Unipile's hosted page; the server callback matches the account to the tenant and agent, then stores the Unipile account ID. The messaging API uses Unipile v2 account-scoped chat/message endpoints. The same Hosted Auth flow also supports generic IMAP mailboxes using the imap_smtp provider option; its inbox/send adapter uses Unipile's v2 folder-scoped email endpoints.
 
 In the Unipile dashboard, register a webhook endpoint pointing to /api/v1/channels/webhook/unipile. Subscribe to message.new, message.update, message.delete, chat.update, account.add, account.reconnect, account.status.running, account.status.disconnected and account.status.errored. Copy that endpoint's signing secret into UNIPILE_WEBHOOK_SECRET. The API verifies the unipile-signature HMAC over the raw body and rejects stale signatures.
 
