@@ -7,7 +7,7 @@ function open(cipher: Uint8Array): string {
 }
 function seal(value: string): Buffer {
   const payload = encryptSecret(value, decodeEncryptionKey(), process.env.TOKEN_ENCRYPTION_KEY_ID || "local-v1");
-  return Buffer.from(JSON.stringify(payload), "utf8");
+  return new Uint8Array(Buffer.from(JSON.stringify(payload), "utf8"));
 }
 
 export async function resolveEmailAccessToken(prisma: PrismaClient, channelAccountId: string): Promise<string> {
