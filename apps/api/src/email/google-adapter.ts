@@ -162,10 +162,25 @@ export class GmailAdapter implements EmailProviderAdapter {
     });
   }
   async replyAll(input: EmailComposeInput & { inReplyTo: string }) {
-    return this.sendEmail({ ...input, threadId: input.threadId });
+    return this.reply(input);
   }
   async forward(input: EmailComposeInput & { forwardedMessageId: string }) {
-    return this.sendEmail(input);
+    const original = await this.request<GmailMessage>(input.account, "/messages/" + encodeURIComponent(input.forwardedMessageId) + "?format=full");
+    const originalSubject = header(original, "Subject") ?? "";
+    const forwardedBody = [
+      input.textBody ?? "",
+      "",
+      "---------- Forwarded message ----------",
+      "From: " + (header(original, "From") ?? ""),
+      "Subject: " + originalSubject,
+      "",
+      findBody(original.payload, "text/plain") ?? original.snippet ?? "",
+    ].join("\n");
+    return this.sendEmail({
+      ...input,
+      subject: input.subject || (originalSubject.startsWith("Fwd:") ? originalSubject : "Fwd: " + originalSubject),
+      textBody: forwardedBody,
+    });
   }
 
   async markRead(input: { account: ConnectedAccount; messageIds: string[]; read: boolean }) {
