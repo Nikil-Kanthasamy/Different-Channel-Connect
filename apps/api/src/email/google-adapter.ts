@@ -134,6 +134,8 @@ export class GmailAdapter implements EmailProviderAdapter {
       recipients("Cc", input.cc) +
       recipients("Bcc", input.bcc) +
       "Subject: " + input.subject.replace(/[\r\n]/g, " ") + "\r\n" +
+      (input.inReplyToHeader ? "In-Reply-To: " + input.inReplyToHeader.replace(/[\r\n]/g, "") + "\r\n" : "") +
+      (input.referencesHeader ? "References: " + input.referencesHeader.replace(/[\r\n]/g, "") + "\r\n" : "") +
       "MIME-Version: 1.0\r\n" +
       "Content-Type: text/plain; charset=UTF-8\r\n" +
       "Content-Transfer-Encoding: 8bit\r\n\r\n";
@@ -146,7 +148,18 @@ export class GmailAdapter implements EmailProviderAdapter {
   }
 
   async reply(input: EmailComposeInput & { inReplyTo: string }) {
-    return this.sendEmail({ ...input, threadId: input.threadId });
+    const original = await this.request<GmailMessage>(input.account, "/messages/" + encodeURIComponent(input.inReplyTo) + "?format=metadata&metadataHeaders=Message-ID&metadataHeaders=References&metadataHeaders=Subject");
+    const messageId = header(original, "Message-ID");
+    const priorReferences = header(original, "References");
+    const referencesHeader = [priorReferences, messageId].filter(Boolean).join(" ");
+    const originalSubject = header(original, "Subject") ?? "";
+    return this.sendEmail({
+      ...input,
+      subject: input.subject || (originalSubject.startsWith("Re:") ? originalSubject : "Re: " + originalSubject),
+      threadId: input.threadId ?? original.threadId,
+      inReplyToHeader: messageId,
+      referencesHeader: referencesHeader || undefined,
+    });
   }
   async replyAll(input: EmailComposeInput & { inReplyTo: string }) {
     return this.sendEmail({ ...input, threadId: input.threadId });
