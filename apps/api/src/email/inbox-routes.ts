@@ -6,7 +6,7 @@ import type { ProviderId } from "../channels/catalog.js";
 import { getProvider } from "../channels/catalog.js";
 import { createEmailAdapterRegistry } from "./registry.js";
 import { resolveEmailAccessToken } from "./token-resolver.js";
-import type { EmailComposeInput } from "./types.js";
+import type { EmailComposeInput, EmailProviderAdapter } from "./types.js";
 
 const addressSchema = z.object({
   address: z.string().email().max(320),
@@ -119,7 +119,7 @@ export function createEmailInboxRouter(prisma: PrismaClient, requireAuth: Reques
   async function sendWithIdempotency(
     request: Parameters<RequestHandler>[0],
     response: Parameters<RequestHandler>[1],
-    action: (input: EmailComposeInput) => Promise<{ externalMessageId: string; threadId?: string }>,
+    action: (input: EmailComposeInput, adapter: EmailProviderAdapter) => Promise<{ externalMessageId: string; threadId?: string }>,
   ) {
     const mailbox = await loadMailbox(request, response);
     if (!mailbox) return;
@@ -164,7 +164,7 @@ export function createEmailInboxRouter(prisma: PrismaClient, requireAuth: Reques
     }
 
     try {
-      const result = await action(input);
+      const result = await action(input, mailbox.adapter);
       await prisma.outboundDelivery.update({
         where,
         data: { status: "SENT", externalMessageId: result.externalMessageId },
@@ -180,11 +180,7 @@ export function createEmailInboxRouter(prisma: PrismaClient, requireAuth: Reques
   }
 
   router.post(base + "/send", requireAuth, async (request, response) => {
-    await sendWithIdempotency(request, response, (input) => {
-      const mailboxProvider = String(request.params.providerId ?? "");
-      void mailboxProvider;
-      return loadSendAdapter(prisma, request).then((adapter) => adapter.sendEmail(input));
-    });
+    await sendWithIdempotency(request, response, (input, adapter) => adapter.sendEmail(input));
   });
 
   router.post(base + "/reply", requireAuth, async (request, response) => {
@@ -193,10 +189,7 @@ export function createEmailInboxRouter(prisma: PrismaClient, requireAuth: Reques
       response.status(400).json({ error: "inReplyTo is required" });
       return;
     }
-    await sendWithIdempotency(request, response, async (input) => {
-      const adapter = await loadSendAdapter(prisma, request);
-      return adapter.reply({ ...input, inReplyTo });
-    });
+    await sendWithIdempotency(request, response, (input, adapter) => adapter.reply({ ...input, inReplyTo }));
   });
 
   router.post(base + "/reply-all", requireAuth, async (request, response) => {
@@ -205,10 +198,7 @@ export function createEmailInboxRouter(prisma: PrismaClient, requireAuth: Reques
       response.status(400).json({ error: "inReplyTo is required" });
       return;
     }
-    await sendWithIdempotency(request, response, async (input) => {
-      const adapter = await loadSendAdapter(prisma, request);
-      return adapter.replyAll({ ...input, inReplyTo });
-    });
+    await sendWithIdempotency(request, response, (input, adapter) => adapter.replyAll({ ...input, inReplyTo }));
   });
 
   router.post(base + "/forward", requireAuth, async (request, response) => {
@@ -217,10 +207,7 @@ export function createEmailInboxRouter(prisma: PrismaClient, requireAuth: Reques
       response.status(400).json({ error: "forwardedMessageId is required" });
       return;
     }
-    await sendWithIdempotency(request, response, async (input) => {
-      const adapter = await loadSendAdapter(prisma, request);
-      return adapter.forward({ ...input, forwardedMessageId });
-    });
+    await sendWithIdempotency(request, response, (input, adapter) => adapter.forward({ ...input, forwardedMessageId }));
   });
 
   router.post(base + "/mark-read", requireAuth, async (request, response) => {
@@ -258,19 +245,3 @@ export function createEmailInboxRouter(prisma: PrismaClient, requireAuth: Reques
   return router;
 }
 
-async function loadSendAdapter(prisma: PrismaClient, request: Parameters<RequestHandler>[0]) {
-  const account = await prisma.channelAccount.findFirst({
-    where: {
-      id: String(request.params.accountId),
-      agentId: String(request.params.agentId),
-      tenantId: request.auth!.tenantId,
-      status: "CONNECTED",
-      provider: { in: ["GMAIL", "OUTLOOK"] },
-    },
-    select: { id: true, provider: true },
-  });
-  if (!account) throw new Error("Connected email account not found");
-  const adapter = createEmailAdapterRegistry(() => resolveEmailAccessToken(prisma, account.id)).get(account.provider.toLowerCase());
-  if (!adapter) throw new Error("Email adapter is not available");
-  return adapter;
-}
