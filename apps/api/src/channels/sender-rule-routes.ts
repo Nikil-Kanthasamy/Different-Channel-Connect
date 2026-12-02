@@ -107,7 +107,7 @@ export function createSenderRuleRouter(prisma: PrismaClient, requireAuth: Reques
         senderIdentifiers: identifiers,
       },
       update: {
-        mode: parsed.data.mode ?? existing?.mode ?? "BLACKLIST",
+        mode: toDatabaseMode(parsed.data.mode ?? (existing ? fromDatabaseMode(existing.mode) : "BLACKLIST")),
         senderIdentifiers: identifiers,
       },
     });
