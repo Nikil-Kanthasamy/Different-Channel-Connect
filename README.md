@@ -17,9 +17,11 @@ This branch contains:
 - TypeScript API scaffold with provider catalog, configuration-readiness endpoint, and account-capacity policy endpoint.
 - Gmail and Microsoft Graph adapter implementations for listing folders, listing conversations, reading thread messages, sending email, replying, reply-all, forwarding, marking read, and archiving. Adapters accept an injected access-token resolver.
 - AES-256-GCM token encryption helpers and unit tests.
+- Persistent tenant-scoped registration, login, logout, session authentication, agent management, and account-list API endpoints. Passwords use scrypt; opaque session tokens are stored as SHA-256 digests.
+- Gmail and Outlook OAuth start/callback routes using PKCE, signed expiring state, one-time persisted OAuth attempts, encrypted token storage, and tenant/agent ownership checks.
 - Local PostgreSQL and Redis Docker Compose services and GitHub Actions checks.
 
-**Not yet production-ready:** OAuth authorization/callback flows, persistent token resolver and database integration, authenticated account/conversation routes, live Unipile adapters, webhook workers, inbound sync, production inbox UI, and end-to-end provider tests still need implementation and provider credentials. The adapters are not yet wired into authenticated HTTP routes. The readiness endpoint only checks whether configuration values exist; it does not validate credentials or connectivity.
+**Not yet production-ready:** Token refresh/access-token resolver, authenticated conversation/message endpoints, live Unipile adapters, webhook workers, inbound sync, production inbox UI, and end-to-end provider tests still need implementation and provider credentials. OAuth requires valid Google/Microsoft app credentials, `OAUTH_STATE_SECRET`, `TOKEN_ENCRYPTION_KEY`, and a reachable callback URL. The adapters are not yet wired into authenticated HTTP routes. The readiness endpoint only checks whether configuration values exist; it does not validate credentials or connectivity.
 
 ## Local development
 1. Copy .env.example to apps/api/.env and fill local values.
@@ -29,7 +31,7 @@ This branch contains:
 5. Open http://localhost:5173.
 6. Check API health at http://localhost:4101/health.
 
-The API currently has no authentication or persistence middleware; do not expose it publicly or connect real accounts yet.
+Run `npm run db:push` in `apps/api` after setting `DATABASE_URL` to create/update the development schema. The API includes initial session authentication and tenant-scoped routes, but it is not yet hardened for public production deployment. Use HTTPS, rate limiting, secure deployment secrets, and a reviewed migration process before production.
 
 ## Documentation
 - [Product requirements](docs/PRODUCT_REQUIREMENTS.md)
