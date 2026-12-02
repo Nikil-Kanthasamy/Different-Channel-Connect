@@ -1,44 +1,44 @@
 # Different Channel Connect
 
-A multi-account communications hub for messaging and email channels, built around an agent-scoped account model.
+A multi-account communications workspace for agent-scoped messaging and email channels.
 
-## Supported providers
-- WhatsApp, Instagram, LinkedIn, Telegram (Unipile integration)
-- Gmail (Google OAuth / Gmail API)
-- Outlook / Microsoft 365 (Microsoft OAuth / Microsoft Graph)
-- Other email providers through an optional IMAP/SMTP adapter
+## Provider catalog
+- WhatsApp, Instagram, LinkedIn and Telegram — planned through Unipile.
+- Gmail — Google OAuth and Gmail API.
+- Outlook / Microsoft 365 — Microsoft OAuth and Microsoft Graph.
+- Other email providers — IMAP/SMTP is listed in the catalog but its connector is not implemented yet.
 
-Each provider is designed to support at least four connected accounts per agent. The account limit is configurable rather than hard-coded as a ceiling.
+The capacity policy supports a minimum baseline of four connected accounts per provider per agent. The configured maximum is adjustable.
 
-## Current implementation status
-This branch contains:
-- Product requirements, architecture, provider setup documentation, and a provider overview UI.
-- PostgreSQL/Prisma data model for tenants, agents, accounts, encrypted credentials, conversations, messages, attachments, sender rules, webhook events, sync cursors, and outbound idempotency.
-- TypeScript API scaffold with provider catalog, configuration-readiness endpoint, and account-capacity policy endpoint.
-- Gmail and Microsoft Graph adapter implementations for listing folders, listing conversations, reading thread messages, sending email, replying, reply-all, forwarding, marking read, and archiving. Adapters accept an injected access-token resolver.
-- AES-256-GCM token encryption helpers and unit tests.
-- Persistent tenant-scoped registration, login, logout, session authentication, agent management, and account-list API endpoints. Passwords use scrypt; opaque session tokens are stored as SHA-256 digests.
-- Gmail and Outlook OAuth start/callback routes using PKCE, signed expiring state, one-time persisted OAuth attempts, encrypted token storage, and tenant/agent ownership checks.
-- Local PostgreSQL and Redis Docker Compose services and GitHub Actions checks.
+## Implemented in this branch
+- React workspace with registration/sign-in, agent selection, mailbox connection actions, connected-account list, email inbox, message reading, and send/reply UI.
+- PostgreSQL/Prisma schema for tenants, users, sessions, agents, channel accounts, encrypted credentials, OAuth attempts, conversations, messages, attachments, sender rules, provider events, sync cursors, outbound delivery and audit records.
+- Persistent tenant-scoped authentication: scrypt password hashes, random bearer sessions, SHA-256 session-token digests, logout/revocation, and tenant-scoped agent/account endpoints.
+- Gmail and Outlook OAuth start/callback flow with authorization code + PKCE, signed expiring state, one-time persisted attempts, mailbox identity lookup, tenant/agent ownership checks, and AES-256-GCM credential encryption.
+- Encrypted token refresh resolver for Google and Microsoft OAuth.
+- Gmail API and Microsoft Graph adapters for folders, conversation listing, message reading, sending, replying, reply-all, forwarding, mark-read and archive.
+- Authenticated email inbox endpoints and outbound delivery idempotency records. Account capacity is checked before OAuth and atomically rechecked in the database at callback time.
+- Unit tests, CI, local PostgreSQL/Redis Compose setup, and provider/API/architecture documentation.
 
-**Not yet production-ready:** Token refresh/access-token resolver, authenticated conversation/message endpoints, live Unipile adapters, webhook workers, inbound sync, production inbox UI, and end-to-end provider tests still need implementation and provider credentials. OAuth requires valid Google/Microsoft app credentials, `OAUTH_STATE_SECRET`, `TOKEN_ENCRYPTION_KEY`, and a reachable callback URL. The adapters are not yet wired into authenticated HTTP routes. The readiness endpoint only checks whether configuration values exist; it does not validate credentials or connectivity.
+## Not production-ready yet
+Live provider account tests require the user's own Google and Microsoft OAuth app credentials. Social-channel Unipile linking, webhook verification and processing workers, IMAP/SMTP, attachment download/storage, background sync, a true cross-account unified inbox, robust rate limiting, migration automation, deployment hardening and end-to-end tests remain outstanding. The current inbox UI can select and view one connected email account at a time. The provider readiness endpoint checks configuration presence only; it does not verify provider connectivity.
+
+Do not expose this development branch publicly or connect production mailboxes until the remaining security and operational controls are reviewed.
 
 ## Local development
-1. Copy .env.example to apps/api/.env and fill local values.
-2. Start dependencies from the repository root: docker compose up -d.
-3. In terminal 1: cd apps/api && npm install && npm run dev.
-4. In terminal 2: cd apps/web && npm install && npm run dev.
-5. Open http://localhost:5173.
-6. Check API health at http://localhost:4101/health.
-
-Run `npm run db:push` in `apps/api` after setting `DATABASE_URL` to create/update the development schema. The API includes initial session authentication and tenant-scoped routes, but it is not yet hardened for public production deployment. Use HTTPS, rate limiting, secure deployment secrets, and a reviewed migration process before production.
+1. Copy `.env.example` to `apps/api/.env` and set `DATABASE_URL`, `REDIS_URL`, `WEB_ORIGIN`, and `APP_BASE_URL`.
+2. For Google/Outlook connections, configure the matching OAuth client ID, secret and exact redirect URI, plus `OAUTH_STATE_SECRET` (at least 32 random characters), `TOKEN_ENCRYPTION_KEY` (base64-encoded 32-byte key), and optionally `TOKEN_ENCRYPTION_KEY_ID`.
+3. Start dependencies from the repository root: `docker compose up -d`.
+4. In `apps/api`, run `npm install`, `npm run db:push`, then `npm run dev`.
+5. In `apps/web`, run `npm install` and `npm run dev`.
+6. Open `http://localhost:5173`. API health is at `http://localhost:4101/health`.
 
 ## Documentation
 - [Product requirements](docs/PRODUCT_REQUIREMENTS.md)
 - [Architecture](docs/ARCHITECTURE.md)
 - [Provider setup](docs/PROVIDER_SETUP.md)
-- [Initial API surface](docs/API.md)
+- [API reference](docs/API.md)
 - [Prisma data model](prisma/schema.prisma)
 
 ## Security baseline
-Use HTTPS, least-privilege OAuth scopes, encrypted provider credentials, strict tenant/agent/account authorization, webhook verification, idempotent sends, audit logging, and provider rate limits. Never commit real secrets.
+Use HTTPS, least-privilege OAuth scopes, encrypted provider credentials, strict tenant/agent/account authorization, webhook verification, idempotent sends, audit logging, rate limits, key rotation, and retention/export/delete controls. Never commit real secrets.
