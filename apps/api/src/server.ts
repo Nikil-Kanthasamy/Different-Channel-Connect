@@ -21,7 +21,7 @@ app.use(express.json({ limit: "1mb" }));
 
 app.get("/health", async (_request, response) => {
   try {
-    await prisma.$queryRaw\`SELECT 1\`;
+    await prisma.$queryRawUnsafe("SELECT 1");
     response.json({ status: "ok", database: "connected", service: "different-channel-connect-api" });
   } catch {
     response.status(503).json({ status: "degraded", database: "unavailable" });
