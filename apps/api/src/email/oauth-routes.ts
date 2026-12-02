@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto";
-import { Router } from "express";
+import { Router, type Request, type Response, type RequestHandler } from "express";
 import { Prisma, PrismaClient, Provider } from "@prisma/client";
-import { getProvider } from "../channels/catalog.js";
 import { evaluateAccountCapacity } from "../channels/capacity.js";
 import { decryptSecret, decodeEncryptionKey, encryptSecret } from "../security/token-crypto.js";
 import {
@@ -34,10 +33,10 @@ function hashState(state: string): string {
   return createHash("sha256").update(state).digest("hex");
 }
 
-export function createEmailOAuthRouter(prisma: PrismaClient): Router {
+export function createEmailOAuthRouter(prisma: PrismaClient, requireAuth: RequestHandler): Router {
   const router = Router();
 
-  router.post("/agents/:agentId/providers/:providerId/connect", async (request, response) => {
+  router.post("/agents/:agentId/providers/:providerId/connect", requireAuth, async (request, response) => {
     const auth = request.auth;
     if (!auth) {
       response.status(401).json({ error: "Authentication required" });
@@ -56,7 +55,6 @@ export function createEmailOAuthRouter(prisma: PrismaClient): Router {
       response.status(404).json({ error: "Agent not found" });
       return;
     }
-    const providerDefinition = getProvider(providerId);
     const providerEnum = providerId.toUpperCase() as Provider;
     const currentCount = await prisma.channelAccount.count({
       where: { tenantId: auth.tenantId, agentId: agent.id, provider: providerEnum, status: { not: "DISCONNECTED" } },
@@ -97,7 +95,7 @@ export function createEmailOAuthRouter(prisma: PrismaClient): Router {
     }
   });
 
-  async function callback(providerId: "gmail" | "outlook", request: Parameters<Parameters<typeof router.get>[1]>[0], response: Parameters<Parameters<typeof router.get>[1]>[1]) {
+  async function callback(providerId: "gmail" | "outlook", request: Request, response: Response) {
     const state = typeof request.query.state === "string" ? request.query.state : "";
     const code = typeof request.query.code === "string" ? request.query.code : "";
     if (!state || !code) {
