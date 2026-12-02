@@ -10,6 +10,8 @@ import { evaluateAccountCapacity } from "./channels/capacity.js";
 import { emailOAuthReadiness } from "./email/oauth-config.js";
 import { createEmailOAuthRouter } from "./email/oauth-routes.js";
 import { createEmailInboxRouter } from "./email/inbox-routes.js";
+import { createUnipileRouter } from "./channels/unipile-routes.js";
+import { handleUnipileWebhook } from "./channels/unipile-webhook.js";
 import { createSessionToken, hashPassword, sessionAuth, verifyPassword } from "./security/auth.js";
 
 const app = express();
@@ -18,6 +20,16 @@ const port = Number(process.env.PORT ?? 4101);
 
 app.use(helmet());
 app.use(cors({ origin: process.env.WEB_ORIGIN?.split(",") ?? false }));
+app.post("/api/v1/channels/webhook/unipile", express.raw({ type: "application/json", limit: "2mb" }), async (request, response) => {
+  try {
+    const rawBody = Buffer.isBuffer(request.body) ? request.body : Buffer.from([]);
+    const result = await handleUnipileWebhook(prisma, rawBody, request.header("unipile-signature"));
+    response.status(200).json({ received: true, duplicate: result.duplicate });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Unipile webhook processing failed";
+    response.status(message.includes("signature") ? 401 : 503).json({ error: message });
+  }
+});
 app.use(express.json({ limit: "1mb" }));
 
 app.use((error: unknown, _request: express.Request, response: express.Response, next: express.NextFunction) => {
@@ -133,6 +145,7 @@ app.post("/api/v1/auth/login", async (request, response) => {
 });
 
 const requireAuth = sessionAuth(prisma);
+app.use("/api/v1", createUnipileRouter(prisma, requireAuth));
 app.use("/api/v1", createEmailOAuthRouter(prisma, requireAuth));
 app.use("/api/v1", createEmailInboxRouter(prisma, requireAuth));
 app.get("/api/v1/auth/me", requireAuth, async (request, response) => {
