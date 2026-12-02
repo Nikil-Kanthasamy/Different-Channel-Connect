@@ -139,19 +139,19 @@ export function createUnipileRouter(prisma: PrismaClient, requireAuth: RequestHa
         response.status(401).json({ error: "Invalid or expired Unipile callback" });
         return;
       }
+      const accountInfo = await unipileRequest<{
+        id: string; name?: string; status?: string; provider?: string; user_id?: string;
+      }>("/v2/accounts/" + encodeURIComponent(externalAccountId));
+      if (accountInfo.provider?.toLowerCase() !== attempt.provider.toLowerCase()) {
+        response.status(400).json({ error: "Unipile account provider did not match the requested provider" });
+        return;
+      }
       const claimed = await prisma.unipileConnectionAttempt.updateMany({
         where: { id: attempt.id, usedAt: null, expiresAt: { gt: new Date() } },
         data: { usedAt: new Date() },
       });
       if (claimed.count !== 1) {
         response.status(409).json({ error: "Unipile callback already processed" });
-        return;
-      }
-      const accountInfo = await unipileRequest<{
-        id: string; name?: string; status?: string; provider?: string; user_id?: string;
-      }>("/v2/accounts/" + encodeURIComponent(externalAccountId));
-      if (accountInfo.provider?.toLowerCase() !== attempt.provider.toLowerCase()) {
-        response.status(400).json({ error: "Unipile account provider did not match the requested provider" });
         return;
       }
       const existing = await prisma.channelAccount.findUnique({
