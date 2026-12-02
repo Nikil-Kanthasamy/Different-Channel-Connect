@@ -1,0 +1,42 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { evaluateAccountCapacity } from "../src/channels/capacity.js";
+
+describe("evaluateAccountCapacity", () => {
+  it("allows adding accounts up to the configured limit", () => {
+    const result = evaluateAccountCapacity({
+      providerId: "gmail",
+      currentCount: 3,
+      requestedCount: 1,
+      configuredMaximum: 4,
+    });
+    assert.equal(result?.allowed, true);
+    assert.equal(result?.remainingAfterRequest, 0);
+  });
+
+  it("rejects adding accounts beyond the configured limit", () => {
+    const result = evaluateAccountCapacity({
+      providerId: "outlook",
+      currentCount: 4,
+      requestedCount: 1,
+      configuredMaximum: 4,
+    });
+    assert.equal(result?.allowed, false);
+  });
+
+  it("rejects unknown providers", () => {
+    assert.equal(evaluateAccountCapacity({
+      providerId: "unknown",
+      currentCount: 0,
+    }), undefined);
+  });
+
+  it("requires configured capacity to meet the four-account baseline", () => {
+    const result = evaluateAccountCapacity({
+      providerId: "whatsapp",
+      currentCount: 0,
+      configuredMaximum: 3,
+    });
+    assert.equal(result?.allowed, false);
+  });
+});
