@@ -1,0 +1,72 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import type { ConnectedAccount } from "../src/channels/adapter.js";
+import { GmailAdapter } from "../src/email/google-adapter.js";
+import { MicrosoftGraphAdapter } from "../src/email/microsoft-adapter.js";
+
+const account: ConnectedAccount = {
+  provider: "gmail",
+  externalAccountId: "account-1",
+  capabilities: ["list_conversations", "read_messages", "send_messages"],
+};
+
+describe("GmailAdapter", () => {
+  it("lists labels as email folders", async () => {
+    const adapter = new GmailAdapter(async () => "test-token", async (input) => {
+      assert.match(String(input), /gmail\.googleapis\.com/);
+      return new Response(JSON.stringify({
+        labels: [{ id: "INBOX", name: "INBOX", messagesUnread: 2, messagesTotal: 9 }],
+      }), { status: 200 });
+    });
+    const folders = await adapter.listFolders(account);
+    assert.deepEqual(folders[0], { id: "INBOX", name: "INBOX", unreadCount: 2, totalCount: 9 });
+  });
+
+  it("sends a Gmail message using the messages send endpoint", async () => {
+    let requestBody = "";
+    const adapter = new GmailAdapter(async () => "test-token", async (input, init) => {
+      assert.match(String(input), /\/messages\/send$/);
+      requestBody = String(init?.body ?? "");
+      return new Response(JSON.stringify({ id: "sent-1", threadId: "thread-1" }), { status: 200 });
+    });
+    const result = await adapter.sendEmail({
+      account, to: [{ address: "person@example.com" }], subject: "Hello",
+      textBody: "Test message", idempotencyKey: "send-1",
+    });
+    assert.equal(result.externalMessageId, "sent-1");
+    assert.ok(JSON.parse(requestBody).raw);
+  });
+});
+
+describe("MicrosoftGraphAdapter", () => {
+  it("lists Outlook folders", async () => {
+    const adapter = new MicrosoftGraphAdapter(async () => "test-token", async (input) => {
+      assert.match(String(input), /graph\.microsoft\.com\/v1\.0\/me\/mailFolders/);
+      return new Response(JSON.stringify({
+        value: [{ id: "inbox-id", displayName: "Inbox", unreadItemCount: 1, totalItemCount: 4 }],
+      }), { status: 200 });
+    });
+    const folders = await adapter.listFolders({ ...account, provider: "outlook" });
+    assert.equal(folders[0]?.name, "Inbox");
+    assert.equal(folders[0]?.unreadCount, 1);
+  });
+
+  it("sends Outlook mail through Microsoft Graph", async () => {
+    let requestBody = "";
+    const adapter = new MicrosoftGraphAdapter(async () => "test-token", async (input, init) => {
+      assert.match(String(input), /\/me\/sendMail$/);
+      assert.equal(init?.method, "POST");
+      requestBody = String(init?.body ?? "");
+      return new Response(null, { status: 202 });
+    });
+    const result = await adapter.sendEmail({
+      account: { ...account, provider: "outlook" },
+      to: [{ address: "person@example.com" }],
+      subject: "Hello",
+      textBody: "Test message",
+      idempotencyKey: "send-2",
+    });
+    assert.equal(result.externalMessageId, "accepted-send-2");
+    assert.equal(JSON.parse(requestBody).message.subject, "Hello");
+  });
+});
