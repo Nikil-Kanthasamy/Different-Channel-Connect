@@ -79,6 +79,8 @@ app.get("/api/v1/providers/readiness", (_request, response) => {
   });
 });
 
+const authRateLimit = createAuthRateLimit();
+
 const registerSchema = z.object({
   tenantName: z.string().trim().min(2).max(100),
   email: z.string().trim().email().max(254).transform((value) => value.toLowerCase()),
@@ -154,7 +156,6 @@ app.post("/api/v1/auth/login", authRateLimit, async (request, response) => {
 });
 
 const requireAuth = sessionAuth(prisma);
-const authRateLimit = createAuthRateLimit();
 app.use("/api/v1", createUnipileRouter(prisma, requireAuth));
 app.use("/api/v1", createMessagingRouter(prisma, requireAuth));
 app.use("/api/v1", createSenderRuleRouter(prisma, requireAuth));
