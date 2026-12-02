@@ -23,7 +23,7 @@ function keyId(): string {
 }
 function seal(value: string): Buffer {
   const encrypted = encryptSecret(value, decodeEncryptionKey(), keyId());
-  return Buffer.from(JSON.stringify(encrypted), "utf8");
+  return new Uint8Array(Buffer.from(JSON.stringify(encrypted), "utf8"));
 }
 function unseal(value: Uint8Array): string {
   const encrypted = JSON.parse(Buffer.from(value).toString("utf8"));
