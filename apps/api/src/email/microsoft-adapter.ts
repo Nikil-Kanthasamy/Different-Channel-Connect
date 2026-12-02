@@ -1,0 +1,202 @@
+import type { ConnectedAccount } from "../channels/adapter.js";
+import type {
+  EmailAddress,
+  EmailComposeInput,
+  EmailFolder,
+  EmailProviderAdapter,
+  EmailThread,
+} from "./types.js";
+
+type GraphAddress = { emailAddress?: { name?: string; address?: string } };
+type GraphMessage = {
+  id: string;
+  conversationId: string;
+  subject?: string;
+  body?: { contentType?: string; content?: string };
+  from?: GraphAddress;
+  toRecipients?: GraphAddress[];
+  receivedDateTime?: string;
+  sentDateTime?: string;
+  isRead?: boolean;
+  hasAttachments?: boolean;
+  internetMessageId?: string;
+};
+function graphAddresses(items: GraphAddress[] = []): EmailAddress[] {
+  return items.flatMap((item) => item.emailAddress?.address
+    ? [{ address: item.emailAddress.address, name: item.emailAddress.name }]
+    : []);
+}
+function graphMessage(message: GraphMessage) {
+  const from = graphAddresses(message.from ? [message.from] : [])[0];
+  const date = message.receivedDateTime ?? message.sentDateTime;
+  return {
+    externalMessageId: message.id,
+    externalThreadId: message.conversationId,
+    direction: "INBOUND" as const,
+    sender: from ? { externalId: from.address, address: from.address, displayName: from.name } : undefined,
+    subject: message.subject,
+    textBody: message.body?.contentType?.toLowerCase() === "text" ? message.body.content : undefined,
+    htmlBody: message.body?.contentType?.toLowerCase() === "html" ? message.body.content : undefined,
+    sentAt: date ? new Date(date) : undefined,
+    receivedAt: message.receivedDateTime ? new Date(message.receivedDateTime) : undefined,
+    metadata: { isRead: message.isRead, hasAttachments: message.hasAttachments, internetMessageId: message.internetMessageId },
+  };
+}
+
+export class MicrosoftGraphAdapter implements EmailProviderAdapter {
+  constructor(
+    private readonly accessToken: (account: ConnectedAccount) => Promise<string>,
+    private readonly fetcher: typeof fetch = fetch,
+  ) {}
+
+  private async request<T>(account: ConnectedAccount, path: string, init: RequestInit = {}): Promise<T> {
+    const token = await this.accessToken(account);
+    const response = await this.fetcher("https://graph.microsoft.com/v1.0" + path, {
+      ...init,
+      headers: {
+        Authorization: "Bearer " + token,
+        "Content-Type": "application/json",
+        Prefer: 'outlook.body-content-type="html"',
+        ...init.headers,
+      },
+    });
+    if (!response.ok) {
+      const detail = await response.text();
+      throw new Error("Microsoft Graph " + response.status + ": " + detail.slice(0, 500));
+    }
+    if (response.status === 204 || response.status === 202) return undefined as T;
+    return await response.json() as T;
+  }
+
+  async listFolders(account: ConnectedAccount): Promise<EmailFolder[]> {
+    const data = await this.request<{ value?: Array<{ id: string; displayName: string; unreadItemCount?: number; totalItemCount?: number }> }>(account, "/me/mailFolders?$top=100");
+    return (data.value ?? []).map((folder) => ({
+      id: folder.id,
+      name: folder.displayName,
+      unreadCount: folder.unreadItemCount,
+      totalCount: folder.totalItemCount,
+    }));
+  }
+
+  async listThreads(input: { account: ConnectedAccount; folderId?: string; query?: string; cursor?: string; limit: number }) {
+    const folder = input.folderId ? "/me/mailFolders/" + encodeURIComponent(input.folderId) + "/messages" : "/me/messages";
+    const params = new URLSearchParams({
+      "$top": String(Math.min(Math.max(input.limit, 1), 100)),
+      "$select": "id,conversationId,subject,from,toRecipients,receivedDateTime,sentDateTime,isRead",
+      "$orderby": "receivedDateTime desc",
+    });
+    if (input.query) params.set("$search", '"' + input.query.replace(/"/g, "") + '"');
+    if (input.cursor) {
+      const separator = input.cursor.includes("?") ? "&" : "?";
+      const page = await this.request<{ value?: GraphMessage[]; "@odata.nextLink"?: string }>(input.account, input.cursor.startsWith("http") ? input.cursor.replace("https://graph.microsoft.com/v1.0", "") : folder + separator + params);
+      return this.groupThreads(page);
+    }
+    const page = await this.request<{ value?: GraphMessage[]; "@odata.nextLink"?: string }>(input.account, folder + "?" + params);
+    return this.groupThreads(page);
+  }
+
+  private groupThreads(page: { value?: GraphMessage[]; "@odata.nextLink"?: string }) {
+    const grouped = new Map<string, EmailThread>();
+    for (const message of page.value ?? []) {
+      const existing = grouped.get(message.conversationId);
+      const from = graphAddresses(message.from ? [message.from] : [])[0];
+      if (!existing) grouped.set(message.conversationId, {
+        externalThreadId: message.conversationId,
+        subject: message.subject,
+        participants: from ? [from] : [],
+        lastMessageAt: message.receivedDateTime ? new Date(message.receivedDateTime) : undefined,
+      });
+      else if (from && !existing.participants.some((p) => p.address === from.address)) existing.participants.push(from);
+    }
+    return {
+      items: [...grouped.values()],
+      nextCursor: page["@odata.nextLink"],
+    };
+  }
+
+  async listThreadMessages(input: { account: ConnectedAccount; threadId: string; cursor?: string; limit: number }) {
+    const params = new URLSearchParams({
+      "$top": String(Math.min(Math.max(input.limit, 1), 100)),
+      "$filter": "conversationId eq '" + input.threadId.replace(/'/g, "''") + "'",
+      "$select": "id,conversationId,subject,body,from,toRecipients,receivedDateTime,sentDateTime,isRead,hasAttachments,internetMessageId",
+      "$orderby": "receivedDateTime asc",
+    });
+    const path = input.cursor?.startsWith("http")
+      ? input.cursor.replace("https://graph.microsoft.com/v1.0", "")
+      : "/me/messages?" + params;
+    const data = await this.request<{ value?: GraphMessage[]; "@odata.nextLink"?: string }>(input.account, path);
+    return { items: (data.value ?? []).map(graphMessage), nextCursor: data["@odata.nextLink"] };
+  }
+
+  async sendEmail(input: EmailComposeInput) {
+    const graphRecipients = (items: EmailAddress[] = []) => items.map((item) => ({
+      emailAddress: { address: item.address, name: item.name },
+    }));
+    await this.request(input.account, "/me/sendMail", {
+      method: "POST",
+      body: JSON.stringify({
+        message: {
+          subject: input.subject,
+          body: { contentType: input.htmlBody ? "HTML" : "Text", content: input.htmlBody ?? input.textBody ?? "" },
+          toRecipients: graphRecipients(input.to),
+          ccRecipients: graphRecipients(input.cc),
+          bccRecipients: graphRecipients(input.bcc),
+          attachments: (input.attachments ?? []).map((attachment) => ({
+            "@odata.type": "#microsoft.graph.fileAttachment",
+            name: attachment.fileName,
+            contentType: attachment.mimeType,
+            contentBytes: attachment.contentBase64,
+          })),
+        },
+        saveToSentItems: true,
+      }),
+    });
+    return { externalMessageId: "accepted-" + input.idempotencyKey, threadId: input.threadId };
+  }
+
+  async reply(input: EmailComposeInput & { inReplyTo: string }) {
+    await this.request(input.account, "/me/messages/" + encodeURIComponent(input.inReplyTo) + "/reply", {
+      method: "POST",
+      body: JSON.stringify({ comment: input.textBody ?? input.htmlBody ?? "" }),
+    });
+    return { externalMessageId: "reply-accepted-" + input.idempotencyKey, threadId: input.threadId };
+  }
+
+  async replyAll(input: EmailComposeInput & { inReplyTo: string }) {
+    await this.request(input.account, "/me/messages/" + encodeURIComponent(input.inReplyTo) + "/replyAll", {
+      method: "POST",
+      body: JSON.stringify({ comment: input.textBody ?? input.htmlBody ?? "" }),
+    });
+    return { externalMessageId: "reply-all-accepted-" + input.idempotencyKey, threadId: input.threadId };
+  }
+
+  async forward(input: EmailComposeInput & { forwardedMessageId: string }) {
+    await this.request(input.account, "/me/messages/" + encodeURIComponent(input.forwardedMessageId) + "/forward", {
+      method: "POST",
+      body: JSON.stringify({
+        comment: input.textBody ?? input.htmlBody ?? "",
+        toRecipients: input.to.map((item) => ({ emailAddress: { address: item.address, name: item.name } })),
+      }),
+    });
+    return { externalMessageId: "forward-accepted-" + input.idempotencyKey, threadId: input.threadId };
+  }
+
+  async markRead(input: { account: ConnectedAccount; messageIds: string[]; read: boolean }) {
+    await Promise.all(input.messageIds.map((id) => this.request(input.account, "/me/messages/" + encodeURIComponent(id), {
+      method: "PATCH",
+      body: JSON.stringify({ isRead: input.read }),
+    })));
+  }
+
+  async archive(input: { account: ConnectedAccount; threadIds: string[] }) {
+    // Graph archives messages, not conversation IDs. Resolve conversation messages first.
+    await Promise.all(input.threadIds.map(async (threadId) => {
+      const params = new URLSearchParams({ "$filter": "conversationId eq '" + threadId.replace(/'/g, "''") + "'", "$select": "id" });
+      const result = await this.request<{ value?: Array<{ id: string }> }>(input.account, "/me/messages?" + params);
+      await Promise.all((result.value ?? []).map(({ id }) => this.request(input.account, "/me/messages/" + encodeURIComponent(id) + "/move", {
+        method: "POST",
+        body: JSON.stringify({ destinationId: "archive" }),
+      })));
+    }));
+  }
+}
