@@ -35,7 +35,7 @@ export const PROVIDERS: readonly ProviderDefinition[] = [
   { id: "telegram", label: "Telegram", family: "messaging", auth: "unipile_hosted", minimumAccountsPerAgent: 4, capabilities: messagingCapabilities },
   { id: "gmail", label: "Gmail", family: "email", auth: "google_oauth", minimumAccountsPerAgent: 4, capabilities: emailCapabilities },
   { id: "outlook", label: "Outlook / Microsoft 365", family: "email", auth: "microsoft_oauth", minimumAccountsPerAgent: 4, capabilities: emailCapabilities },
-  { id: "imap_smtp", label: "Other email (IMAP/SMTP)", family: "email", auth: "imap_smtp", minimumAccountsPerAgent: 4, capabilities: emailCapabilities },
+  { id: "imap_smtp", label: "Other email (IMAP/SMTP)", family: "email", auth: "unipile_hosted", minimumAccountsPerAgent: 4, capabilities: emailCapabilities },
 ] as const;
 
 export const DEFAULT_MAX_ACCOUNTS_PER_PROVIDER_PER_AGENT = 10;
