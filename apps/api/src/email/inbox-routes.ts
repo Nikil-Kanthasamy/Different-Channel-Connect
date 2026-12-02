@@ -1,7 +1,8 @@
 import { Router, type RequestHandler } from "express";
 import { PrismaClient } from "@prisma/client";
 import { z } from "zod";
-import type { ConnectedAccount, ProviderId } from "../channels/adapter.js";
+import type { ConnectedAccount } from "../channels/adapter.js";
+import type { ProviderId } from "../channels/catalog.js";
 import { getProvider } from "../channels/catalog.js";
 import { createEmailAdapterRegistry } from "./registry.js";
 import { resolveEmailAccessToken } from "./token-resolver.js";
@@ -105,7 +106,7 @@ export function createEmailInboxRouter(prisma: PrismaClient, requireAuth: Reques
     try {
       const result = await mailbox.adapter.listThreadMessages({
         account: mailbox.connected,
-        threadId: request.params.threadId,
+        threadId: String(request.params.threadId),
         cursor: typeof request.query.cursor === "string" ? request.query.cursor : undefined,
         limit,
       });
