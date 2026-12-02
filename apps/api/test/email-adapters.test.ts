@@ -36,6 +36,40 @@ describe("GmailAdapter", () => {
     assert.equal(result.externalMessageId, "sent-1");
     assert.ok(JSON.parse(requestBody).raw);
   });
+
+  it("threads Gmail replies with RFC message headers", async () => {
+    let sendBody = "";
+    let call = 0;
+    const adapter = new GmailAdapter(async () => "test-token", async (_input, init) => {
+      call += 1;
+      if (call === 1) {
+        return new Response(JSON.stringify({
+          id: "original-1",
+          threadId: "thread-1",
+          payload: { headers: [
+            { name: "Message-ID", value: "<original@example.com>" },
+            { name: "References", value: "<older@example.com>" },
+            { name: "Subject", value: "Question" },
+          ] },
+        }), { status: 200 });
+      }
+      sendBody = String(init?.body ?? "");
+      return new Response(JSON.stringify({ id: "reply-1", threadId: "thread-1" }), { status: 200 });
+    });
+    const result = await adapter.reply({
+      account,
+      to: [{ address: "person@example.com" }],
+      subject: "Re: Question",
+      textBody: "A reply",
+      inReplyTo: "original-1",
+      threadId: "thread-1",
+      idempotencyKey: "reply-1",
+    });
+    const raw = Buffer.from(JSON.parse(sendBody).raw, "base64url").toString("utf8");
+    assert.equal(result.threadId, "thread-1");
+    assert.match(raw, /In-Reply-To: <original@example\\.com>/);
+    assert.match(raw, /References: <older@example\\.com> <original@example\\.com>/);
+  });
 });
 
 describe("MicrosoftGraphAdapter", () => {
