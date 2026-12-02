@@ -69,7 +69,8 @@ model Agent {
   name      String
   createdAt DateTime         @default(now())
   tenant    Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  accounts  ChannelAccount[]
+  accounts       ChannelAccount[]
+  oauthAttempts  OAuthAttempt[]
   @@index([tenantId])
 }
 
