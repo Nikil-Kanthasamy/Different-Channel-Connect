@@ -67,8 +67,8 @@ describe("GmailAdapter", () => {
     });
     const raw = Buffer.from(JSON.parse(sendBody).raw, "base64url").toString("utf8");
     assert.equal(result.threadId, "thread-1");
-    assert.match(raw, /In-Reply-To: <original@example\\.com>/);
-    assert.match(raw, /References: <older@example\\.com> <original@example\\.com>/);
+    assert.match(raw, /In-Reply-To: <original@example\.com>/);
+    assert.match(raw, /References: <older@example\.com> <original@example\.com>/);
   });
 });
 
