@@ -1,0 +1,45 @@
+export type ProviderId =
+  | "whatsapp" | "instagram" | "linkedin" | "telegram"
+  | "gmail" | "outlook" | "imap_smtp";
+
+export type Capability =
+  | "list_accounts" | "list_conversations" | "read_messages"
+  | "send_messages" | "search" | "list_folders" | "reply"
+  | "reply_all" | "forward" | "attachments" | "mark_read"
+  | "archive" | "webhooks" | "incremental_sync";
+
+export interface ProviderDefinition {
+  id: ProviderId;
+  label: string;
+  family: "messaging" | "email";
+  auth: "unipile_hosted" | "google_oauth" | "microsoft_oauth" | "imap_smtp";
+  minimumAccountsPerAgent: number;
+  capabilities: readonly Capability[];
+}
+
+const messagingCapabilities = [
+  "list_accounts", "list_conversations", "read_messages",
+  "send_messages", "search", "attachments", "webhooks",
+] as const satisfies readonly Capability[];
+
+const emailCapabilities = [
+  "list_accounts", "list_conversations", "read_messages",
+  "send_messages", "search", "list_folders", "reply", "reply_all",
+  "forward", "attachments", "mark_read", "archive", "incremental_sync",
+] as const satisfies readonly Capability[];
+
+export const PROVIDERS: readonly ProviderDefinition[] = [
+  { id: "whatsapp", label: "WhatsApp", family: "messaging", auth: "unipile_hosted", minimumAccountsPerAgent: 4, capabilities: messagingCapabilities },
+  { id: "instagram", label: "Instagram", family: "messaging", auth: "unipile_hosted", minimumAccountsPerAgent: 4, capabilities: messagingCapabilities },
+  { id: "linkedin", label: "LinkedIn", family: "messaging", auth: "unipile_hosted", minimumAccountsPerAgent: 4, capabilities: messagingCapabilities },
+  { id: "telegram", label: "Telegram", family: "messaging", auth: "unipile_hosted", minimumAccountsPerAgent: 4, capabilities: messagingCapabilities },
+  { id: "gmail", label: "Gmail", family: "email", auth: "google_oauth", minimumAccountsPerAgent: 4, capabilities: emailCapabilities },
+  { id: "outlook", label: "Outlook / Microsoft 365", family: "email", auth: "microsoft_oauth", minimumAccountsPerAgent: 4, capabilities: emailCapabilities },
+  { id: "imap_smtp", label: "Other email (IMAP/SMTP)", family: "email", auth: "imap_smtp", minimumAccountsPerAgent: 4, capabilities: emailCapabilities },
+] as const;
+
+export const DEFAULT_MAX_ACCOUNTS_PER_PROVIDER_PER_AGENT = 4;
+
+export function getProvider(providerId: string): ProviderDefinition | undefined {
+  return PROVIDERS.find((provider) => provider.id === providerId);
+}
