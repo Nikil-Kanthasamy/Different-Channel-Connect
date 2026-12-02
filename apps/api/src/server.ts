@@ -20,6 +20,16 @@ app.use(helmet());
 app.use(cors({ origin: process.env.WEB_ORIGIN?.split(",") ?? false }));
 app.use(express.json({ limit: "1mb" }));
 
+app.use((error: unknown, _request: express.Request, response: express.Response, next: express.NextFunction) => {
+  if (response.headersSent) {
+    next(error);
+    return;
+  }
+  console.error("Unhandled API error", error);
+  response.status(500).json({ error: "Internal server error" });
+});
+
+
 app.get("/health", async (_request, response) => {
   try {
     await prisma.$queryRawUnsafe("SELECT 1");
@@ -153,15 +163,6 @@ app.post("/api/v1/agents", requireAuth, async (request, response) => {
     select: { id: true, name: true, createdAt: true },
   });
   response.status(201).json({ agent });
-});
-
-app.use((error: unknown, _request: express.Request, response: express.Response, next: express.NextFunction) => {
-  if (response.headersSent) {
-    next(error);
-    return;
-  }
-  console.error("Unhandled API error", error);
-  response.status(500).json({ error: "Internal server error" });
 });
 
 app.get("/api/v1/agents/:agentId/accounts", requireAuth, async (request, response) => {
