@@ -11,6 +11,7 @@ import { emailOAuthReadiness } from "./email/oauth-config.js";
 import { createEmailOAuthRouter } from "./email/oauth-routes.js";
 import { createEmailInboxRouter } from "./email/inbox-routes.js";
 import { createUnipileRouter } from "./channels/unipile-routes.js";
+import { createMessagingRouter } from "./channels/messaging-routes.js";
 import { handleUnipileWebhook } from "./channels/unipile-webhook.js";
 import { createSessionToken, hashPassword, sessionAuth, verifyPassword } from "./security/auth.js";
 
@@ -146,6 +147,7 @@ app.post("/api/v1/auth/login", async (request, response) => {
 
 const requireAuth = sessionAuth(prisma);
 app.use("/api/v1", createUnipileRouter(prisma, requireAuth));
+app.use("/api/v1", createMessagingRouter(prisma, requireAuth));
 app.use("/api/v1", createEmailOAuthRouter(prisma, requireAuth));
 app.use("/api/v1", createEmailInboxRouter(prisma, requireAuth));
 app.get("/api/v1/auth/me", requireAuth, async (request, response) => {
