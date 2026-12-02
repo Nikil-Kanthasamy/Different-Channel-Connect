@@ -40,7 +40,7 @@ export function createEmailInboxRouter(prisma: PrismaClient, requireAuth: Reques
         agentId: String(request.params.agentId),
         tenantId: auth.tenantId,
         status: "CONNECTED",
-        provider: { in: ["GMAIL", "OUTLOOK"] },
+        provider: { in: ["GMAIL", "OUTLOOK", "IMAP_SMTP"] },
       },
       include: { credential: true },
     });
