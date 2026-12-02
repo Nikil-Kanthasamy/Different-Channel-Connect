@@ -71,6 +71,7 @@ model Agent {
   tenant    Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   accounts       ChannelAccount[]
   oauthAttempts  OAuthAttempt[]
+  unipileAttempts UnipileConnectionAttempt[]
   @@index([tenantId])
 }
 
@@ -85,6 +86,19 @@ model OAuthAttempt {
   usedAt             DateTime?
   createdAt          DateTime @default(now())
   agent              Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  @@index([agentId, expiresAt])
+}
+
+model UnipileConnectionAttempt {
+  id               String   @id @default(cuid())
+  tenantId         String
+  agentId          String
+  provider         Provider
+  callbackTokenHash String  @unique
+  expiresAt        DateTime
+  usedAt           DateTime?
+  createdAt        DateTime @default(now())
+  agent            Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
   @@index([agentId, expiresAt])
 }
 
