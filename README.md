@@ -18,7 +18,9 @@ The capacity policy supports a minimum baseline of four connected accounts per p
 - Encrypted token refresh resolver for Google and Microsoft OAuth.
 - Gmail API and Microsoft Graph adapters for folders, conversation listing, message reading, sending, replying, reply-all, forwarding, mark-read and archive.
 - Unipile IMAP email adapter for folder-scoped inbox listing, reading threads, sending/replying, mark-read and archive.
-- Authenticated email and social conversation/message endpoints, outbound delivery idempotency records, and the first workspace UI for both provider families. Account capacity is checked before linking and atomically rechecked in the database at callback time.
+- Authenticated email and social conversation/message endpoints, outbound delivery idempotency records, and the first workspace UI for both provider families.
+- Per-account sender OFF/BLACKLIST/WHITELIST rules with API and UI controls; inbound Unipile webhook events are filtered before message persistence. CSV first-column import is supported through the API.
+- Account capacity is checked before linking and atomically rechecked in the database at callback time.
 - Unit tests, CI, local PostgreSQL/Redis Compose setup, and provider/API/architecture documentation.
 
 ## Not production-ready yet
