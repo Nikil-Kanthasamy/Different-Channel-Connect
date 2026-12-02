@@ -1,0 +1,63 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import {
+  buildGoogleAuthorizationUrl,
+  buildMicrosoftAuthorizationUrl,
+  createOAuthState,
+  createPkcePair,
+  verifyOAuthState,
+} from "../src/email/oauth.js";
+
+const secret = "test-state-secret-with-at-least-thirty-two-characters";
+
+describe("email OAuth helpers", () => {
+  it("signs and verifies an expiring OAuth state", () => {
+    const { state } = createOAuthState({ tenantId: "tenant-1", agentId: "agent-1" }, secret, 1000);
+    const payload = verifyOAuthState(state, secret, 2000);
+    assert.equal(payload.tenantId, "tenant-1");
+    assert.equal(payload.agentId, "agent-1");
+  });
+
+  it("rejects tampered and expired OAuth state", () => {
+    const { state } = createOAuthState({ tenantId: "tenant-1", agentId: "agent-1" }, secret, 1000);
+    assert.throws(() => verifyOAuthState(state + "x", secret, 2000));
+    assert.throws(() => verifyOAuthState(state, secret, 700_000));
+  });
+
+  it("creates PKCE verifier and challenge", () => {
+    const pair = createPkcePair();
+    assert.ok(pair.verifier.length >= 43);
+    assert.notEqual(pair.verifier, pair.challenge);
+  });
+
+  it("builds Gmail authorization URL with offline access and PKCE", () => {
+    const url = new URL(buildGoogleAuthorizationUrl({
+      state: "signed-state",
+      codeChallenge: "challenge",
+      env: {
+        GOOGLE_CLIENT_ID: "client",
+        GOOGLE_CLIENT_SECRET: "secret",
+        GOOGLE_REDIRECT_URI: "https://example.com/callback",
+      },
+    }));
+    assert.equal(url.hostname, "accounts.google.com");
+    assert.equal(url.searchParams.get("access_type"), "offline");
+    assert.equal(url.searchParams.get("code_challenge_method"), "S256");
+    assert.ok(url.searchParams.get("scope")?.includes("gmail.send"));
+  });
+
+  it("builds Microsoft authorization URL with mail scopes", () => {
+    const url = new URL(buildMicrosoftAuthorizationUrl({
+      state: "signed-state",
+      codeChallenge: "challenge",
+      env: {
+        MICROSOFT_CLIENT_ID: "client",
+        MICROSOFT_CLIENT_SECRET: "secret",
+        MICROSOFT_REDIRECT_URI: "https://example.com/callback",
+      },
+    }));
+    assert.equal(url.hostname, "login.microsoftonline.com");
+    assert.ok(url.searchParams.get("scope")?.includes("Mail.ReadWrite"));
+    assert.ok(url.searchParams.get("scope")?.includes("Mail.Send"));
+  });
+});
