@@ -191,6 +191,7 @@ export function createUnipileRouter(prisma: PrismaClient, requireAuth: RequestHa
               data: {
                 status,
                 displayName: accountInfo.name ?? existing.displayName,
+                emailAddress: attempt.provider === "IMAP_SMTP" ? accountInfo.name : undefined,
                 connectedAt: status === "CONNECTED" ? new Date() : undefined,
               },
             })
@@ -201,6 +202,7 @@ export function createUnipileRouter(prisma: PrismaClient, requireAuth: RequestHa
                 provider: attempt.provider,
                 externalAccountId,
                 displayName: accountInfo.name,
+                emailAddress: attempt.provider === "IMAP_SMTP" ? accountInfo.name : null,
                 status,
                 connectedAt: status === "CONNECTED" ? new Date() : null,
               },
