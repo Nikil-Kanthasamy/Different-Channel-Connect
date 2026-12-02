@@ -2,7 +2,6 @@ import { createHash, randomBytes } from "node:crypto";
 import { Router, type RequestHandler } from "express";
 import { PrismaClient, Provider } from "@prisma/client";
 import { evaluateAccountCapacity } from "./capacity.js";
-import { getProvider } from "./catalog.js";
 import { unipileOrigin, unipileRequest } from "./unipile-client.js";
 
 const SOCIAL = ["whatsapp", "instagram", "linkedin", "telegram"] as const;
@@ -162,7 +161,7 @@ export function createUnipileRouter(prisma: PrismaClient, requireAuth: RequestHa
             externalAccountId,
           },
         },
-        select: { id: true, tenantId: true, agentId: true, status: true },
+        select: { id: true, tenantId: true, agentId: true, status: true, displayName: true },
       });
       if (existing && (existing.tenantId !== attempt.tenantId || existing.agentId !== attempt.agentId)) {
         response.status(409).json({ error: "This provider account is already linked to another agent" });
@@ -190,7 +189,7 @@ export function createUnipileRouter(prisma: PrismaClient, requireAuth: RequestHa
               where: { id: existing.id },
               data: {
                 status,
-                displayName: accountInfo.name ?? existingAccountName(existing.id),
+                displayName: accountInfo.name ?? existing.displayName,
                 connectedAt: status === "CONNECTED" ? new Date() : undefined,
               },
             })
@@ -227,7 +226,3 @@ export function createUnipileRouter(prisma: PrismaClient, requireAuth: RequestHa
   return router;
 }
 
-async function existingAccountName(accountId: string): Promise<string | undefined> {
-  void accountId;
-  return undefined;
-}
