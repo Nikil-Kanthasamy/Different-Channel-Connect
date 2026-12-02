@@ -37,3 +37,41 @@ h1 { font-size: 18px; margin: 0; letter-spacing: -.02em; }
 .notice.error { border-color: #884a54; color: #ffc2c7; }
 footer { border-top: 1px solid #252d42; margin-top: 44px; padding-top: 18px; color: #74819b; font-size: 11px; line-height: 1.6; }
 @media (max-width: 600px) { .shell { padding: 22px 16px 40px; } .capacity { font-size: 10px; padding: 7px 9px; } }
+
+
+.auth-panel, .workspace-panel, .inbox-panel { background: #121a2d; border: 1px solid #27324a; border-radius: 16px; padding: 22px; margin-top: 24px; }
+.auth-form { display: grid; gap: 13px; max-width: 430px; }
+.auth-form label, .agent-picker { display: grid; gap: 7px; color: #aab6ce; font-size: 12px; }
+.auth-form input, .agent-picker select, .compose-form input, .compose-form textarea {
+  width: 100%; border: 1px solid #34415e; background: #0c1426; color: #f4f6fb;
+  border-radius: 9px; padding: 11px 12px; font: inherit; outline: none;
+}
+.auth-form input:focus, .compose-form input:focus, .compose-form textarea:focus { border-color: #8177ff; }
+.primary-button, .connect-button { border: 0; border-radius: 9px; background: #6d5dfc; color: white; font-weight: 700; padding: 11px 15px; cursor: pointer; }
+.primary-button:disabled, .connect-button:disabled { opacity: .45; cursor: not-allowed; }
+.secondary-button, .link-button { border: 1px solid #34415e; border-radius: 9px; background: transparent; color: #cbd5e8; padding: 9px 12px; cursor: pointer; }
+.link-button { border: 0; padding: 12px 0 0; color: #a9a2ff; }
+.notice.success { border-color: #286c58; color: #a5efd1; margin: 12px 0; }
+.agent-picker { max-width: 360px; margin-bottom: 15px; }
+.account-list { display: flex; flex-wrap: wrap; gap: 9px; }
+.account-chip { display: grid; text-align: left; gap: 4px; border: 1px solid #34415e; border-radius: 10px; background: #0c1426; color: #dce4f4; padding: 10px 12px; cursor: pointer; }
+.account-chip span { color: #8794ad; font-size: 10px; }
+.account-chip.active, .thread-item.active { border-color: #8177ff; background: #1b2140; }
+.connect-button { width: 100%; margin-top: 12px; }
+.inbox-layout { display: grid; grid-template-columns: minmax(220px, 34%) 1fr; gap: 14px; min-height: 300px; }
+.thread-list { display: grid; align-content: start; gap: 8px; max-height: 650px; overflow: auto; }
+.thread-item { display: grid; gap: 6px; text-align: left; background: #0c1426; border: 1px solid #27324a; border-radius: 10px; color: #dce4f4; padding: 11px; cursor: pointer; }
+.thread-item strong { font-size: 12px; }
+.thread-item span, .thread-item small { color: #8794ad; font-size: 10px; }
+.message-view { display: grid; align-content: start; gap: 10px; min-width: 0; }
+.message-card { border: 1px solid #27324a; background: #0c1426; border-radius: 10px; padding: 13px; }
+.message-card.outbound { border-color: #455080; }
+.message-meta { display: flex; justify-content: space-between; gap: 10px; color: #aab6ce; font-size: 10px; }
+.message-meta span { color: #7786a1; }
+.message-card h4 { margin: 10px 0 4px; font-size: 12px; }
+.message-card p { color: #d3dced; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; line-height: 1.6; }
+.compose-form { display: grid; gap: 9px; border: 1px solid #34415e; border-radius: 12px; padding: 13px; margin-top: 8px; }
+.compose-form h4 { margin: 0; font-size: 13px; }
+.muted { color: #8997b0; font-size: 12px; }
+.muted.small { font-size: 10px; }
+@media (max-width: 700px) { .inbox-layout { grid-template-columns: 1fr; } .thread-list { max-height: 260px; } .topbar { flex-wrap: wrap; } }
