@@ -32,7 +32,13 @@
 - Test folders, MIME parsing, threading, attachment limits, and authentication.
 
 ## Social channels through Unipile
-Configure UNIPILE_DSN, UNIPILE_ACCESS_TOKEN, and a public HTTPS UNIPILE_WEBHOOK_BASE_URL. Social provider connection and webhook worker endpoints are not implemented yet; configure credentials only after those flows are added. Complete hosted authentication for each account when available. Configure account-level webhook events and sender security lists. Confirm provider and Unipile terms permit the intended use.
+Configure UNIPILE_DSN (the Unipile API host/DSN), UNIPILE_ACCESS_TOKEN, UNIPILE_WEBHOOK_BASE_URL (a public HTTPS base URL), and UNIPILE_WEBHOOK_SECRET (the webhook endpoint secret from the Unipile dashboard). For local testing, expose the API through an HTTPS tunnel; localhost callback URLs are rejected.
+
+The application creates Hosted Auth links for WhatsApp, Instagram, LinkedIn and Telegram. The user completes provider authentication on Unipile's hosted page; the server callback matches the account to the tenant and agent, then stores the Unipile account ID. The messaging API uses Unipile v2 account-scoped chat/message endpoints.
+
+In the Unipile dashboard, register a webhook endpoint pointing to /api/v1/channels/webhook/unipile. Subscribe to message.new, message.update, message.delete, chat.update, account.add, account.reconnect, account.status.running, account.status.disconnected and account.status.errored. Copy that endpoint's signing secret into UNIPILE_WEBHOOK_SECRET. The API verifies the unipile-signature HMAC over the raw body and rejects stale signatures.
+
+The current integration persists incoming message and account lifecycle events. Agent-triggered automation/worker execution, sender allow/block lists, attachment download, reconnect flows and live-provider end-to-end tests are still outstanding. Confirm provider and Unipile terms permit the intended use.
 
 ## Production readiness
 Register verified callback URLs, configure secret storage/key rotation, complete provider verification, and test refresh/revocation, reconnect, rate limits, duplicate events, webhook retries, and outages. Provide privacy notice, retention controls, and export/delete workflows.
