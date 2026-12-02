@@ -7,10 +7,31 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
-enum Provider {\n  WHATSAPP\n  INSTAGRAM\n  LINKEDIN\n  TELEGRAM\n  GMAIL\n  OUTLOOK\n  IMAP_SMTP\n}
-enum AccountStatus {\n  PENDING\n  CONNECTED\n  RECONNECT_REQUIRED\n  ERROR\n  DISCONNECTED\n}
-enum MessageDirection {\n  INBOUND\n  OUTBOUND\n}
-enum SenderRuleMode {\n  OFF\n  ALLOWLIST\n  BLOCKLIST\n}
+enum Provider {
+  WHATSAPP
+  INSTAGRAM
+  LINKEDIN
+  TELEGRAM
+  GMAIL
+  OUTLOOK
+  IMAP_SMTP
+}
+enum AccountStatus {
+  PENDING
+  CONNECTED
+  RECONNECT_REQUIRED
+  ERROR
+  DISCONNECTED
+}
+enum MessageDirection {
+  INBOUND
+  OUTBOUND
+}
+enum SenderRuleMode {
+  OFF
+  ALLOWLIST
+  BLOCKLIST
+}
 
 model Tenant {
   id              String           @id @default(cuid())
