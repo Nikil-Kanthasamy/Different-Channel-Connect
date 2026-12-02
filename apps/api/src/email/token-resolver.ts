@@ -5,7 +5,7 @@ function open(cipher: Uint8Array): string {
   const payload = JSON.parse(Buffer.from(cipher).toString("utf8"));
   return decryptSecret(payload, decodeEncryptionKey());
 }
-function seal(value: string): Buffer {
+function seal(value: string) {
   const payload = encryptSecret(value, decodeEncryptionKey(), process.env.TOKEN_ENCRYPTION_KEY_ID || "local-v1");
   return new Uint8Array(Buffer.from(JSON.stringify(payload), "utf8"));
 }
