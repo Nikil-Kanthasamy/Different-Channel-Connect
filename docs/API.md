@@ -1,39 +1,53 @@
-# API surface (initial)
+# API surface
 
-Base path: /api/v1
+Base path: `/api/v1`. JSON requests and responses unless noted. The provider catalog and readiness endpoints are public; account, agent, OAuth-start, inbox, and send endpoints require `Authorization: Bearer <session-token>`.
 
-## Provider catalog
-GET /providers
+## Authentication
 
-Returns supported provider IDs, auth methods, families, and declared capabilities.
+- `POST /auth/register` — create tenant, user, default agent, and session. Body: `{ tenantName, email, password }`; password minimum 12 characters.
+- `POST /auth/login` — create a persistent bearer session. Body: `{ email, password }`.
+- `GET /auth/me` — current user and tenant.
+- `POST /auth/logout` — revoke current session.
 
-## Capacity preflight
-POST /providers/account-capacity/check
+Passwords are scrypt-hashed. Only SHA-256 digests of random bearer tokens are stored in the session table. Sessions expire after 30 days.
 
-Request:
-{
-  "providerId": "gmail",
-  "currentCount": 2,
-  "requestedCount": 1
-}
+## Agents and providers
 
-The endpoint is a preflight helper only. The eventual connection-creation service must repeat the capacity check inside a database transaction to prevent race conditions.
+- `GET /agents` — list agents in the authenticated tenant.
+- `POST /agents` — create an agent. Body: `{ name }`.
+- `GET /agents/:agentId/accounts` — list accounts belonging to that tenant and agent.
+- `GET /providers` — provider catalog, auth method, family, and capabilities.
+- `GET /providers/readiness` — configuration-presence check only; it does not test provider connectivity.
+- `POST /providers/account-capacity/check` — authenticated database-backed capacity preflight. Body: `{ agentId, providerId, requestedCount? }`.
 
-## Planned connection endpoints
-- POST /agents/:agentId/channels/:provider/connect
-- GET /agents/:agentId/channels
-- GET /agents/:agentId/channels/:accountId
-- POST /agents/:agentId/channels/:accountId/reconnect
-- DELETE /agents/:agentId/channels/:accountId
+## Gmail and Outlook connection
 
-## Planned communication endpoints
-- GET /agents/:agentId/channels/:accountId/conversations
-- GET /agents/:agentId/channels/:accountId/conversations/:conversationId/messages
-- POST /agents/:agentId/channels/:accountId/conversations/:conversationId/messages
-- GET /agents/:agentId/channels/:accountId/search
-- GET /agents/:agentId/channels/:accountId/folders (email)
-- POST /agents/:agentId/channels/:accountId/emails (email)
-- POST /agents/:agentId/channels/:accountId/emails/:messageId/reply (email)
-- POST /agents/:agentId/channels/:accountId/emails/:messageId/forward (email)
+- `POST /agents/:agentId/providers/gmail/connect`
+- `POST /agents/:agentId/providers/outlook/connect`
 
-All planned endpoints require authentication, tenant/agent ownership checks, capability checks, request validation, rate limiting, and audit logging. They are not implemented by the initial provider-catalog scaffold yet.
+These endpoints create a one-time persisted OAuth attempt and return `{ authorizationUrl, expiresInSeconds }`. Complete authorization at the provider. Callback URLs:
+
+- `GET /oauth/google/callback`
+- `GET /oauth/microsoft/callback`
+
+The callback exchanges the code with PKCE, retrieves the mailbox identity, enforces one-agent ownership, encrypts access/refresh tokens with AES-256-GCM, and creates or reconnects the account. Requires valid provider app credentials, a public callback URL, `OAUTH_STATE_SECRET` (at least 32 characters), and a base64-encoded 32-byte `TOKEN_ENCRYPTION_KEY`.
+
+## Email inbox and delivery
+
+All paths below are scoped to an authenticated tenant and agent and require a connected Gmail or Outlook account.
+
+- `GET /agents/:agentId/email/accounts/:accountId/folders`
+- `GET /agents/:agentId/email/accounts/:accountId/threads?folderId=&query=&cursor=&limit=`
+- `GET /agents/:agentId/email/accounts/:accountId/threads/:threadId/messages?cursor=&limit=`
+- `POST /agents/:agentId/email/accounts/:accountId/send`
+- `POST /agents/:agentId/email/accounts/:accountId/reply`
+- `POST /agents/:agentId/email/accounts/:accountId/reply-all`
+- `POST /agents/:agentId/email/accounts/:accountId/forward`
+- `POST /agents/:agentId/email/accounts/:accountId/mark-read`
+- `POST /agents/:agentId/email/accounts/:accountId/archive`
+
+Send/reply/forward bodies include `to`, optional `cc`/`bcc`, `subject`, `textBody` or `htmlBody`, and a caller-generated `idempotencyKey`. Reply adds `inReplyTo`; forward adds `forwardedMessageId`. Delivery attempts are recorded to prevent duplicate API submissions. Provider-specific behavior and delivery status are not yet end-to-end validated against live mailboxes.
+
+## Not yet implemented
+
+Live Unipile connection/webhook workers, IMAP/SMTP support, email background sync, attachment download/storage, production UI, and robust production rate limiting/monitoring remain outstanding. This API is still a development branch; review security controls and deploy migrations before public use.
