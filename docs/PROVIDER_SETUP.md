@@ -6,6 +6,7 @@
 3. Create a web OAuth client and register the exact HTTPS redirect URI.
 4. Configure GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, and GOOGLE_REDIRECT_URI.
 5. Configure `OAUTH_STATE_SECRET` (at least 32 random characters) and `TOKEN_ENCRYPTION_KEY` (base64-encoded 32 random bytes); set `TOKEN_ENCRYPTION_KEY_ID` for key rotation.
+   - Generate local development values with `openssl rand -hex 32` for `OAUTH_STATE_SECRET` and `openssl rand -base64 32` for `TOKEN_ENCRYPTION_KEY`.
 6. Request least-privilege read/send scopes. The current adapter also uses Gmail modify scope for read-state/archive actions.
 6. For push sync, configure Gmail watch with a Google Cloud Pub/Sub topic and grant Gmail permission to publish.
 7. Renew watch subscriptions before expiry and retain history IDs for incremental sync.
