@@ -110,7 +110,9 @@ export async function handleUnipileWebhook(
           : undefined;
         const senderId = emailSender ?? asString(payload.sender_id);
         const outbound = provider === "IMAP_SMTP"
-          ? Boolean(senderId && account.emailAddress && senderId.toLowerCase() === account.emailAddress.toLowerCase())
+          ? (account.emailAddress
+            ? Boolean(senderId && senderId.toLowerCase() === account.emailAddress.toLowerCase())
+            : payload.is_sender === true)
           : payload.is_sender === true;
         if (!outbound) {
           const rule = await tx.senderRule.findUnique({ where: { channelAccountId: account.id } });
