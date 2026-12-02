@@ -19,6 +19,10 @@ jobs:
       - run: npm install
       - run: npm run typecheck
       - run: npm test
+      - name: Validate Prisma schema
+        run: npx --yes prisma@6.2.1 validate --schema ../../prisma/schema.prisma
+        env:
+          DATABASE_URL: postgresql://dcc:ci@localhost:5432/dcc
 
   web:
     runs-on: ubuntu-latest
