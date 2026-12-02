@@ -117,7 +117,7 @@ export async function handleUnipileWebhook(
           if (rule && rule.mode !== "OFF") {
             const normalizedSender = senderId ? normalizeSender(provider, senderId) : "";
             const matches = rule.senderIdentifiers.includes(normalizedSender);
-            const blocked = rule.mode === "BLACKLIST" ? matches : !matches;
+            const blocked = rule.mode === "BLOCKLIST" ? matches : !matches;
             if (blocked) {
               await tx.providerEvent.update({
                 where: { provider_externalEventId: { provider, externalEventId: eventId } },
