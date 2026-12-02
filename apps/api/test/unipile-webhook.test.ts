@@ -1,0 +1,24 @@
+import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
+import { describe, it } from "node:test";
+import { verifyUnipileSignature } from "../src/channels/unipile-webhook.js";
+
+describe("Unipile webhook signature", () => {
+  it("verifies the raw-body HMAC signature", () => {
+    const body = Buffer.from('{"type":"message.new","id":"evt_1"}');
+    const timestamp = String(Math.floor(Date.now() / 1000));
+    const secret = "unipile-test-secret";
+    const digest = createHmac("sha256", secret).update(timestamp + "." + body.toString("utf8")).digest("hex");
+    assert.equal(verifyUnipileSignature(body, "t=" + timestamp + ",v0=" + digest, secret), true);
+  });
+
+  it("rejects modified bodies, invalid signatures and stale timestamps", () => {
+    const body = Buffer.from('{"type":"message.new","id":"evt_1"}');
+    const timestamp = String(Math.floor(Date.now() / 1000));
+    const secret = "unipile-test-secret";
+    const digest = createHmac("sha256", secret).update(timestamp + "." + body.toString("utf8")).digest("hex");
+    assert.equal(verifyUnipileSignature(Buffer.from(body.toString("utf8") + " "), "t=" + timestamp + ",v0=" + digest, secret), false);
+    assert.equal(verifyUnipileSignature(body, "t=" + timestamp + ",v0=bad", secret), false);
+    assert.equal(verifyUnipileSignature(body, "t=1,v0=" + digest, secret), false);
+  });
+});
