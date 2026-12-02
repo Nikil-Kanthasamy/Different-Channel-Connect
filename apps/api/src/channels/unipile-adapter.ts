@@ -51,6 +51,7 @@ export class UnipileMessagingAdapter implements ProviderAdapter {
     readonly provider: ProviderId,
     private readonly account: ConnectedAccount,
     private readonly capabilities: readonly Capability[],
+    private readonly fetcher: typeof fetch = fetch,
   ) {}
 
   getCapabilities(): readonly Capability[] {
@@ -66,6 +67,8 @@ export class UnipileMessagingAdapter implements ProviderAdapter {
     if (input.cursor) params.set("cursor", input.cursor);
     const page = await unipileRequest<UnipilePage<UnipileChat>>(
       "/v2/" + encodeURIComponent(input.account.externalAccountId) + "/chats?" + params,
+      {},
+      this.fetcher,
     );
     return {
       items: items(page).map((chat) => {
@@ -90,6 +93,8 @@ export class UnipileMessagingAdapter implements ProviderAdapter {
     const page = await unipileRequest<UnipilePage<UnipileMessage>>(
       "/v2/" + encodeURIComponent(input.account.externalAccountId) +
       "/chats/" + encodeURIComponent(input.externalThreadId) + "/messages?" + params,
+      {},
+      this.fetcher,
     );
     const normalized: NormalizedMessage[] = items(page).map((message) => {
       const timestamp = date(message.timestamp ?? message.created_at);
@@ -121,6 +126,7 @@ export class UnipileMessagingAdapter implements ProviderAdapter {
       "/v2/" + encodeURIComponent(input.account.externalAccountId) +
       "/chats/" + encodeURIComponent(input.externalThreadId) + "/messages/send",
       { method: "POST", body: JSON.stringify({ text: input.text }) },
+      this.fetcher,
     );
     return {
       externalMessageId: result.message_id ?? result.id ?? input.idempotencyKey,
