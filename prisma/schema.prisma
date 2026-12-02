@@ -7,63 +7,49 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
-enum Provider {
-  WHATSAPP
-  INSTAGRAM
-  LINKEDIN
-  TELEGRAM
-  GMAIL
-  OUTLOOK
-  IMAP_SMTP
-}
-
-enum AccountStatus {
-  PENDING
-  CONNECTED
-  RECONNECT_REQUIRED
-  ERROR
-  DISCONNECTED
-}
-
-enum MessageDirection {
-  INBOUND
-  OUTBOUND
-}
-
-enum SenderRuleMode {
-  OFF
-  ALLOWLIST
-  BLOCKLIST
-}
+enum Provider { WHATSAPP INSTAGRAM LINKEDIN TELEGRAM GMAIL OUTLOOK IMAP_SMTP }
+enum AccountStatus { PENDING CONNECTED RECONNECT_REQUIRED ERROR DISCONNECTED }
+enum MessageDirection { INBOUND OUTBOUND }
+enum SenderRuleMode { OFF ALLOWLIST BLOCKLIST }
 
 model Tenant {
-  id             String          @id @default(cuid())
-  name           String
-  createdAt      DateTime        @default(now())
-  users          User[]
-  agents         Agent[]
+  id              String           @id @default(cuid())
+  name            String
+  createdAt       DateTime         @default(now())
+  users           User[]
+  agents          Agent[]
   channelAccounts ChannelAccount[]
 }
 
 model User {
-  id        String   @id @default(cuid())
-  tenantId  String
-  email     String
-  createdAt DateTime @default(now())
-  tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-
+  id           String    @id @default(cuid())
+  tenantId     String
+  email        String
+  passwordHash String
+  createdAt    DateTime  @default(now())
+  tenant       Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  sessions     Session[]
   @@unique([tenantId, email])
   @@index([tenantId])
 }
 
+model Session {
+  id        String   @id @default(cuid())
+  userId    String
+  tokenHash String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@index([userId, expiresAt])
+}
+
 model Agent {
-  id        String          @id @default(cuid())
+  id        String           @id @default(cuid())
   tenantId  String
   name      String
-  createdAt DateTime        @default(now())
-  tenant    Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  createdAt DateTime         @default(now())
+  tenant    Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   accounts  ChannelAccount[]
-
   @@index([tenantId])
 }
 
@@ -88,7 +74,6 @@ model ChannelAccount {
   conversations     Conversation[]
   senderRules       SenderRule[]
   syncCursor        SyncCursor?
-
   @@unique([provider, externalAccountId])
   @@index([tenantId, agentId, provider])
   @@index([agentId, status])
@@ -108,18 +93,17 @@ model EncryptedCredential {
 }
 
 model Conversation {
-  id                  String         @id @default(cuid())
+  id                  String            @id @default(cuid())
   channelAccountId    String
   externalThreadId    String
   subject             String?
   participantSummary Json?
   lastMessageAt       DateTime?
-  unreadCount         Int            @default(0)
-  createdAt           DateTime       @default(now())
-  updatedAt           DateTime       @updatedAt
-  account             ChannelAccount @relation(fields: [channelAccountId], references: [id], onDelete: Cascade)
+  unreadCount         Int               @default(0)
+  createdAt           DateTime          @default(now())
+  updatedAt           DateTime          @updatedAt
+  account             ChannelAccount    @relation(fields: [channelAccountId], references: [id], onDelete: Cascade)
   messages            Message[]
-
   @@unique([channelAccountId, externalThreadId])
   @@index([channelAccountId, lastMessageAt])
 }
@@ -141,7 +125,6 @@ model Message {
   createdAt         DateTime         @default(now())
   conversation      Conversation     @relation(fields: [conversationId], references: [id], onDelete: Cascade)
   attachments       MessageAttachment[]
-
   @@unique([conversationId, externalMessageId])
   @@index([conversationId, sentAt])
 }
@@ -156,7 +139,6 @@ model MessageAttachment {
   storageKey     String?
   createdAt      DateTime @default(now())
   message        Message  @relation(fields: [messageId], references: [id], onDelete: Cascade)
-
   @@index([messageId])
 }
 
@@ -170,7 +152,6 @@ model ProviderEvent {
   receivedAt       DateTime @default(now())
   processedAt      DateTime?
   processingError  String?
-
   @@unique([provider, externalEventId])
   @@index([processedAt, receivedAt])
 }
@@ -186,7 +167,6 @@ model OutboundDelivery {
   errorCode         String?
   createdAt         DateTime @default(now())
   updatedAt         DateTime @updatedAt
-
   @@unique([channelAccountId, idempotencyKey])
   @@index([tenantId, agentId, createdAt])
 }
@@ -220,7 +200,6 @@ model AuditLog {
   resourceId   String?
   metadata     Json?
   createdAt    DateTime @default(now())
-
   @@index([tenantId, createdAt])
   @@index([resourceType, resourceId])
 }
