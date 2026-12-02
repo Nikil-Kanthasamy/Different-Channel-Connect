@@ -238,7 +238,7 @@ export default function App() {
         <div className="section-heading"><div><p className="eyebrow">AGENT WORKSPACE</p><h3>Connected accounts</h3></div><span>{accounts.length} accounts</span></div>
         <label className="agent-picker">Active agent<select value={agentId} onChange={(e) => { setAgentId(e.target.value); setAccountId(""); setThreadId(""); }}>{agents.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
         <div className="account-list">{accounts.map((a) => <button key={a.id} className={"account-chip " + (accountId === a.id ? "active" : "")} onClick={() => setAccountId(a.id)}><strong>{a.emailAddress || a.displayName || a.externalAccountId}</strong><span>{a.provider} · {a.status}</span></button>)}{!accounts.length && <p className="muted">No accounts connected yet.</p>}</div>
-        {accountId && <div className="sender-rules">
+        {accountId && !["GMAIL", "OUTLOOK"].includes(accounts.find((a) => a.id === accountId)?.provider ?? "") && <div className="sender-rules">
           <h4>Sender security</h4>
           <label>Policy<select value={senderMode} onChange={(e) => setSenderMode(e.target.value as "OFF" | "BLACKLIST" | "WHITELIST")}><option value="OFF">Off — allow all senders</option><option value="BLACKLIST">Blacklist — block listed senders</option><option value="WHITELIST">Whitelist — allow only listed senders</option></select></label>
           <label>Sender identifiers, one per line<textarea rows={3} value={senderIds} onChange={(e) => setSenderIds(e.target.value)} placeholder="Phone numbers, usernames, profile IDs or email addresses" /></label>
