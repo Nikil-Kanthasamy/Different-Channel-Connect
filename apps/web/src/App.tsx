@@ -1,7 +1,7 @@
 import { FormEvent, useEffect, useState } from "react";
 
 type Provider = { id: string; label: string; family: "messaging" | "email"; minimumAccountsPerAgent: number; capabilities: string[] };
-type Account = { id: string; provider: string; emailAddress?: string; displayName?: string; status: string };
+type Account = { id: string; provider: string; externalAccountId: string; emailAddress?: string; displayName?: string; status: string };
 type Agent = { id: string; name: string };
 type Thread = { externalThreadId: string; subject?: string; participants?: Array<{ name?: string; address: string }>; lastMessageAt?: string };
 type Message = { externalMessageId: string; direction: string; sender?: { displayName?: string; address?: string }; subject?: string; textBody?: string; htmlBody?: string; sentAt?: string };
