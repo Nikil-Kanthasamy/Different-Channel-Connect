@@ -12,13 +12,14 @@ Each provider is designed to support at least four connected accounts per agent.
 
 ## Current implementation status
 This branch contains:
-- Product requirements and provider setup documentation.
-- PostgreSQL/Prisma data model for tenants, agents, accounts, credentials, conversations, messages, attachments, sender rules, webhook events, sync cursors, and outbound idempotency.
+- Product requirements, architecture, provider setup documentation, and a provider overview UI.
+- PostgreSQL/Prisma data model for tenants, agents, accounts, encrypted credentials, conversations, messages, attachments, sender rules, webhook events, sync cursors, and outbound idempotency.
 - TypeScript API scaffold with provider catalog, configuration-readiness endpoint, and account-capacity policy endpoint.
-- React/Vite provider overview dashboard.
-- Local PostgreSQL and Redis Docker Compose services.
+- Gmail and Microsoft Graph adapter implementations for listing folders, listing conversations, reading thread messages, sending email, replying, reply-all, forwarding, marking read, and archiving. Adapters accept an injected access-token resolver.
+- AES-256-GCM token encryption helpers and unit tests.
+- Local PostgreSQL and Redis Docker Compose services and GitHub Actions checks.
 
-**Not yet production-ready:** OAuth authorization/callback flows, token encryption/KMS, actual Unipile/Gmail/Graph/IMAP adapters, webhook workers, authenticated account/conversation endpoints, message sending, inbox UI, and provider integration tests still need implementation and provider credentials. The readiness endpoint only checks whether configuration values exist; it does not validate credentials or connectivity.
+**Not yet production-ready:** OAuth authorization/callback flows, persistent token resolver and database integration, authenticated account/conversation routes, live Unipile adapters, webhook workers, inbound sync, production inbox UI, and end-to-end provider tests still need implementation and provider credentials. The adapters are not yet wired into authenticated HTTP routes. The readiness endpoint only checks whether configuration values exist; it does not validate credentials or connectivity.
 
 ## Local development
 1. Copy .env.example to apps/api/.env and fill local values.
