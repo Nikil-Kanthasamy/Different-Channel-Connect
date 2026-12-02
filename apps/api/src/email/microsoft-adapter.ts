@@ -26,19 +26,20 @@ function graphAddresses(items: GraphAddress[] = []): EmailAddress[] {
     ? [{ address: item.emailAddress.address, name: item.emailAddress.name }]
     : []);
 }
-function graphMessage(message: GraphMessage) {
+function graphMessage(message: GraphMessage, ownerAddress?: string) {
   const from = graphAddresses(message.from ? [message.from] : [])[0];
   const date = message.receivedDateTime ?? message.sentDateTime;
+  const outbound = Boolean(ownerAddress && from?.address.toLowerCase() === ownerAddress.toLowerCase());
   return {
     externalMessageId: message.id,
     externalThreadId: message.conversationId,
-    direction: "INBOUND" as const,
+    direction: outbound ? "OUTBOUND" as const : "INBOUND" as const,
     sender: from ? { externalId: from.address, address: from.address, displayName: from.name } : undefined,
     subject: message.subject,
     textBody: message.body?.contentType?.toLowerCase() === "text" ? message.body.content : undefined,
     htmlBody: message.body?.contentType?.toLowerCase() === "html" ? message.body.content : undefined,
-    sentAt: date ? new Date(date) : undefined,
-    receivedAt: message.receivedDateTime ? new Date(message.receivedDateTime) : undefined,
+    sentAt: outbound && date ? new Date(date) : undefined,
+    receivedAt: !outbound && message.receivedDateTime ? new Date(message.receivedDateTime) : undefined,
     metadata: { isRead: message.isRead, hasAttachments: message.hasAttachments, internetMessageId: message.internetMessageId },
   };
 }
