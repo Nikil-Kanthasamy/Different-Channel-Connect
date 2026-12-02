@@ -3,11 +3,9 @@ import cors from "cors";
 import express from "express";
 import helmet from "helmet";
 import { z } from "zod";
-import {
-  DEFAULT_MAX_ACCOUNTS_PER_PROVIDER_PER_AGENT,
-  PROVIDERS,
-  getProvider,
-} from "./channels/catalog.js";
+import { PROVIDERS } from "./channels/catalog.js";
+import { evaluateAccountCapacity } from "./channels/capacity.js";
+import { emailOAuthReadiness } from "./email/oauth-config.js";
 
 const app = express();
 const port = Number(process.env.PORT ?? 4101);
@@ -24,8 +22,23 @@ app.get("/api/v1/providers", (_request, response) => {
   response.json({
     providers: PROVIDERS,
     defaultMaxAccountsPerProviderPerAgent:
-      Number(process.env.MAX_ACCOUNTS_PER_PROVIDER_PER_AGENT) ||
-      DEFAULT_MAX_ACCOUNTS_PER_PROVIDER_PER_AGENT,
+      Number(process.env.MAX_ACCOUNTS_PER_PROVIDER_PER_AGENT) || 4,
+  });
+});
+
+app.get("/api/v1/providers/readiness", (_request, response) => {
+  const email = emailOAuthReadiness();
+  response.json({
+    providers: {
+      whatsapp: Boolean(process.env.UNIPILE_DSN && process.env.UNIPILE_ACCESS_TOKEN),
+      instagram: Boolean(process.env.UNIPILE_DSN && process.env.UNIPILE_ACCESS_TOKEN),
+      linkedin: Boolean(process.env.UNIPILE_DSN && process.env.UNIPILE_ACCESS_TOKEN),
+      telegram: Boolean(process.env.UNIPILE_DSN && process.env.UNIPILE_ACCESS_TOKEN),
+      gmail: email.gmail,
+      outlook: email.outlook,
+      imap_smtp: false,
+    },
+    note: "Readiness indicates configuration presence only; it does not verify credentials or provider connectivity.",
   });
 });
 
@@ -43,28 +56,21 @@ app.post("/api/v1/providers/account-capacity/check", (request, response) => {
     return;
   }
 
-  const provider = getProvider(parsed.data.providerId);
-  if (!provider) {
+  const configuredMaximum =
+    parsed.data.maxAccounts ??
+    (Number(process.env.MAX_ACCOUNTS_PER_PROVIDER_PER_AGENT) || 4);
+  const decision = evaluateAccountCapacity({
+    providerId: parsed.data.providerId,
+    currentCount: parsed.data.currentCount,
+    requestedCount: parsed.data.requestedCount,
+    configuredMaximum,
+  });
+
+  if (!decision) {
     response.status(404).json({ error: "Unknown provider" });
     return;
   }
-
-  const configuredMax =
-    parsed.data.maxAccounts ??
-    (Number(process.env.MAX_ACCOUNTS_PER_PROVIDER_PER_AGENT) ||
-      DEFAULT_MAX_ACCOUNTS_PER_PROVIDER_PER_AGENT);
-
-  const allowed = parsed.data.currentCount + parsed.data.requestedCount <= configuredMax;
-  response.json({
-    providerId: provider.id,
-    minimumSupportedAccounts: provider.minimumAccountsPerAgent,
-    configuredMaximum: configuredMax,
-    allowed,
-    remainingAfterRequest: Math.max(
-      0,
-      configuredMax - parsed.data.currentCount - parsed.data.requestedCount,
-    ),
-  });
+  response.json(decision);
 });
 
 app.listen(port, () => {
