@@ -6,6 +6,12 @@ const inputSchema = z.object({
   mode: z.enum(["OFF", "BLACKLIST", "WHITELIST"]),
   senderIdentifiers: z.array(z.string().trim().min(1).max(512)).max(1000).default([]),
 });
+function toDatabaseMode(mode: "OFF" | "BLACKLIST" | "WHITELIST") {
+  return mode === "BLACKLIST" ? "BLOCKLIST" : mode === "WHITELIST" ? "ALLOWLIST" : "OFF";
+}
+function fromDatabaseMode(mode: "OFF" | "BLOCKLIST" | "ALLOWLIST"): "OFF" | "BLACKLIST" | "WHITELIST" {
+  return mode === "BLOCKLIST" ? "BLACKLIST" : mode === "ALLOWLIST" ? "WHITELIST" : "OFF";
+}
 function normalize(provider: string, value: string): string {
   const trimmed = value.trim();
   if (provider === "WHATSAPP") return trimmed.replace(/\D/g, "");
@@ -47,7 +53,7 @@ export function createSenderRuleRouter(prisma: PrismaClient, requireAuth: Reques
     if (!account) return;
     const rule = await prisma.senderRule.findUnique({ where: { channelAccountId: account.id } });
     response.json({
-      mode: rule?.mode ?? "OFF",
+      mode: fromDatabaseMode(rule?.mode ?? "OFF"),
       senderIdentifiers: rule?.senderIdentifiers ?? [],
     });
   });
@@ -65,15 +71,15 @@ export function createSenderRuleRouter(prisma: PrismaClient, requireAuth: Reques
       where: { channelAccountId: account.id },
       create: {
         channelAccountId: account.id,
-        mode: parsed.data.mode,
+        mode: toDatabaseMode(parsed.data.mode),
         senderIdentifiers: identifiers,
       },
       update: {
-        mode: parsed.data.mode,
+        mode: toDatabaseMode(parsed.data.mode),
         senderIdentifiers: identifiers,
       },
     });
-    response.json({ mode: rule.mode, senderIdentifiers: rule.senderIdentifiers });
+    response.json({ mode: fromDatabaseMode(rule.mode), senderIdentifiers: rule.senderIdentifiers });
   });
 
   router.post(base + "/import", requireAuth, async (request, response) => {
@@ -97,7 +103,7 @@ export function createSenderRuleRouter(prisma: PrismaClient, requireAuth: Reques
       where: { channelAccountId: account.id },
       create: {
         channelAccountId: account.id,
-        mode: parsed.data.mode ?? existing?.mode ?? "BLACKLIST",
+        mode: toDatabaseMode(parsed.data.mode ?? (existing ? fromDatabaseMode(existing.mode) : "BLACKLIST")),
         senderIdentifiers: identifiers,
       },
       update: {
@@ -106,7 +112,7 @@ export function createSenderRuleRouter(prisma: PrismaClient, requireAuth: Reques
       },
     });
     response.json({
-      mode: rule.mode,
+      mode: fromDatabaseMode(rule.mode),
       importedCount: imported.length,
       senderIdentifiers: rule.senderIdentifiers,
     });
