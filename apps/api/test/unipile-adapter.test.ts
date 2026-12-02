@@ -36,9 +36,11 @@ describe("UnipileMessagingAdapter", () => {
     process.env.UNIPILE_DSN = "api.unipile.com";
     process.env.UNIPILE_ACCESS_TOKEN = "test-key";
     let sentText = "";
+    let idempotencyHeader = "";
     const adapter = new UnipileMessagingAdapter("whatsapp", account, account.capabilities, async (input, init) => {
       assert.equal(String(input), "https://api.unipile.com/v2/acc_test/chats/chat-1/messages/send");
       sentText = JSON.parse(String(init?.body)).text;
+      idempotencyHeader = new Headers(init?.headers).get("Idempotency-Key") ?? "";
       return new Response(JSON.stringify({ id: "message-1" }), { status: 200 });
     });
     const result = await adapter.sendMessage({
@@ -49,6 +51,7 @@ describe("UnipileMessagingAdapter", () => {
       idempotencyKey: "send-key-1",
     });
     assert.equal(sentText, "Hello");
+    assert.equal(idempotencyHeader, "send-key-1");
     assert.equal(result.externalMessageId, "message-1");
   });
 });
