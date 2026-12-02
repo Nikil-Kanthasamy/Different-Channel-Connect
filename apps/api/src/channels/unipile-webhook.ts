@@ -40,6 +40,11 @@ export function verifyUnipileSignature(
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
+function normalizeSender(provider: Provider, value: string): string {
+  if (provider === "WHATSAPP") return value.replace(/\D/g, "");
+  return value.trim().replace(/^@/, "").toLowerCase();
+}
+
 function toDate(value: unknown): Date | undefined {
   if (typeof value !== "string") return undefined;
   const parsed = new Date(value);
@@ -98,6 +103,31 @@ export async function handleUnipileWebhook(
         where: { provider_externalEventId: { provider, externalEventId: eventId } },
         data: { channelAccountId: account.id },
       });
+
+      if (eventType === "message.new" || eventType === "email.new") {
+        const emailSender = typeof payload.from_attendee === "object" && payload.from_attendee !== null
+          ? asString((payload.from_attendee as Record<string, unknown>).identifier)
+          : undefined;
+        const senderId = emailSender ?? asString(payload.sender_id);
+        const outbound = provider === "IMAP_SMTP"
+          ? Boolean(senderId && account.emailAddress && senderId.toLowerCase() === account.emailAddress.toLowerCase())
+          : payload.is_sender === true;
+        if (!outbound) {
+          const rule = await tx.senderRule.findUnique({ where: { channelAccountId: account.id } });
+          if (rule && rule.mode !== "OFF") {
+            const normalizedSender = senderId ? normalizeSender(provider, senderId) : "";
+            const matches = rule.senderIdentifiers.includes(normalizedSender);
+            const blocked = rule.mode === "BLACKLIST" ? matches : !matches;
+            if (blocked) {
+              await tx.providerEvent.update({
+                where: { provider_externalEventId: { provider, externalEventId: eventId } },
+                data: { processingError: "Ignored by sender security rule", processedAt: new Date() },
+              });
+              return;
+            }
+          }
+        }
+      }
 
       if (eventType === "account.add" || eventType === "account.reconnect" || eventType === "account.unlocked" || eventType === "account.status.running") {
         await tx.channelAccount.update({ where: { id: account.id }, data: { status: "CONNECTED" } });
