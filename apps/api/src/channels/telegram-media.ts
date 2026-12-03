@@ -37,7 +37,7 @@ export function extractTelegramFile(message: TelegramMessage): {
     message.video_note ?? message.animation ?? message.sticker ??
     (Array.isArray(message.photo) ? [...message.photo].sort((a, b) => (b.file_size ?? 0) - (a.file_size ?? 0))[0] : undefined);
   if (!file?.file_id) return undefined;
-  const typeFallback = message.photo ? "image.jpg" : message.video ? "video.mp4" :
+  const typeFallback = message.photo ? "photo.jpg" : message.video ? "video.mp4" :
     message.audio ? "audio" : message.voice ? "voice.ogg" :
     message.video_note ? "video-note.mp4" : message.animation ? "animation.gif" :
     message.sticker ? "sticker.webp" : "attachment";
