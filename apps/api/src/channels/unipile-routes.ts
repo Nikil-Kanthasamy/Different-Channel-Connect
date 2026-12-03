@@ -25,6 +25,12 @@ function appBase(): string {
 function providerEnum(provider: HostedProvider): Provider {
   return (provider === "imap_smtp" ? "IMAP_SMTP" : provider.toUpperCase()) as Provider;
 }
+export function assertUnipileAccountIdentity(requestedId: string, returnedId: string): void {
+  if (!requestedId || !returnedId || requestedId !== returnedId) {
+    throw new Error("Unipile account identity did not match the callback");
+  }
+}
+
 function statusFromUnipile(status?: string): "CONNECTED" | "RECONNECT_REQUIRED" | "ERROR" | "PENDING" {
   if (status === "running" || status === "CREATION_SUCCESS" || status === "RECONNECTED") return "CONNECTED";
   if (status === "disconnected" || status === "CREDENTIALS") return "RECONNECT_REQUIRED";
@@ -142,6 +148,7 @@ export function createUnipileRouter(prisma: PrismaClient, requireAuth: RequestHa
       const accountInfo = await unipileRequest<{
         id: string; name?: string; status?: string; provider?: string; user_id?: string;
       }>("/v2/accounts/" + encodeURIComponent(externalAccountId));
+      assertUnipileAccountIdentity(externalAccountId, accountInfo.id);
       const expectedProvider = attempt.provider === "IMAP_SMTP" ? "imap" : attempt.provider.toLowerCase();
       if (accountInfo.provider?.toLowerCase() !== expectedProvider) {
         response.status(400).json({ error: "Unipile account provider did not match the requested provider" });
