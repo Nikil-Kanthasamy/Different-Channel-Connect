@@ -1,0 +1,151 @@
+import { Prisma, PrismaClient, Provider } from "@prisma/client";
+
+type RecoveryOptions = {
+  batchSize?: number;
+  minimumAgeMs?: number;
+  now?: () => Date;
+};
+
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+  return typeof value === "object" && value !== null ? value as Record<string, unknown> : undefined;
+}
+
+function asDate(value: unknown): Date | undefined {
+  const date = value instanceof Date ? value : typeof value === "string" ? new Date(value) : undefined;
+  return date && !Number.isNaN(date.getTime()) ? date : undefined;
+}
+
+/** Replays durable WhatsApp webhook receipts using the same database idempotency keys. */
+export async function recoverUnprocessedWhatsAppWebhooks(
+  prisma: PrismaClient,
+  options: RecoveryOptions = {},
+): Promise<{ examined: number; recovered: number; failed: number }> {
+  const batchSize = Math.min(Math.max(options.batchSize ?? 25, 1), 100);
+  const minimumAgeMs = Math.max(options.minimumAgeMs ?? 30_000, 0);
+  const now = (options.now ?? (() => new Date()))();
+  const receipts = await prisma.providerEvent.findMany({
+    where: {
+      provider: Provider.WHATSAPP,
+      processedAt: null,
+      channelAccountId: { not: null },
+      receivedAt: { lt: new Date(now.getTime() - minimumAgeMs) },
+    },
+    orderBy: { receivedAt: "asc" },
+    take: batchSize,
+  });
+  let recovered = 0;
+  let failed = 0;
+
+  for (const receipt of receipts) {
+    try {
+      const payload = asRecord(receipt.payload);
+      if (!payload || !receipt.channelAccountId) throw new Error("Webhook receipt payload is invalid");
+      await prisma.$transaction(async (tx) => {
+        const account = await tx.channelAccount.findFirst({
+          where: { id: receipt.channelAccountId!, provider: Provider.WHATSAPP, status: "CONNECTED" },
+          select: { id: true },
+        });
+        if (!account) throw new Error("WhatsApp channel account is not connected");
+        if (receipt.eventType === "message.received") {
+          const messageId = typeof payload.externalMessageId === "string" ? payload.externalMessageId : undefined;
+          const sender = typeof payload.sender === "string" ? payload.sender : undefined;
+          const timestamp = asDate(payload.timestamp);
+          if (!messageId || !sender || !timestamp) throw new Error("Inbound WhatsApp receipt is incomplete");
+          const conversation = await tx.conversation.upsert({
+            where: { channelAccountId_externalThreadId: { channelAccountId: account.id, externalThreadId: sender } },
+            create: {
+              channelAccountId: account.id,
+              externalThreadId: sender,
+              participantSummary: [{ externalId: sender, displayName: payload.senderName }] as Prisma.InputJsonValue,
+              lastMessageAt: timestamp,
+            },
+            update: { lastMessageAt: timestamp },
+            select: { id: true },
+          });
+          const existing = await tx.message.findUnique({
+            where: { conversationId_externalMessageId: { conversationId: conversation.id, externalMessageId: messageId } },
+            select: { id: true },
+          });
+          if (!existing) {
+            await tx.message.create({
+              data: {
+                conversationId: conversation.id,
+                externalMessageId: messageId,
+                direction: "INBOUND",
+                senderExternalId: sender,
+                senderDisplayName: typeof payload.senderName === "string" ? payload.senderName : undefined,
+                textBody: typeof payload.text === "string" ? payload.text : undefined,
+                receivedAt: timestamp,
+                metadata: { messageType: typeof payload.type === "string" ? payload.type : "unknown" },
+              },
+            });
+            await tx.conversation.update({ where: { id: conversation.id }, data: { unreadCount: { increment: 1 } } });
+          }
+        } else if (receipt.eventType === "message.status") {
+          const messageId = typeof payload.externalMessageId === "string" ? payload.externalMessageId : undefined;
+          const recipient = typeof payload.recipient === "string" ? payload.recipient : undefined;
+          const status = typeof payload.status === "string" ? payload.status : undefined;
+          const timestamp = asDate(payload.timestamp);
+          if (!messageId || !recipient || !status || !timestamp) throw new Error("WhatsApp status receipt is incomplete");
+          const conversation = await tx.conversation.findUnique({
+            where: { channelAccountId_externalThreadId: { channelAccountId: account.id, externalThreadId: recipient } },
+            select: { id: true },
+          });
+          if (conversation) {
+            await tx.message.updateMany({
+              where: { conversationId: conversation.id, externalMessageId: messageId },
+              data: { providerStatus: status },
+            });
+          }
+          await tx.outboundDelivery.updateMany({
+            where: { channelAccountId: account.id, externalMessageId: messageId },
+            data: { status, errorCode: typeof payload.errorCode === "string" ? payload.errorCode : null },
+          });
+        } else {
+          throw new Error("Unsupported WhatsApp webhook event type");
+        }
+        await tx.providerEvent.update({
+          where: { id: receipt.id },
+          data: { processedAt: new Date(), processingError: null },
+        });
+      });
+      recovered += 1;
+    } catch (error) {
+      failed += 1;
+      await prisma.providerEvent.updateMany({
+        where: { id: receipt.id, processedAt: null },
+        data: { processingError: error instanceof Error ? error.message.slice(0, 500) : "Webhook recovery failed" },
+      }).catch(() => undefined);
+    }
+  }
+  return { examined: receipts.length, recovered, failed };
+}
+
+/** Starts a non-overlapping polling loop and returns its shutdown function. */
+export function startWhatsAppWebhookRecoveryWorker(
+  prisma: PrismaClient,
+  options: RecoveryOptions = {},
+): () => void {
+  const pollIntervalMs = Math.max(options.pollIntervalMs ?? 30_000, 5_000);
+  let stopped = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const poll = async () => {
+    if (stopped) return;
+    try {
+      const result = await recoverUnprocessedWhatsAppWebhooks(prisma, options);
+      if (result.examined > 0) console.info("WhatsApp webhook recovery batch", result);
+    } catch (error) {
+      console.error("WhatsApp webhook recovery worker failed", error);
+    } finally {
+      if (!stopped) {
+        timer = setTimeout(() => void poll(), pollIntervalMs);
+        timer.unref?.();
+      }
+    }
+  };
+  void poll();
+  return () => {
+    stopped = true;
+    if (timer) clearTimeout(timer);
+  };
+}
