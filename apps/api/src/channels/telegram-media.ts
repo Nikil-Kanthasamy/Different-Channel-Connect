@@ -7,8 +7,14 @@ import { PrismaClient, Provider } from "@prisma/client";
 export const TELEGRAM_MAX_FILE_BYTES = 20 * 1024 * 1024;
 const STORAGE_DIR = path.resolve(process.env.TELEGRAM_MEDIA_DIR || "./var/telegram-media");
 
-type TelegramFile = { file_id: string; file_unique_id?: string; file_size?: number; file_name?: string; mime_type?: string };
-type TelegramMessage = {
+export type TelegramFile = { file_id: string; file_unique_id?: string; file_size?: number; file_name?: string; mime_type?: string };
+export type TelegramMessage = {
+  message_id?: number;
+  date?: number;
+  text?: string;
+  caption?: string;
+  chat?: { id?: number | string };
+  from?: { id?: number; first_name?: string; last_name?: string; username?: string };
   document?: TelegramFile;
   photo?: TelegramFile[];
   video?: TelegramFile;
