@@ -4,7 +4,7 @@ import path from "node:path";
 import { Router, type RequestHandler } from "express";
 import { PrismaClient } from "@prisma/client";
 
-const MAX_TELEGRAM_FILE_BYTES = 20 * 1024 * 1024;
+export const TELEGRAM_MAX_FILE_BYTES = 20 * 1024 * 1024;
 const STORAGE_DIR = path.resolve(process.env.TELEGRAM_MEDIA_DIR || "./var/telegram-media");
 
 type TelegramFile = { file_id: string; file_unique_id?: string; file_size?: number; file_name?: string; mime_type?: string };
@@ -49,14 +49,19 @@ export function extractTelegramFile(message: TelegramMessage): {
 /** Fetches Telegram media server-side and stores it under an opaque, non-user-controlled key. */
 export async function downloadTelegramAttachment(
   token: string,
-  attachment: { fileId: string; fileName: string; byteSize?: number },
-  fetcher: typeof fetch = fetch,
+  attachment: { fileId: string; fileName: string; byteSize?: number; fileUniqueId?: string; mimeType?: string },
+  options: { directory?: string; fetcher?: typeof fetch } = {},
 ): Promise<{ storageKey: string; byteSize: number }> {
+  const fetcher = options.fetcher ?? fetch;
+  const storageDir = path.resolve(options.directory ?? STORAGE_DIR);
   if (attachment.byteSize !== undefined &&
-      (!Number.isSafeInteger(attachment.byteSize) || attachment.byteSize < 0 || attachment.byteSize > MAX_TELEGRAM_FILE_BYTES)) {
-    throw new Error("Telegram attachment exceeds the supported 20 MB limit");
+      (!Number.isSafeInteger(attachment.byteSize) || attachment.byteSize < 0 || attachment.byteSize > TELEGRAM_MAX_FILE_BYTES)) {
+    throw new Error("Telegram attachment exceeds the configured size limit");
   }
-  const infoResponse = await fetcher(`https://api.telegram.org/bot${token}/getFile?file_id=${encodeURIComponent(attachment.fileId)}`);
+  const infoResponse = await fetcher(`https://api.telegram.org/bot${token}/getFile`, {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ file_id: attachment.fileId }),
+  });
   const info = await infoResponse.json() as { ok?: boolean; result?: { file_path?: string; file_size?: number }; description?: string };
   if (!infoResponse.ok || info.ok !== true || !info.result?.file_path) {
     throw new Error("Telegram could not provide the attachment file path");
@@ -94,8 +99,8 @@ export async function downloadTelegramAttachment(
     throw new Error("Telegram attachment size is invalid or exceeds the 20 MB limit");
   }
   const storageKey = randomUUID();
-  await mkdir(STORAGE_DIR, { recursive: true });
-  await writeFile(path.join(STORAGE_DIR, storageKey), bytes, { flag: "wx", mode: 0o600 });
+  await mkdir(storageDir, { recursive: true });
+  await writeFile(path.join(storageDir, storageKey), bytes, { flag: "wx", mode: 0o600 });
   return { storageKey, byteSize: bytes.byteLength };
 }
 
