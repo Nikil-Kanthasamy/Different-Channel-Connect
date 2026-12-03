@@ -4,13 +4,16 @@ import { z } from "zod";
 import { evaluateAccountCapacity } from "./capacity.js";
 import { decodeEncryptionKey, encryptSecret } from "../security/token-crypto.js";
 
-function sealAccessToken(token: string): Buffer {
+function sealAccessToken(token: string): Uint8Array<ArrayBuffer> {
   const encrypted = encryptSecret(
     token,
     decodeEncryptionKey(),
     process.env.TOKEN_ENCRYPTION_KEY_ID || "local-v1",
   );
-  return Buffer.from(JSON.stringify(encrypted), "utf8");
+  const serialized = Buffer.from(JSON.stringify(encrypted), "utf8");
+  const output = new Uint8Array(new ArrayBuffer(serialized.length));
+  output.set(serialized);
+  return output;
 }
 
 function graphVersion(): string {
