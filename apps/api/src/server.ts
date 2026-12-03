@@ -3,6 +3,7 @@ import "express-async-errors";
 import cors from "cors";
 import express from "express";
 import helmet from "helmet";
+import Redis from "ioredis";
 import { PrismaClient, Provider } from "@prisma/client";
 import { z } from "zod";
 import { PROVIDERS } from "./channels/catalog.js";
@@ -15,7 +16,7 @@ import { createMessagingRouter } from "./channels/messaging-routes.js";
 import { createSenderRuleRouter } from "./channels/sender-rule-routes.js";
 import { handleUnipileWebhook } from "./channels/unipile-webhook.js";
 import { createSessionToken, hashPassword, sessionAuth, verifyPasswordOrDummy } from "./security/auth.js";
-import { createAuthRateLimit } from "./security/rate-limit.js";
+import { createAuthRateLimit, createRedisAuthRateLimit } from "./security/rate-limit.js";
 
 const app = express();
 const prisma = new PrismaClient();
@@ -69,7 +70,10 @@ app.get("/api/v1/providers/readiness", (_request, response) => {
   });
 });
 
-const authRateLimit = createAuthRateLimit();
+const redis = process.env.REDIS_URL
+  ? new Redis(process.env.REDIS_URL, { lazyConnect: true, maxRetriesPerRequest: 1, enableOfflineQueue: false })
+  : undefined;
+const authRateLimit = redis ? createRedisAuthRateLimit(redis) : createAuthRateLimit();
 
 const registerSchema = z.object({
   tenantName: z.string().trim().min(2).max(100),
@@ -256,6 +260,7 @@ const server = app.listen(port, () => {
 async function shutdown() {
   server.close();
   await prisma.$disconnect();
+  if (redis) await redis.quit().catch(() => redis.disconnect());
 }
 process.on("SIGINT", () => void shutdown());
 process.on("SIGTERM", () => void shutdown());
