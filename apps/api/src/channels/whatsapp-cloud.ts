@@ -1,0 +1,143 @@
+import { createHmac, timingSafeEqual } from "node:crypto";
+
+export interface WhatsAppTextSendInput {
+  phoneNumberId: string;
+  accessToken: string;
+  recipient: string;
+  text: string;
+  idempotencyKey?: string;
+  graphApiVersion: string;
+}
+
+export interface WhatsAppTextSendResult {
+  externalMessageId: string;
+  acceptedAt: Date;
+}
+
+function graphVersion(value: string): string {
+  if (!/^v\d+\.\d+$/.test(value)) throw new Error("WHATSAPP_GRAPH_API_VERSION must look like vNN.N");
+  return value;
+}
+
+/** Sends a text message directly through Meta's official WhatsApp Cloud API. */
+export async function sendWhatsAppText(
+  input: WhatsAppTextSendInput,
+  fetcher: typeof fetch = fetch,
+): Promise<WhatsAppTextSendResult> {
+  if (!input.phoneNumberId.trim() || !input.accessToken.trim()) {
+    throw new Error("WhatsApp phone number ID and access token are required");
+  }
+  if (!/^\+?[1-9]\d{6,14}$/.test(input.recipient)) {
+    throw new Error("WhatsApp recipient must be a phone number in international format");
+  }
+  if (!input.text.trim() || input.text.length > 4096) {
+    throw new Error("WhatsApp text must contain between 1 and 4096 characters");
+  }
+  const version = graphVersion(input.graphApiVersion);
+  const response = await fetcher(
+    `https://graph.facebook.com/${version}/${encodeURIComponent(input.phoneNumberId)}/messages`,
+    {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + input.accessToken,
+        "Content-Type": "application/json",
+        ...(input.idempotencyKey ? { "X-Idempotency-Key": input.idempotencyKey } : {}),
+      },
+      body: JSON.stringify({
+        messaging_product: "whatsapp",
+        recipient_type: "individual",
+        to: input.recipient.replace(/^\+/, ""),
+        type: "text",
+        text: { preview_url: false, body: input.text },
+      }),
+    },
+  );
+  const body = await response.text();
+  const data = body ? JSON.parse(body) as {
+    messages?: Array<{ id?: string }>;
+    error?: { message?: string; code?: number };
+  } : {};
+  if (!response.ok) {
+    throw new Error(`WhatsApp Cloud API ${response.status}: ${data.error?.message ?? body.slice(0, 400)}`);
+  }
+  const messageId = data.messages?.[0]?.id;
+  if (!messageId) throw new Error("WhatsApp Cloud API response did not include a message ID");
+  return { externalMessageId: messageId, acceptedAt: new Date() };
+}
+
+export function verifyMetaWebhookChallenge(
+  mode: string | undefined,
+  token: string | undefined,
+  challenge: string | undefined,
+  expectedToken: string,
+): string | undefined {
+  if (mode !== "subscribe" || !token || !challenge || !expectedToken) return undefined;
+  const supplied = Buffer.from(token);
+  const expected = Buffer.from(expectedToken);
+  if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) return undefined;
+  return challenge;
+}
+
+/** Verifies X-Hub-Signature-256 against the exact raw request body. */
+export function verifyMetaWebhookSignature(
+  rawBody: Buffer,
+  signature: string | undefined,
+  appSecret: string,
+): boolean {
+  if (!signature || !/^sha256=[a-f0-9]{64}$/i.test(signature) || !appSecret) return false;
+  const expected = Buffer.from("sha256=" + createHmac("sha256", appSecret).update(rawBody).digest("hex"));
+  const supplied = Buffer.from(signature);
+  return expected.length === supplied.length && timingSafeEqual(expected, supplied);
+}
+
+export interface WhatsAppInboundMessage {
+  phoneNumberId: string;
+  externalMessageId: string;
+  sender: string;
+  timestamp: Date;
+  text?: string;
+  type: string;
+  senderName?: string;
+}
+
+export function normalizeWhatsAppWebhook(payload: unknown): WhatsAppInboundMessage[] {
+  if (typeof payload !== "object" || payload === null) return [];
+  const entries = (payload as { entry?: unknown[] }).entry;
+  if (!Array.isArray(entries)) return [];
+  const normalized: WhatsAppInboundMessage[] = [];
+  for (const entry of entries) {
+    if (typeof entry !== "object" || entry === null) continue;
+    const changes = (entry as { changes?: unknown[] }).changes;
+    if (!Array.isArray(changes)) continue;
+    for (const change of changes) {
+      if (typeof change !== "object" || change === null) continue;
+      const value = (change as { value?: Record<string, unknown> }).value;
+      if (!value || !Array.isArray(value.messages)) continue;
+      const metadata = value.metadata as { phone_number_id?: string } | undefined;
+      const contacts = Array.isArray(value.contacts) ? value.contacts as Array<{
+        wa_id?: string; profile?: { name?: string };
+      }> : [];
+      for (const candidate of value.messages) {
+        if (typeof candidate !== "object" || candidate === null) continue;
+        const message = candidate as {
+          id?: string; from?: string; timestamp?: string; type?: string;
+          text?: { body?: string };
+        };
+        if (!message.id || !message.from || !message.timestamp || !metadata?.phone_number_id) continue;
+        const timestamp = new Date(Number(message.timestamp) * 1000);
+        if (Number.isNaN(timestamp.getTime())) continue;
+        const contact = contacts.find((item) => item.wa_id === message.from);
+        normalized.push({
+          phoneNumberId: metadata.phone_number_id,
+          externalMessageId: message.id,
+          sender: message.from,
+          timestamp,
+          text: message.text?.body,
+          type: message.type ?? "unknown",
+          senderName: contact?.profile?.name,
+        });
+      }
+    }
+  }
+  return normalized;
+}
