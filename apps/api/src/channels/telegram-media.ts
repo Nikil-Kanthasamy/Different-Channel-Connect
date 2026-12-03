@@ -26,7 +26,7 @@ export type TelegramMessage = {
 };
 
 function safeFileName(value: string | undefined, fallback: string): string {
-  const cleaned = path.basename(value || fallback).replace(/[\\/\\0-\\x1f\\x7f]/g, "_").trim();
+  const cleaned = path.basename(value || fallback).replace(/[^\\p{L}\\p{N}._ -]/gu, "_").trim();
   return cleaned && cleaned !== "." ? cleaned.slice(0, 180) : fallback;
 }
 
