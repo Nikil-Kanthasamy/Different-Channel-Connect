@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { Router, type RequestHandler } from "express";
+import { PrismaClient, Provider } from "@prisma/client";
 
 export const WHATSAPP_MAX_MEDIA_BYTES = 20 * 1024 * 1024;
 const STORAGE_DIR = path.resolve(process.env.WHATSAPP_MEDIA_DIR || "./var/whatsapp-media");
@@ -108,4 +110,35 @@ export async function removeWhatsAppAttachment(storageKey: string, directory = S
     if (typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT") return;
     throw error;
   }
+}
+
+/** Serves stored media only to an authenticated user in the owning tenant. */
+export function createWhatsAppMediaRouter(prisma: PrismaClient, requireAuth: RequestHandler): Router {
+  const router = Router();
+  router.get("/attachments/whatsapp/:attachmentId", requireAuth, async (request, response) => {
+    const attachment = await prisma.messageAttachment.findFirst({
+      where: {
+        id: String(request.params.attachmentId),
+        message: { conversation: { account: { tenantId: request.auth!.tenantId, provider: Provider.WHATSAPP } } },
+      },
+      select: { fileName: true, mimeType: true, storageKey: true },
+    });
+    if (!attachment?.storageKey || !/^[0-9a-f-]{36}$/i.test(attachment.storageKey)) {
+      response.status(404).json({ error: "Attachment not found" });
+      return;
+    }
+    try {
+      const bytes = await readWhatsAppAttachment(attachment.storageKey);
+      const fileName = safeFileName(attachment.fileName, "attachment").replace(/["\\\\]/g, "_");
+      response.setHeader("Content-Type", attachment.mimeType || "application/octet-stream");
+      response.setHeader("Content-Length", String(bytes.byteLength));
+      response.setHeader("Content-Disposition", `attachment; filename="${fileName}"`);
+      response.setHeader("X-Content-Type-Options", "nosniff");
+      response.setHeader("Cache-Control", "private, no-store");
+      response.send(bytes);
+    } catch {
+      response.status(404).json({ error: "Attachment file is unavailable" });
+    }
+  });
+  return router;
 }
