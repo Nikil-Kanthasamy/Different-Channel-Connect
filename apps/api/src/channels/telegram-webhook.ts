@@ -2,7 +2,7 @@ import express, { Router } from "express";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { Prisma, PrismaClient, Provider } from "@prisma/client";
 import { decodeEncryptionKey, decryptSecret } from "../security/token-crypto.js";
-import { downloadTelegramAttachment, extractTelegramFile, type TelegramMessage } from "./telegram-media.js";
+import { downloadTelegramAttachment, extractTelegramFile, removeTelegramAttachment, type TelegramMessage } from "./telegram-media.js";
 
 type TelegramInbound = {
   updateId: number;
@@ -77,7 +77,9 @@ export async function processTelegramWebhookReceipt(prisma: PrismaClient, receip
     downloaded = await downloadTelegramAttachment(token, payload.attachment);
   }
 
-  await prisma.$transaction(async (tx) => {
+  let attachmentPersisted = false;
+  try {
+    await prisma.$transaction(async (tx) => {
     const conversation = await tx.conversation.upsert({
       where: { channelAccountId_externalThreadId: { channelAccountId: account.id, externalThreadId: payload.chatId } },
       create: {
@@ -120,11 +122,19 @@ export async function processTelegramWebhookReceipt(prisma: PrismaClient, receip
             storageKey: downloaded.storageKey,
           },
         });
+        attachmentPersisted = true;
       }
       await tx.conversation.update({ where: { id: conversation.id }, data: { unreadCount: { increment: 1 } } });
     }
-    await tx.providerEvent.update({ where: { id: receipt.id }, data: { processedAt: new Date(), processingError: null } });
-  });
+      await tx.providerEvent.update({ where: { id: receipt.id }, data: { processedAt: new Date(), processingError: null } });
+    });
+  } catch (error) {
+    if (downloaded) await removeTelegramAttachment(downloaded.storageKey).catch(() => undefined);
+    throw error;
+  }
+  if (downloaded && !attachmentPersisted) {
+    await removeTelegramAttachment(downloaded.storageKey).catch(() => undefined);
+  }
 }
 
 export function createTelegramWebhookRouter(prisma: PrismaClient): Router {
