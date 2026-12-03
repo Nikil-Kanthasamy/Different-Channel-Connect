@@ -70,3 +70,52 @@ export function createAuthRateLimit(options?: { windowMs?: number; maxRequests?:
     next();
   };
 }
+
+export interface RedisEvalClient {
+  eval(script: string, numberOfKeys: number, ...args: Array<string | number>): Promise<unknown>;
+}
+
+const REDIS_FIXED_WINDOW_SCRIPT = `
+local count = redis.call("INCR", KEYS[1])
+if count == 1 then
+  redis.call("PEXPIRE", KEYS[1], ARGV[1])
+end
+local ttl = redis.call("PTTL", KEYS[1])
+return {count, ttl}
+`;
+
+export function createRedisAuthRateLimit(
+  redis: RedisEvalClient,
+  options?: { windowMs?: number; maxRequests?: number; keyPrefix?: string },
+): RequestHandler {
+  const windowMs = options?.windowMs ?? 15 * 60 * 1000;
+  const maxRequests = options?.maxRequests ?? 10;
+  const prefix = options?.keyPrefix ?? "dcc:rate-limit:auth:";
+  if (!Number.isSafeInteger(windowMs) || windowMs < 1) throw new Error("windowMs must be a positive integer");
+  if (!Number.isSafeInteger(maxRequests) || maxRequests < 1) throw new Error("maxRequests must be a positive integer");
+
+  return async (request, response, next) => {
+    const address = request.socket.remoteAddress ?? "unknown";
+    try {
+      const result = await redis.eval(REDIS_FIXED_WINDOW_SCRIPT, 1, prefix + address, windowMs);
+      if (!Array.isArray(result) || result.length < 2) throw new Error("Unexpected Redis rate-limit response");
+      const count = Number(result[0]);
+      const ttl = Number(result[1]);
+      if (!Number.isFinite(count) || !Number.isFinite(ttl)) throw new Error("Invalid Redis rate-limit response");
+      const remaining = Math.max(0, maxRequests - count);
+      response.setHeader("RateLimit-Limit", String(maxRequests));
+      response.setHeader("RateLimit-Remaining", String(remaining));
+      if (count > maxRequests) {
+        const retryAfter = Math.max(1, Math.ceil(Math.max(0, ttl) / 1000));
+        response.setHeader("Retry-After", String(retryAfter));
+        response.status(429).json({ error: "Too many authentication attempts. Please try again later." });
+        return;
+      }
+      next();
+    } catch {
+      // Fail closed: when shared limiting is configured but unavailable, do not silently
+      // downgrade to per-process counters that can be bypassed across API instances.
+      response.status(503).json({ error: "Authentication protection is temporarily unavailable" });
+    }
+  };
+}
