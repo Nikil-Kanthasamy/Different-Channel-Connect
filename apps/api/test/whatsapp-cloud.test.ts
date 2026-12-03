@@ -64,6 +64,35 @@ describe("WhatsApp Cloud API primitives", () => {
     assert.equal(messages[0]?.senderName, "Alex");
     assert.equal(messages[0]?.text, "Hi there");
   });
+
+  it("normalizes WhatsApp document and image media metadata", () => {
+    const messages = normalizeWhatsAppWebhook({
+      entry: [{ changes: [{ value: {
+        metadata: { phone_number_id: "phone-1" },
+        messages: [
+          {
+            id: "wamid.document", from: "15551234567", timestamp: "1796200000",
+            type: "document", document: {
+              id: "media-doc", filename: "invoice.pdf", mime_type: "application/pdf",
+              file_size: 4096, caption: "Invoice",
+            },
+          },
+          {
+            id: "wamid.image", from: "15551234567", timestamp: "1796200001",
+            type: "image", image: { id: "media-image", mime_type: "image/jpeg", file_size: 2048, caption: "Photo" },
+          },
+        ],
+      } }] }],
+    });
+    assert.equal(messages.length, 2);
+    assert.deepEqual(messages[0]?.attachment, {
+      mediaId: "media-doc", fileName: "invoice.pdf", mimeType: "application/pdf",
+      byteSize: 4096, caption: "Invoice",
+    });
+    assert.equal(messages[0]?.text, "Invoice");
+    assert.equal(messages[1]?.attachment?.mediaId, "media-image");
+    assert.equal(messages[1]?.attachment?.fileName, "whatsapp-image.jpg");
+  });
   it("normalizes delivery status updates including provider errors", () => {
     const statuses = normalizeWhatsAppStatuses({
       entry: [{ changes: [{ value: {
