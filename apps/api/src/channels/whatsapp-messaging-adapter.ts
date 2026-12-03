@@ -1,0 +1,100 @@
+import { PrismaClient } from "@prisma/client";
+import type {
+  ConnectedAccount, ListConversationsInput, ListMessagesInput, NormalizedMessage,
+  ProviderAdapter, SendMessageInput,
+} from "./adapter.js";
+import type { Capability } from "./catalog.js";
+import { decodeEncryptionKey, decryptSecret } from "../security/token-crypto.js";
+import { sendWhatsAppText } from "./whatsapp-cloud.js";
+
+function accessTokenFromCipher(cipher: Uint8Array | null): string {
+  if (!cipher) throw new Error("WhatsApp access token is not configured for this account");
+  const encrypted = JSON.parse(Buffer.from(cipher).toString("utf8"));
+  return decryptSecret(encrypted, decodeEncryptionKey());
+}
+
+export class WhatsAppCloudMessagingAdapter implements ProviderAdapter {
+  readonly provider = "whatsapp" as const;
+
+  constructor(
+    private readonly prisma: PrismaClient,
+    private readonly account: ConnectedAccount,
+    private readonly capabilities: readonly Capability[],
+    private readonly fetcher: typeof fetch = fetch,
+  ) {}
+
+  getCapabilities(): readonly Capability[] {
+    return this.capabilities;
+  }
+
+  async listAccounts(): Promise<ConnectedAccount[]> {
+    return [this.account];
+  }
+
+  async listConversations(input: ListConversationsInput) {
+    const channelAccountId = String(input.account.metadata?.channelAccountId ?? "");
+    const rows = await this.prisma.conversation.findMany({
+      where: { channelAccountId },
+      orderBy: { lastMessageAt: "desc" },
+      take: Math.min(Math.max(input.limit, 1), 100),
+      select: { externalThreadId: true, subject: true, lastMessageAt: true },
+    });
+    return {
+      items: rows.map((row) => ({
+        externalThreadId: row.externalThreadId,
+        subject: row.subject ?? undefined,
+        lastMessageAt: row.lastMessageAt ?? undefined,
+      })),
+    };
+  }
+
+  async listMessages(input: ListMessagesInput) {
+    const channelAccountId = String(input.account.metadata?.channelAccountId ?? "");
+    const conversation = await this.prisma.conversation.findUnique({
+      where: {
+        channelAccountId_externalThreadId: {
+          channelAccountId,
+          externalThreadId: input.externalThreadId,
+        },
+      },
+      select: {
+        messages: {
+          orderBy: [{ receivedAt: "asc" }, { createdAt: "asc" }],
+          take: Math.min(Math.max(input.limit, 1), 100),
+        },
+      },
+    });
+    const messages: NormalizedMessage[] = (conversation?.messages ?? []).map((message) => ({
+      externalMessageId: message.externalMessageId,
+      externalThreadId: input.externalThreadId,
+      direction: message.direction,
+      sender: message.senderExternalId ? {
+        externalId: message.senderExternalId,
+        displayName: message.senderDisplayName ?? undefined,
+      } : undefined,
+      textBody: message.textBody ?? undefined,
+      sentAt: message.sentAt ?? undefined,
+      receivedAt: message.receivedAt ?? undefined,
+      metadata: message.metadata as Record<string, unknown> | undefined,
+    }));
+    return { items: messages };
+  }
+
+  async sendMessage(input: SendMessageInput) {
+    if (!input.externalThreadId) throw new Error("A WhatsApp recipient number is required");
+    const channelAccountId = String(input.account.metadata?.channelAccountId ?? "");
+    const credential = await this.prisma.encryptedCredential.findUnique({
+      where: { channelAccountId },
+      select: { accessTokenCipher: true },
+    });
+    const result = await sendWhatsAppText({
+      phoneNumberId: input.account.externalAccountId,
+      accessToken: accessTokenFromCipher(credential?.accessTokenCipher ?? null),
+      recipient: input.externalThreadId,
+      text: input.text,
+      idempotencyKey: input.idempotencyKey,
+      graphApiVersion: process.env.WHATSAPP_GRAPH_API_VERSION || "",
+    }, this.fetcher);
+    return { externalMessageId: result.externalMessageId, acceptedAt: result.acceptedAt };
+  }
+}
