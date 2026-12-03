@@ -133,7 +133,7 @@ export function createTelegramWebhookRouter(prisma: PrismaClient): Router {
     const update = normalizeUpdate(body);
     if (!update) { response.status(200).json({ received: true, ignored: true }); return; }
 
-    const eventId = String(update.updateId);
+    const eventId = botId + ":" + update.updateId;
     let receiptId: string;
     try {
       const receipt = await prisma.providerEvent.create({
