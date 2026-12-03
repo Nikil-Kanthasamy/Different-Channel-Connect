@@ -17,6 +17,21 @@ const providerMap: Record<string, Provider> = {
   imap: "IMAP_SMTP",
 };
 
+export function isDuplicateProviderEventError(error: unknown): boolean {
+  if (typeof error !== "object" || error === null || !("code" in error) || error.code !== "P2002") {
+    return false;
+  }
+  if (!("meta" in error) || typeof error.meta !== "object" || error.meta === null || !("target" in error.meta)) {
+    return false;
+  }
+  const target = error.meta.target;
+  if (Array.isArray(target)) {
+    return target.includes("provider") && target.includes("externalEventId");
+  }
+  return typeof target === "string" &&
+    (target.includes("provider_externalEventId") || target.includes("ProviderEvent_provider_externalEventId"));
+}
+
 export function resolveUnipileProvider(value: string | undefined): Provider {
   const provider = value ? providerMap[value.toLowerCase()] : undefined;
   if (!provider) throw new Error("Unsupported or missing Unipile account provider");
@@ -280,7 +295,7 @@ export async function handleUnipileWebhook(
     });
     return { duplicate: false };
   } catch (error) {
-    if (typeof error === "object" && error !== null && "code" in error && error.code === "P2002") {
+    if (isDuplicateProviderEventError(error)) {
       return { duplicate: true };
     }
     throw error;
