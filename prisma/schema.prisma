@@ -124,6 +124,8 @@ model ChannelAccount {
   conversations     Conversation[]
   senderRules       SenderRule[]
   syncCursor        SyncCursor?
+  outboundDeliveries OutboundDelivery[]
+  @@unique([id, tenantId, agentId])
   @@unique([provider, externalAccountId])
   @@index([tenantId, agentId, provider])
   @@index([agentId, status])
@@ -217,6 +219,7 @@ model OutboundDelivery {
   errorCode         String?
   createdAt         DateTime @default(now())
   updatedAt         DateTime @updatedAt
+  account           ChannelAccount @relation(fields: [channelAccountId, tenantId, agentId], references: [id, tenantId, agentId], onDelete: Cascade)
   @@unique([channelAccountId, idempotencyKey])
   @@index([tenantId, agentId, createdAt])
 }
