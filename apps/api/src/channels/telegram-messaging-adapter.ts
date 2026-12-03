@@ -45,7 +45,7 @@ export class TelegramBotMessagingAdapter implements ProviderAdapter {
     const channelAccountId = String(input.account.metadata?.channelAccountId ?? "");
     const conversation = await this.prisma.conversation.findUnique({
       where: { channelAccountId_externalThreadId: { channelAccountId, externalThreadId: input.externalThreadId } },
-      select: { messages: { orderBy: [{ receivedAt: "asc" }, { createdAt: "asc" }], take: Math.min(Math.max(input.limit, 1), 100) } },
+      select: { messages: { select: { externalMessageId: true, direction: true, senderExternalId: true, senderDisplayName: true, textBody: true, sentAt: true, receivedAt: true, metadata: true, attachments: { select: { fileName: true, mimeType: true, byteSize: true, providerFileId: true, id: true } } }, orderBy: [{ receivedAt: "asc" }, { createdAt: "asc" }], take: Math.min(Math.max(input.limit, 1), 100) } },
     });
     const items: NormalizedMessage[] = (conversation?.messages ?? []).map((message) => ({
       externalMessageId: message.externalMessageId,
@@ -55,7 +55,7 @@ export class TelegramBotMessagingAdapter implements ProviderAdapter {
       textBody: message.textBody ?? undefined,
       sentAt: message.sentAt ?? undefined,
       receivedAt: message.receivedAt ?? undefined,
-      metadata: message.metadata as Record<string, unknown> | undefined,
+      attachments: message.attachments.map((attachment) => ({\n        fileName: attachment.fileName, mimeType: attachment.mimeType ?? undefined,\n        byteSize: attachment.byteSize === null ? undefined : Number(attachment.byteSize),\n        providerFileId: attachment.providerFileId ?? undefined,\n        url: "/api/v1/attachments/telegram/" + attachment.id,\n      })) as NormalizedMessage["attachments"],\n      metadata: message.metadata as Record<string, unknown> | undefined,
     }));
     return { items };
   }
