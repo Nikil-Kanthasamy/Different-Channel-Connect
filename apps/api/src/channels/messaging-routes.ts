@@ -4,11 +4,11 @@ import { z } from "zod";
 import type { ConnectedAccount } from "./adapter.js";
 import type { ProviderId } from "./catalog.js";
 import { getProvider } from "./catalog.js";
-import { UnipileMessagingAdapter } from "./unipile-adapter.js";
+import type { MessagingAdapterRegistry } from "./messaging-registry.js";
 
 const SOCIAL = ["WHATSAPP", "INSTAGRAM", "LINKEDIN", "TELEGRAM"] as const;
 
-export function createMessagingRouter(prisma: PrismaClient, requireAuth: RequestHandler): Router {
+export function createMessagingRouter(prisma: PrismaClient, requireAuth: RequestHandler, adapters: MessagingAdapterRegistry): Router {
   const router = Router();
   const base = "/agents/:agentId/channels/:accountId";
 
@@ -44,11 +44,12 @@ export function createMessagingRouter(prisma: PrismaClient, requireAuth: Request
       capabilities: definition.capabilities,
       metadata: { channelAccountId: account.id },
     };
-    return {
-      account,
-      connected,
-      adapter: new UnipileMessagingAdapter(providerId, connected, definition.capabilities),
-    };
+    const adapter = adapters.get(providerId, connected, definition.capabilities);
+    if (!adapter) {
+      response.status(501).json({ error: "Messaging provider adapter is not available" });
+      return undefined;
+    }
+    return { account, connected, adapter };
   }
 
   router.get(base + "/conversations", requireAuth, async (request, response) => {
