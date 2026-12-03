@@ -14,6 +14,7 @@ import { createEmailInboxRouter } from "./email/inbox-routes.js";
 import { createUnipileRouter } from "./channels/unipile-routes.js";
 import { createMessagingRouter } from "./channels/messaging-routes.js";
 import { createWhatsAppRouter } from "./channels/whatsapp-routes.js";
+import { createWhatsAppWebhookRouter } from "./channels/whatsapp-webhook-routes.js";
 import { createLegacyMessagingAdapterRegistry } from "./channels/messaging-registry.js";
 import { createSenderRuleRouter } from "./channels/sender-rule-routes.js";
 import { handleUnipileWebhook } from "./channels/unipile-webhook.js";
@@ -37,6 +38,7 @@ app.post("/api/v1/channels/webhook/unipile", express.raw({ type: "application/js
     response.status(message.includes("signature") ? 401 : error instanceof SyntaxError ? 400 : 503).json({ error: message });
   }
 });
+app.use("/api/v1", createWhatsAppWebhookRouter(prisma));
 app.use(express.json({ limit: "1mb" }));
 
 app.get("/health", async (_request, response) => {
