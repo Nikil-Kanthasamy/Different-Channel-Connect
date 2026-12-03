@@ -12,7 +12,7 @@ export interface ProviderDefinition {
   id: ProviderId;
   label: string;
   family: "messaging" | "email";
-  auth: "unipile_hosted" | "google_oauth" | "microsoft_oauth" | "imap_smtp";
+  auth: "unipile_hosted" | "meta_cloud_api" | "google_oauth" | "microsoft_oauth" | "imap_smtp";
   minimumAccountsPerAgent: number;
   capabilities: readonly Capability[];
 }
@@ -29,7 +29,7 @@ const emailCapabilities = [
 ] as const satisfies readonly Capability[];
 
 export const PROVIDERS: readonly ProviderDefinition[] = [
-  { id: "whatsapp", label: "WhatsApp", family: "messaging", auth: "unipile_hosted", minimumAccountsPerAgent: 4, capabilities: messagingCapabilities },
+  { id: "whatsapp", label: "WhatsApp", family: "messaging", auth: "meta_cloud_api", minimumAccountsPerAgent: 4, capabilities: messagingCapabilities },
   { id: "instagram", label: "Instagram", family: "messaging", auth: "unipile_hosted", minimumAccountsPerAgent: 4, capabilities: messagingCapabilities },
   { id: "linkedin", label: "LinkedIn", family: "messaging", auth: "unipile_hosted", minimumAccountsPerAgent: 4, capabilities: messagingCapabilities },
   { id: "telegram", label: "Telegram", family: "messaging", auth: "unipile_hosted", minimumAccountsPerAgent: 4, capabilities: messagingCapabilities },
