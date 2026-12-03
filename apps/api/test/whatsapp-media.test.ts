@@ -55,6 +55,63 @@ describe("WhatsApp media handling", () => {
     }), /invalid media download URL/);
   });
 
+
+  it("disables redirects for both authenticated Meta media requests", async () => {
+    process.env.WHATSAPP_GRAPH_API_VERSION = "v99.0";
+    const options: RequestInit[] = [];
+    await downloadWhatsAppAttachment("token", { mediaId: "media-1", fileName: "x.bin" }, {
+      directory: await mkdtemp(path.join(os.tmpdir(), "whatsapp-redirect-")),
+      fetcher: async (input, init) => {
+        options.push(init ?? {});
+        return String(input).includes("/media-1")
+          ? new Response(JSON.stringify({ url: "https://lookaside.fbsbx.com/file", file_size: 1 }))
+          : new Response(new Uint8Array([7]));
+      },
+    });
+    assert.equal(options.length, 2);
+    assert.ok(options.every((option) => option.redirect === "error"));
+  });
+
+  it("rejects a media response whose streamed bytes exceed the limit", async () => {
+    process.env.WHATSAPP_GRAPH_API_VERSION = "v99.0";
+    const directory = await mkdtemp(path.join(os.tmpdir(), "whatsapp-stream-limit-"));
+    try {
+      await assert.rejects(() => downloadWhatsAppAttachment("token", {
+        mediaId: "media-1", fileName: "large.bin",
+      }, {
+        directory,
+        fetcher: async (input) => String(input).includes("/media-1")
+          ? new Response(JSON.stringify({ url: "https://lookaside.fbsbx.com/file" }))
+          : new Response(new ReadableStream<Uint8Array>({
+              start(controller) {
+                controller.enqueue(new Uint8Array(WHATSAPP_MAX_MEDIA_BYTES));
+                controller.enqueue(new Uint8Array([1]));
+                controller.close();
+              },
+            })),
+      }), /exceeds the supported 20 MB limit/);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("rejects media with an unexpected download size", async () => {
+    process.env.WHATSAPP_GRAPH_API_VERSION = "v99.0";
+    const directory = await mkdtemp(path.join(os.tmpdir(), "whatsapp-size-mismatch-"));
+    try {
+      await assert.rejects(() => downloadWhatsAppAttachment("token", {
+        mediaId: "media-1", fileName: "x.bin",
+      }, {
+        directory,
+        fetcher: async (input) => String(input).includes("/media-1")
+          ? new Response(JSON.stringify({ url: "https://lookaside.fbsbx.com/file", file_size: 2 }))
+          : new Response(new Uint8Array([1])),
+      }), /does not match Meta's metadata/);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
   it("rejects media over the configured size limit before downloading", async () => {
     process.env.WHATSAPP_GRAPH_API_VERSION = "v99.0";
     let calls = 0;
