@@ -5,7 +5,7 @@ import type {
 } from "./adapter.js";
 import type { Capability } from "./catalog.js";
 import { decodeEncryptionKey, decryptSecret } from "../security/token-crypto.js";
-import { sendWhatsAppText } from "./whatsapp-cloud.js";
+import { sendWhatsAppMedia, sendWhatsAppText } from "./whatsapp-cloud.js";
 
 function accessTokenFromCipher(cipher: Uint8Array | null): string {
   if (!cipher) throw new Error("WhatsApp access token is not configured for this account");
@@ -99,14 +99,16 @@ export class WhatsAppCloudMessagingAdapter implements ProviderAdapter {
       where: { channelAccountId },
       select: { accessTokenCipher: true },
     });
-    const result = await sendWhatsAppText({
+    const common = {
       phoneNumberId: input.account.externalAccountId,
       accessToken: accessTokenFromCipher(credential?.accessTokenCipher ?? null),
       recipient: input.externalThreadId,
-      text: input.text,
       idempotencyKey: input.idempotencyKey,
       graphApiVersion: process.env.WHATSAPP_GRAPH_API_VERSION || "",
-    }, this.fetcher);
+    };
+    const result = input.media
+      ? await sendWhatsAppMedia({ ...common, media: input.media }, this.fetcher)
+      : await sendWhatsAppText({ ...common, text: input.text }, this.fetcher);
     return { externalMessageId: result.externalMessageId, acceptedAt: result.acceptedAt };
   }
 }
