@@ -129,6 +129,7 @@ export function createTelegramRouter(
           },
           update: {
             accessTokenCipher: sealTelegramToken(parsed.data.botToken),
+            secretCipher: sealTelegramSecret(webhookSecret),
             encryptionKeyId: process.env.TOKEN_ENCRYPTION_KEY_ID || "local-v1",
             expiresAt: null,
             scopes: [],
