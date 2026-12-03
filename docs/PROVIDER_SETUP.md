@@ -31,12 +31,12 @@
 - Prevent SSRF: do not allow arbitrary user-supplied outbound hostnames without validation and controlled egress.
 - Test folders, MIME parsing, threading, attachment limits, and authentication.
 
-## Social channels through Unipile
+## Legacy social/IMAP compatibility adapter (temporary Unipile integration)
 Configure UNIPILE_DSN (the Unipile API host/DSN), UNIPILE_ACCESS_TOKEN, UNIPILE_WEBHOOK_BASE_URL (a public HTTPS base URL), and UNIPILE_WEBHOOK_SECRET (the webhook endpoint secret from the Unipile dashboard). For local testing, expose the API through an HTTPS tunnel; localhost callback URLs are rejected.
 
-The application creates Hosted Auth links for WhatsApp, Instagram, LinkedIn and Telegram. The user completes provider authentication on Unipile's hosted page; the server callback matches the account to the tenant and agent, then stores the Unipile account ID. The messaging API uses Unipile v2 account-scoped chat/message endpoints. The same Hosted Auth flow also supports generic IMAP mailboxes using the imap_smtp provider option; its inbox/send adapter uses Unipile's v2 folder-scoped email endpoints.
+The current transitional implementation creates Hosted Auth links through Unipile for WhatsApp, Instagram, LinkedIn and Telegram. The user completes authentication on Unipile's hosted page; the callback maps the resulting Unipile account ID to the tenant and agent. Messaging and IMAP email operations currently call Unipile v2 endpoints. This integration is retained only for compatibility while native, platform-owned provider connectors are developed. Do not design new core features around Unipile-specific account IDs, hosted-auth flows, or webhook payloads.
 
-In the Unipile dashboard, register a webhook endpoint pointing to /api/v1/channels/webhook/unipile. Subscribe to message.new, message.update, message.delete, chat.update, account.add, account.reconnect, account.status.running, account.status.disconnected and account.status.errored. Copy that endpoint's signing secret into UNIPILE_WEBHOOK_SECRET. The API verifies the unipile-signature HMAC over the raw body and rejects stale signatures.
+For the transitional adapter only, register a webhook endpoint in the Unipile dashboard pointing to /api/v1/channels/webhook/unipile. Subscribe to message.new, message.update, message.delete, chat.update, account.add, account.reconnect, account.status.running, account.status.disconnected and account.status.errored. Copy that endpoint's signing secret into UNIPILE_WEBHOOK_SECRET. The API verifies the unipile-signature HMAC over the raw body and rejects stale signatures. Native provider integrations will use each provider's own OAuth/consent flow, official APIs, and provider-specific webhook verification.
 
 The current integration persists incoming message and account lifecycle events. Agent-triggered automation/worker execution, sender allow/block lists, attachment download, reconnect flows and live-provider end-to-end tests are still outstanding. Confirm provider and Unipile terms permit the intended use.
 
