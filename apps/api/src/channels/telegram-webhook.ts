@@ -44,7 +44,7 @@ export function normalizeTelegramUpdate(payload: unknown): TelegramInbound | und
     senderName,
     text: typeof message.text === "string" ? message.text : typeof message.caption === "string" ? message.caption : undefined,
     timestamp,
-    attachment: extractTelegramFile(message),
+    attachment: extractTelegramFile(message as unknown as Parameters<typeof extractTelegramFile>[0]),
   };
 }
 
