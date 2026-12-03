@@ -23,6 +23,8 @@ jobs:
         run: npx --yes prisma@6.2.1 validate --schema ../../prisma/schema.prisma
         env:
           DATABASE_URL: postgresql://dcc:ci@localhost:5432/dcc
+      - name: Verify initial migration generation
+        run: npm run db:migrate:initial
 
   web:
     runs-on: ubuntu-latest
