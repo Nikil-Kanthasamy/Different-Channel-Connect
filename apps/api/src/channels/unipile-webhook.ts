@@ -17,6 +17,12 @@ const providerMap: Record<string, Provider> = {
   imap: "IMAP_SMTP",
 };
 
+export function resolveUnipileProvider(value: string | undefined): Provider {
+  const provider = value ? providerMap[value.toLowerCase()] : undefined;
+  if (!provider) throw new Error("Unsupported or missing Unipile account provider");
+  return provider;
+}
+
 export function verifyUnipileSignature(
   rawBody: Buffer,
   signatureHeader: string | undefined,
@@ -65,7 +71,7 @@ export async function handleUnipileWebhook(
   const event = JSON.parse(rawBody.toString("utf8")) as UnipileEvent;
   const eventType = event.type ?? "unknown";
   const accountId = event.account_id;
-  const provider = event.account_provider ? providerMap[event.account_provider.toLowerCase()] : undefined;
+  const provider = resolveUnipileProvider(event.account_provider);
   const eventId = event.id ?? createHash("sha256").update(rawBody).digest("hex");
   const payload = event.payload ?? {};
 
@@ -73,7 +79,7 @@ export async function handleUnipileWebhook(
     await prisma.$transaction(async (tx) => {
       await tx.providerEvent.create({
         data: {
-          provider: provider ?? "WHATSAPP",
+          provider,
           externalEventId: eventId,
           channelAccountId: undefined,
           eventType,
@@ -81,9 +87,9 @@ export async function handleUnipileWebhook(
         },
       });
 
-      if (!provider || !accountId) {
+      if (!accountId) {
         await tx.providerEvent.update({
-          where: { provider_externalEventId: { provider: provider ?? "WHATSAPP", externalEventId: eventId } },
+          where: { provider_externalEventId: { provider, externalEventId: eventId } },
           data: { processedAt: new Date() },
         });
         return;
