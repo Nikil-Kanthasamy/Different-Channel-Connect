@@ -140,6 +140,8 @@ export function normalizeWhatsAppWebhook(payload: unknown): WhatsAppInboundMessa
     }
   }
   return normalized;
+}
+
 export interface WhatsAppDeliveryStatus {
   phoneNumberId: string;
   externalMessageId: string;
