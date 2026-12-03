@@ -16,6 +16,7 @@ import { createMessagingRouter } from "./channels/messaging-routes.js";
 import { createWhatsAppRouter } from "./channels/whatsapp-routes.js";
 import { createTelegramRouter } from "./channels/telegram-routes.js";
 import { createTelegramWebhookRouter, startTelegramWebhookRecoveryWorker } from "./channels/telegram-webhook.js";
+import { createTelegramMediaRouter } from "./channels/telegram-media.js";
 import { createWhatsAppWebhookRouter } from "./channels/whatsapp-webhook-routes.js";
 import { startWhatsAppWebhookRecoveryWorker } from "./channels/whatsapp-webhook-recovery.js";
 import { createLegacyMessagingAdapterRegistry } from "./channels/messaging-registry.js";
@@ -166,6 +167,7 @@ app.post("/api/v1/auth/login", authRateLimit, async (request, response) => {
 });
 
 const requireAuth = sessionAuth(prisma);
+app.use("/api/v1", createTelegramMediaRouter(prisma, requireAuth));
 app.use("/api/v1", createUnipileRouter(prisma, requireAuth));
 app.use("/api/v1", createWhatsAppRouter(prisma, requireAuth));
 app.use("/api/v1", createTelegramRouter(prisma, requireAuth));
