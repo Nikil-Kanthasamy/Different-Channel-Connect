@@ -2,6 +2,7 @@ import express, { Router } from "express";
 import { Prisma, PrismaClient, Provider } from "@prisma/client";
 import {
   normalizeWhatsAppWebhook,
+  normalizeWhatsAppStatuses,
   verifyMetaWebhookChallenge,
   verifyMetaWebhookSignature,
 } from "./whatsapp-cloud.js";
@@ -38,8 +39,57 @@ export function createWhatsAppWebhookRouter(prisma: PrismaClient): Router {
       return;
     }
     const messages = normalizeWhatsAppWebhook(payload);
+    const statuses = normalizeWhatsAppStatuses(payload);
     let processed = 0;
     let duplicates = 0;
+
+    for (const status of statuses) {
+      const account = await prisma.channelAccount.findFirst({
+        where: { provider: Provider.WHATSAPP, externalAccountId: status.phoneNumberId, status: "CONNECTED" },
+        select: { id: true },
+      });
+      if (!account) {
+        response.status(503).json({ error: "WhatsApp phone number is not connected yet" });
+        return;
+      }
+      const eventId = [status.externalMessageId, status.status, status.timestamp.getTime()].join(":");
+      try {
+        await prisma.$transaction(async (tx) => {
+          await tx.providerEvent.create({ data: {
+            provider: Provider.WHATSAPP, externalEventId: eventId, channelAccountId: account.id,
+            eventType: "message.status", payload: status as unknown as Prisma.InputJsonValue,
+          } });
+          const conversation = await tx.conversation.findUnique({
+            where: { channelAccountId_externalThreadId: { channelAccountId: account.id, externalThreadId: status.recipient } },
+            select: { id: true },
+          });
+          if (conversation) {
+            await tx.message.updateMany({
+              where: { conversationId: conversation.id, externalMessageId: status.externalMessageId },
+              data: {
+                providerStatus: status.status,
+                metadata: { providerStatus: status.status, statusErrorCode: status.errorCode, statusErrorTitle: status.errorTitle, statusUpdatedAt: status.timestamp.toISOString() } as Prisma.InputJsonValue,
+              },
+            });
+          }
+          await tx.outboundDelivery.updateMany({
+            where: { channelAccountId: account.id, externalMessageId: status.externalMessageId },
+            data: { status: status.status, errorCode: status.errorCode },
+          });
+          await tx.providerEvent.update({
+            where: { provider_externalEventId: { provider: Provider.WHATSAPP, externalEventId: eventId } },
+            data: { processedAt: new Date(), processingError: null },
+          });
+        });
+        processed += 1;
+      } catch (error) {
+        if (typeof error === "object" && error !== null && "code" in error && error.code === "P2002") {
+          duplicates += 1;
+          continue;
+        }
+        throw error;
+      }
+    }
     for (const message of messages) {
       const account = await prisma.channelAccount.findFirst({
         where: {
