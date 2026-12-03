@@ -1,6 +1,8 @@
+import { PrismaClient } from "@prisma/client";
 import type { ConnectedAccount, ProviderAdapter } from "./adapter.js";
 import type { Capability, ProviderId } from "./catalog.js";
 import { UnipileMessagingAdapter } from "./unipile-adapter.js";
+import { WhatsAppCloudMessagingAdapter } from "./whatsapp-messaging-adapter.js";
 
 export type MessagingAdapterFactory = (
   account: ConnectedAccount,
@@ -31,11 +33,11 @@ export function createMessagingAdapterRegistry(
 }
 
 /** Transitional registry; replace these factories with first-party provider connectors. */
-export function createLegacyMessagingAdapterRegistry(): MessagingAdapterRegistry {
+export function createLegacyMessagingAdapterRegistry(prisma: PrismaClient): MessagingAdapterRegistry {
   const legacyFactory: MessagingAdapterFactory = (account, capabilities) =>
     new UnipileMessagingAdapter(account.provider, account, capabilities);
   return createMessagingAdapterRegistry({
-    whatsapp: legacyFactory,
+    whatsapp: (account, capabilities) => new WhatsAppCloudMessagingAdapter(prisma, account, capabilities),
     instagram: legacyFactory,
     linkedin: legacyFactory,
     telegram: legacyFactory,
