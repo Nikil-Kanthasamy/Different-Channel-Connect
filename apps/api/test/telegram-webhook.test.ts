@@ -24,6 +24,24 @@ describe("Telegram webhook handling", () => {
     assert.equal(update.text, "Hi there");
   });
 
+  it("normalizes channel posts that have no human sender", () => {
+    const update = normalizeTelegramUpdate({
+      update_id: 446,
+      channel_post: {
+        message_id: 22,
+        date: 1_765_000_001,
+        text: "Channel announcement",
+        chat: { id: -100123456, title: "Updates" },
+        sender_chat: { id: -100123456, title: "Updates" },
+      },
+    });
+    assert.ok(update);
+    assert.equal(update.chatId, "-100123456");
+    assert.equal(update.senderId, "-100123456");
+    assert.equal(update.senderName, "Updates");
+    assert.equal(update.text, "Channel announcement");
+  });
+
   it("ignores updates without a message and rejects malformed message data", () => {
     assert.equal(normalizeTelegramUpdate({ update_id: 1, edited_message: {} }), undefined);
     assert.equal(normalizeTelegramUpdate({
@@ -43,7 +61,7 @@ describe("Telegram webhook handling", () => {
     });
     assert.equal(body.url, "https://api.example.test/api/v1/webhooks/telegram/123456");
     assert.equal(body.secret_token, "A".repeat(43));
-    assert.deepEqual(body.allowed_updates, ["message"]);
+    assert.deepEqual(body.allowed_updates, ["message", "channel_post"]);
   });
 
   it("requires HTTPS for webhook registration", async () => {
