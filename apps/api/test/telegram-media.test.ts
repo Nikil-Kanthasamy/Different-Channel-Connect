@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
 import {
-  downloadTelegramAttachment, extractTelegramFile, TELEGRAM_MAX_FILE_BYTES,
+  downloadTelegramAttachment, extractTelegramFile, removeTelegramAttachment, TELEGRAM_MAX_FILE_BYTES,
 } from "../src/channels/telegram-media.js";
 
 describe("Telegram media handling", () => {
@@ -63,5 +63,30 @@ describe("Telegram media handling", () => {
 
   it("ignores message types without a supported file attachment", () => {
     assert.equal(extractTelegramFile({ text: "hello" }), undefined);
+  });
+});
+
+describe("Telegram media cleanup", () => {
+  it("removes an uncommitted media file using its opaque storage key", async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), "telegram-media-cleanup-"));
+    const key = "123e4567-e89b-12d3-a456-426614174000";
+    try {
+      await writeFile(path.join(directory, key), "orphan");
+      await removeTelegramAttachment(key, directory);
+      await assert.rejects(() => readFile(path.join(directory, key)), { code: "ENOENT" });
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("does not remove files with non-UUID storage keys", async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), "telegram-media-safe-"));
+    try {
+      await writeFile(path.join(directory, "keep.txt"), "keep");
+      await removeTelegramAttachment("../keep.txt", directory);
+      assert.equal((await readFile(path.join(directory, "keep.txt"), "utf8")), "keep");
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
   });
 });
