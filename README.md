@@ -21,6 +21,7 @@ The capacity policy supports a minimum baseline of four connected accounts per p
 - Authenticated email and social conversation/message endpoints, outbound delivery idempotency records, and the first workspace UI for both provider families.
 - Per-account sender OFF/BLACKLIST/WHITELIST rules with API and UI controls; inbound Unipile webhook events are filtered before message persistence. Unsupported or missing Unipile provider names are rejected rather than misclassified. CSV first-column import is supported through the API.
 - Account capacity is checked before linking and atomically rechecked in the database at callback time. Unipile hosted-auth callbacks also verify that the provider-returned account ID exactly matches the callback's requested account ID.
+- Unipile webhook event receipts are persisted before business processing. Failed processing leaves an unprocessed receipt so a provider retry can resume it; completed events are acknowledged as duplicates. A scheduled recovery worker for events that never receive another provider retry is still outstanding.
 - Unit tests, CI, local PostgreSQL/Redis Compose setup, Redis-backed shared authentication rate limiting (with fail-closed behavior when Redis is configured but unavailable), and provider/API/architecture documentation.
 
 ## Not production-ready yet
