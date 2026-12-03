@@ -109,7 +109,7 @@ describe("Telegram account connection lifecycle", () => {
     const harness = await createHarness();
     try {
       assert.equal(harness.response.status, 201);
-      assert.deepEqual(harness.events.slice(-5), [
+      assert.deepEqual(harness.events.slice(-4), [
         "credential-upsert", "audit-create", "transaction-resolved", "telegram-setWebhook",
       ].slice(-5));
       assert.ok(harness.events.indexOf("account-create") < harness.events.indexOf("telegram-setWebhook"));
