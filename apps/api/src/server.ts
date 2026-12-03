@@ -15,6 +15,7 @@ import { createUnipileRouter } from "./channels/unipile-routes.js";
 import { createMessagingRouter } from "./channels/messaging-routes.js";
 import { createWhatsAppRouter } from "./channels/whatsapp-routes.js";
 import { createWhatsAppWebhookRouter } from "./channels/whatsapp-webhook-routes.js";
+import { startWhatsAppWebhookRecoveryWorker } from "./channels/whatsapp-webhook-recovery.js";
 import { createLegacyMessagingAdapterRegistry } from "./channels/messaging-registry.js";
 import { createSenderRuleRouter } from "./channels/sender-rule-routes.js";
 import { handleUnipileWebhook } from "./channels/unipile-webhook.js";
@@ -268,9 +269,11 @@ const server = app.listen(port, () => {
   console.log("Different Channel Connect API listening on port " + port);
 });
 const stopWebhookRecovery = startUnipileWebhookRecoveryWorker(prisma);
+const stopWhatsAppWebhookRecovery = startWhatsAppWebhookRecoveryWorker(prisma);
 
 async function shutdown() {
   stopWebhookRecovery();
+  stopWhatsAppWebhookRecovery();
   server.close();
   await prisma.$disconnect();
   if (redis) await redis.quit().catch(() => redis.disconnect());
