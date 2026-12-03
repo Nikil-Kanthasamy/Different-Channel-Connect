@@ -163,7 +163,7 @@ app.post("/api/v1/auth/login", authRateLimit, async (request, response) => {
 const requireAuth = sessionAuth(prisma);
 app.use("/api/v1", createUnipileRouter(prisma, requireAuth));
 app.use("/api/v1", createWhatsAppRouter(prisma, requireAuth));
-app.use("/api/v1", createMessagingRouter(prisma, requireAuth, createLegacyMessagingAdapterRegistry()));
+app.use("/api/v1", createMessagingRouter(prisma, requireAuth, createLegacyMessagingAdapterRegistry(prisma)));
 app.use("/api/v1", createSenderRuleRouter(prisma, requireAuth));
 app.use("/api/v1", createEmailOAuthRouter(prisma, requireAuth));
 app.use("/api/v1", createEmailInboxRouter(prisma, requireAuth));
