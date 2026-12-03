@@ -1,9 +1,10 @@
 import { Router, type RequestHandler } from "express";
+import { randomBytes } from "node:crypto";
 import { Prisma, PrismaClient, Provider } from "@prisma/client";
 import { z } from "zod";
 import { evaluateAccountCapacity } from "./capacity.js";
 import { decodeEncryptionKey, encryptSecret } from "../security/token-crypto.js";
-import { getTelegramBotProfile } from "./telegram-bot.js";
+import { getTelegramBotProfile, setTelegramWebhook } from "./telegram-bot.js";
 
 function sealTelegramToken(token: string): Uint8Array<ArrayBuffer> {
   const encrypted = encryptSecret(token, decodeEncryptionKey(), process.env.TOKEN_ENCRYPTION_KEY_ID || "local-v1");
@@ -14,6 +15,14 @@ function sealTelegramToken(token: string): Uint8Array<ArrayBuffer> {
 }
 
 const connectSchema = z.object({ botToken: z.string().trim().min(20).max(512) });
+
+function sealTelegramSecret(secret: string): Uint8Array<ArrayBuffer> {
+  const encrypted = encryptSecret(secret, decodeEncryptionKey(), process.env.TOKEN_ENCRYPTION_KEY_ID || "local-v1");
+  const serialized = Buffer.from(JSON.stringify(encrypted), "utf8");
+  const output = new Uint8Array(new ArrayBuffer(serialized.length));
+  output.set(serialized);
+  return output;
+}
 
 export function createTelegramRouter(
   prisma: PrismaClient,
@@ -46,6 +55,22 @@ export function createTelegramRouter(
 
     const provider = Provider.TELEGRAM;
     const externalAccountId = String(profile.id);
+    const apiBaseUrl = process.env.API_BASE_URL || "";
+    if (!apiBaseUrl.startsWith("https://")) {
+      response.status(503).json({ error: "API_BASE_URL must be configured with a public HTTPS URL for Telegram webhooks" });
+      return;
+    }
+    const webhookSecret = randomBytes(32).toString("base64url");
+    try {
+      await setTelegramWebhook({
+        token: parsed.data.botToken,
+        url: apiBaseUrl.replace(/\/$/, "") + "/api/v1/webhooks/telegram/" + externalAccountId,
+        secretToken: webhookSecret,
+      }, fetcher);
+    } catch (error) {
+      response.status(503).json({ error: error instanceof Error ? error.message : "Could not register Telegram webhook" });
+      return;
+    }
     const existing = await prisma.channelAccount.findUnique({
       where: { provider_externalAccountId: { provider, externalAccountId } },
       select: { id: true, tenantId: true, agentId: true, status: true },
@@ -98,6 +123,7 @@ export function createTelegramRouter(
           create: {
             channelAccountId: saved.id,
             accessTokenCipher: sealTelegramToken(parsed.data.botToken),
+            secretCipher: sealTelegramSecret(webhookSecret),
             encryptionKeyId: process.env.TOKEN_ENCRYPTION_KEY_ID || "local-v1",
             scopes: [],
           },
