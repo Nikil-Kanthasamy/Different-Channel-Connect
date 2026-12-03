@@ -76,4 +76,4 @@ Connect a Telegram bot using the token issued by BotFather:
 - Telegram text sends use the official `sendMessage` Bot API through the native messaging adapter.
 - Configure `TOKEN_ENCRYPTION_KEY` and optionally `TOKEN_ENCRYPTION_KEY_ID`.
 
-This first phase is outbound-only. A bot cannot initiate a private conversation with a user; the user must first start the bot, and inbound update/webhook processing is still to be implemented. Group/channel permissions and Telegram bot platform limits also apply.
+The API registers a per-bot HTTPS webhook at `/api/v1/webhooks/telegram/:botId`, validates Telegram’s `X-Telegram-Bot-Api-Secret-Token` header, persists durable update receipts, and recovers failed processing. Inbound text messages are stored as conversations and messages. Non-text updates are currently recorded as non-text messages without media download. A bot cannot initiate a private conversation with a user; the user must first start the bot. Group/channel permissions and Telegram bot platform limits also apply.
