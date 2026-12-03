@@ -5,6 +5,7 @@ import type { PrismaClient } from "@prisma/client";
 
 const scrypt = promisify(scryptCallback);
 const SESSION_DAYS = 30;
+const DUMMY_PASSWORD_HASH = "scrypt$" + Buffer.alloc(16, 0x5a).toString("base64url") + "$" + Buffer.alloc(64).toString("base64url");
 
 declare global {
   namespace Express {
@@ -29,6 +30,11 @@ export async function verifyPassword(password: string, encoded: string): Promise
   const expected = Buffer.from(hashText, "base64url");
   const actual = await scrypt(password, Buffer.from(saltText, "base64url"), expected.length) as Buffer;
   return expected.length === actual.length && timingSafeEqual(expected, actual);
+}
+
+export async function verifyPasswordOrDummy(password: string, encoded?: string): Promise<boolean> {
+  const valid = await verifyPassword(password, encoded ?? DUMMY_PASSWORD_HASH);
+  return encoded !== undefined && valid;
 }
 
 export function createSessionToken(): { token: string; tokenHash: string; expiresAt: Date } {
