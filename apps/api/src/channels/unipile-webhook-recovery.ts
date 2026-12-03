@@ -1,6 +1,6 @@
-import { createHmac } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import { PrismaClient } from "@prisma/client";
-import { handleUnipileWebhook } from "./unipile-webhook.js";
+import { handleUnipileWebhook, resolveUnipileProvider } from "./unipile-webhook.js";
 
 type RecoveryOptions = {
   batchSize?: number;
@@ -45,27 +45,17 @@ export async function recoverUnprocessedUnipileWebhooks(
     try {
       const signed = signStoredPayload(receipt.payload, secret, now);
       await handleUnipileWebhook(prisma, signed.body, signed.signature);
-      // A receipt without a linked account remains pending for a later poll.
-      const payload = receipt.payload as { account_id?: unknown; account_provider?: unknown };
-      if (typeof payload.account_id !== "string" || payload.account_id.length === 0) {
-        recovered += 1;
-        continue;
-      }
-      const provider = typeof payload.account_provider === "string" ? payload.account_provider.toUpperCase() : "";
-      const account = await prisma.channelAccount.findFirst({
-        where: { externalAccountId: payload.account_id, provider: provider === "IMAP" ? "IMAP_SMTP" : provider },
-        select: { id: true },
-      });
-      const eventId = (receipt.payload as { id?: unknown }).id;
-      const event = await prisma.providerEvent.findFirst({
-        where: {
-          provider: provider === "IMAP" ? "IMAP_SMTP" : provider,
-          externalEventId: typeof eventId === "string" ? eventId : undefined,
-        },
+      const payload = receipt.payload as { id?: unknown; account_provider?: unknown };
+      const providerName = typeof payload.account_provider === "string" ? payload.account_provider : undefined;
+      const provider = resolveUnipileProvider(providerName);
+      const eventId = typeof payload.id === "string"
+        ? payload.id
+        : createHash("sha256").update(signed.body).digest("hex");
+      const current = await prisma.providerEvent.findUnique({
+        where: { provider_externalEventId: { provider, externalEventId: eventId } },
         select: { processedAt: true },
       });
-      if (event?.processedAt) recovered += 1;
-      else if (!account) failed += 1;
+      if (current?.processedAt) recovered += 1;
       else failed += 1;
     } catch {
       failed += 1;
