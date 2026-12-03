@@ -123,9 +123,10 @@ export async function handleUnipileWebhook(
         select: { id: true, emailAddress: true },
       });
       if (!account) {
+        // Keep this receipt pending: the account may be linked after the webhook arrives.
         await tx.providerEvent.update({
           where: { provider_externalEventId: { provider, externalEventId: eventId } },
-          data: { processingError: "No local account matches this Unipile account ID", processedAt: new Date() },
+          data: { processingError: "No local account matches this Unipile account ID" },
         });
         return;
       }
@@ -299,7 +300,7 @@ export async function handleUnipileWebhook(
       }
       await tx.providerEvent.update({
         where: { provider_externalEventId: { provider, externalEventId: eventId } },
-        data: { processedAt: new Date() },
+        data: { processedAt: new Date(), processingError: null },
       });
     });
     return { duplicate: false };
@@ -307,6 +308,16 @@ export async function handleUnipileWebhook(
     if (isDuplicateProviderEventError(error)) {
       return { duplicate: true };
     }
+    // Persist a retryable failure outside the rolled-back processing transaction.
+    // The processedAt guard prevents a racing successful delivery from being downgraded.
+    await prisma.providerEvent.updateMany({
+      where: {
+        provider,
+        externalEventId: eventId,
+        processedAt: null,
+      },
+      data: { processingError: "Webhook processing failed; delivery may be retried" },
+    });
     throw error;
   }
 }
