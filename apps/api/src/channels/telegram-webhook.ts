@@ -29,7 +29,7 @@ function normalizeUpdate(payload: unknown): TelegramInbound | undefined {
   if (!Number.isSafeInteger(update.update_id) || !message ||
       !Number.isSafeInteger(message.message_id) || !Number.isFinite(message.date) ||
       message.chat?.id === undefined || message.from?.id === undefined) return undefined;
-  const timestamp = new Date(message.date * 1000);
+  const timestamp = new Date(message.date! * 1000);
   if (Number.isNaN(timestamp.getTime())) return undefined;
   const senderName = [message.from.first_name, message.from.last_name].filter(Boolean).join(" ") ||
     (message.from.username ? "@" + message.from.username : undefined);
