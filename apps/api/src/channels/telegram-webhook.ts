@@ -2,6 +2,7 @@ import express, { Router } from "express";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { Prisma, PrismaClient, Provider } from "@prisma/client";
 import { decodeEncryptionKey, decryptSecret } from "../security/token-crypto.js";
+import { downloadTelegramAttachment, extractTelegramFile } from "./telegram-media.js";
 
 type TelegramInbound = {
   updateId: number;
@@ -11,6 +12,7 @@ type TelegramInbound = {
   senderName?: string;
   text?: string;
   timestamp: Date;
+  attachment?: { fileId: string; fileUniqueId: string; fileName: string; mimeType?: string; byteSize?: number };
 };
 
 export function normalizeTelegramUpdate(payload: unknown): TelegramInbound | undefined {
@@ -41,6 +43,7 @@ export function normalizeTelegramUpdate(payload: unknown): TelegramInbound | und
     senderName,
     text: typeof message.text === "string" ? message.text : undefined,
     timestamp,
+    attachment: extractTelegramFile(message),
   };
 }
 
@@ -70,9 +73,16 @@ export async function processTelegramWebhookReceipt(prisma: PrismaClient, receip
   await prisma.$transaction(async (tx) => {
     const account = await tx.channelAccount.findFirst({
       where: { id: receipt.channelAccountId!, provider: Provider.TELEGRAM, status: "CONNECTED" },
-      select: { id: true },
+      select: { id: true, credential: { select: { accessTokenCipher: true } } },
     });
     if (!account) throw new Error("Telegram bot account is not connected");
+    let downloaded: { storageKey: string; byteSize: number } | undefined;
+    if (payload.attachment) {
+      const tokenCipher = account.credential?.accessTokenCipher;
+      if (!tokenCipher) throw new Error("Telegram bot token is unavailable for media download");
+      const token = decryptSecret(JSON.parse(Buffer.from(tokenCipher).toString("utf8")), decodeEncryptionKey());
+      downloaded = await downloadTelegramAttachment(token, payload.attachment);
+    }
     const conversation = await tx.conversation.upsert({
       where: { channelAccountId_externalThreadId: { channelAccountId: account.id, externalThreadId: payload.chatId } },
       create: {
@@ -91,7 +101,7 @@ export async function processTelegramWebhookReceipt(prisma: PrismaClient, receip
       select: { id: true },
     });
     if (!existing) {
-      await tx.message.create({
+      const savedMessage = await tx.message.create({
         data: {
           conversationId: conversation.id,
           externalMessageId: String(payload.messageId),
@@ -100,9 +110,22 @@ export async function processTelegramWebhookReceipt(prisma: PrismaClient, receip
           senderDisplayName: payload.senderName,
           textBody: payload.text,
           receivedAt: timestamp,
-          metadata: { updateId: payload.updateId, messageType: payload.text === undefined ? "non_text" : "text" },
+          metadata: { updateId: payload.updateId, messageType: payload.attachment ? "attachment" : payload.text === undefined ? "non_text" : "text" },
         },
+        select: { id: true },
       });
+      if (payload.attachment && downloaded) {
+        await tx.messageAttachment.create({
+          data: {
+            messageId: savedMessage.id,
+            fileName: payload.attachment.fileName,
+            mimeType: payload.attachment.mimeType,
+            byteSize: BigInt(downloaded.byteSize),
+            providerFileId: payload.attachment.fileId,
+            storageKey: downloaded.storageKey,
+          },
+        });
+      }
       await tx.conversation.update({ where: { id: conversation.id }, data: { unreadCount: { increment: 1 } } });
     }
     await tx.providerEvent.update({ where: { id: receipt.id }, data: { processedAt: new Date(), processingError: null } });
