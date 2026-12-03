@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { createSessionToken, hashPassword, verifyPassword } from "../src/security/auth.js";
+import { createSessionToken, hashPassword, verifyPassword, verifyPasswordOrDummy } from "../src/security/auth.js";
 
 describe("authentication primitives", () => {
   it("hashes passwords and verifies only the correct password", async () => {
@@ -21,5 +21,15 @@ describe("authentication primitives", () => {
     assert.notEqual(first.token, first.tokenHash);
     assert.ok(first.expiresAt.getTime() > Date.now());
     assert.equal(first.tokenHash.length, 64);
+  });
+});
+
+
+describe("login credential verification", () => {
+  it("performs dummy verification for unknown users and rejects both unknown and incorrect credentials", async () => {
+    const realHash = await hashPassword("a-long-test-password-123");
+    assert.equal(await verifyPasswordOrDummy("wrong-password-456", realHash), false);
+    assert.equal(await verifyPasswordOrDummy("wrong-password-456", undefined), false);
+    assert.equal(await verifyPasswordOrDummy("a-long-test-password-123", realHash), true);
   });
 });
