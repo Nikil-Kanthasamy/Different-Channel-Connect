@@ -3,7 +3,7 @@
 A multi-account communications workspace for agent-scoped messaging and email channels.
 
 ## Provider catalog
-- WhatsApp, Instagram, LinkedIn and Telegram — currently use a temporary Unipile adapter; platform-owned provider connectors are the planned replacement.
+- WhatsApp and Telegram use native provider APIs; Instagram and LinkedIn still use the transitional Unipile adapter.
 - Gmail — Google OAuth and Gmail API.
 - Outlook / Microsoft 365 — Microsoft OAuth and Microsoft Graph.
 - Other email providers — IMAP mailboxes through Unipile Hosted Auth and its email API.
@@ -27,7 +27,7 @@ The capacity policy supports a minimum baseline of four connected accounts per p
 - Unit tests, CI, local PostgreSQL/Redis Compose setup, Redis-backed shared authentication rate limiting (with fail-closed behavior when Redis is configured but unavailable), and provider/API/architecture documentation.
 
 ## Not production-ready yet
-Live provider account tests require the user's own Google and Microsoft OAuth app credentials. Platform-owned Instagram, LinkedIn and IMAP/SMTP connectors; Telegram inbound webhook processing and other platform connectors; live provider verification; WhatsApp media download/storage; broader background sync; a true cross-account unified inbox; distributed rate limiting outside authentication; generation and review of the initial migration SQL; automated migration deployment; deployment hardening; and end-to-end tests remain outstanding. The current Unipile adapter is transitional and is not the target architecture. The current inbox UI can select and view one connected email account at a time. The provider readiness endpoint checks configuration presence only; it does not verify provider connectivity.
+Live provider account tests require the user's own Google and Microsoft OAuth app credentials. Platform-owned Instagram, LinkedIn and IMAP/SMTP connectors; Telegram media download/storage and richer update support; live provider verification; WhatsApp media download/storage; broader background sync; a true cross-account unified inbox; distributed rate limiting outside authentication; generation and review of the initial migration SQL; automated migration deployment; deployment hardening; and end-to-end tests remain outstanding. The current Unipile adapter is transitional and is not the target architecture. The current inbox UI can select and view one connected email account at a time. The provider readiness endpoint checks configuration presence only; it does not verify provider connectivity.
 
 Do not expose this development branch publicly or connect production mailboxes until the remaining security and operational controls are reviewed.
 
