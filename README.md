@@ -21,10 +21,10 @@ The capacity policy supports a minimum baseline of four connected accounts per p
 - Authenticated email and social conversation/message endpoints, outbound delivery idempotency records, and the first workspace UI for both provider families.
 - Per-account sender OFF/BLACKLIST/WHITELIST rules with API and UI controls; inbound Unipile webhook events are filtered before message persistence. CSV first-column import is supported through the API.
 - Account capacity is checked before linking and atomically rechecked in the database at callback time.
-- Unit tests, CI, local PostgreSQL/Redis Compose setup, and provider/API/architecture documentation.
+- Unit tests, CI, local PostgreSQL/Redis Compose setup, Redis-backed shared authentication rate limiting (with fail-closed behavior when Redis is configured but unavailable), and provider/API/architecture documentation.
 
 ## Not production-ready yet
-Live provider account tests require the user's own Google and Microsoft OAuth app credentials. Social-channel Unipile linking, webhook verification and processing workers, IMAP/SMTP, attachment download/storage, background sync, a true cross-account unified inbox, robust rate limiting, migration automation, deployment hardening and end-to-end tests remain outstanding. The current inbox UI can select and view one connected email account at a time. The provider readiness endpoint checks configuration presence only; it does not verify provider connectivity.
+Live provider account tests require the user's own Google and Microsoft OAuth app credentials. Social-channel Unipile linking, webhook verification and processing workers, IMAP/SMTP, attachment download/storage, background sync, a true cross-account unified inbox, distributed rate limiting outside the authentication endpoints, migration automation, deployment hardening and end-to-end tests remain outstanding. The current inbox UI can select and view one connected email account at a time. The provider readiness endpoint checks configuration presence only; it does not verify provider connectivity.
 
 Do not expose this development branch publicly or connect production mailboxes until the remaining security and operational controls are reviewed.
 
@@ -45,4 +45,4 @@ Do not expose this development branch publicly or connect production mailboxes u
 - [Prisma data model](prisma/schema.prisma)
 
 ## Security baseline
-Use HTTPS, least-privilege OAuth scopes, encrypted provider credentials, strict tenant/agent/account authorization, webhook verification, idempotent sends, audit logging, rate limits, key rotation, and retention/export/delete controls. Never commit real secrets.
+Use HTTPS, least-privilege OAuth scopes, encrypted provider credentials, strict tenant/agent/account authorization, webhook verification, idempotent sends, audit logging, shared Redis-backed authentication rate limits, key rotation, and retention/export/delete controls. Configure `REDIS_URL` for shared limits across API instances; without it, development falls back to a process-local limiter. When Redis is configured but unavailable, authentication requests fail closed with HTTP 503. Never commit real secrets.
