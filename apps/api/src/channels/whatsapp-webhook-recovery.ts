@@ -3,6 +3,7 @@ import { Prisma, PrismaClient, Provider } from "@prisma/client";
 type RecoveryOptions = {
   batchSize?: number;
   minimumAgeMs?: number;
+  pollIntervalMs?: number;
   now?: () => Date;
 };
 
