@@ -30,6 +30,7 @@ export interface NormalizedMessage {
     mimeType?: string;
     byteSize?: number;
     providerFileId?: string;
+    url?: string;
   }>;
   metadata?: Record<string, unknown>;
 }
