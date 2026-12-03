@@ -23,6 +23,7 @@ export function normalizeTelegramUpdate(payload: unknown): TelegramInbound | und
       message_id?: number;
       date?: number;
       text?: string;
+      caption?: string;
       chat?: { id?: number | string };
       from?: { id?: number; first_name?: string; last_name?: string; username?: string };
     };
@@ -70,19 +71,20 @@ export async function processTelegramWebhookReceipt(prisma: PrismaClient, receip
   const timestamp = new Date(payload.timestamp);
   if (Number.isNaN(timestamp.getTime())) throw new Error("Telegram webhook timestamp is invalid");
 
+  const account = await prisma.channelAccount.findFirst({
+    where: { id: receipt.channelAccountId, provider: Provider.TELEGRAM, status: "CONNECTED" },
+    select: { id: true, credential: { select: { accessTokenCipher: true } } },
+  });
+  if (!account) throw new Error("Telegram bot account is not connected");
+  let downloaded: { storageKey: string; byteSize: number } | undefined;
+  if (payload.attachment) {
+    const tokenCipher = account.credential?.accessTokenCipher;
+    if (!tokenCipher) throw new Error("Telegram bot token is unavailable for media download");
+    const token = decryptSecret(JSON.parse(Buffer.from(tokenCipher).toString("utf8")), decodeEncryptionKey());
+    downloaded = await downloadTelegramAttachment(token, payload.attachment);
+  }
+
   await prisma.$transaction(async (tx) => {
-    const account = await tx.channelAccount.findFirst({
-      where: { id: receipt.channelAccountId!, provider: Provider.TELEGRAM, status: "CONNECTED" },
-      select: { id: true, credential: { select: { accessTokenCipher: true } } },
-    });
-    if (!account) throw new Error("Telegram bot account is not connected");
-    let downloaded: { storageKey: string; byteSize: number } | undefined;
-    if (payload.attachment) {
-      const tokenCipher = account.credential?.accessTokenCipher;
-      if (!tokenCipher) throw new Error("Telegram bot token is unavailable for media download");
-      const token = decryptSecret(JSON.parse(Buffer.from(tokenCipher).toString("utf8")), decodeEncryptionKey());
-      downloaded = await downloadTelegramAttachment(token, payload.attachment);
-    }
     const conversation = await tx.conversation.upsert({
       where: { channelAccountId_externalThreadId: { channelAccountId: account.id, externalThreadId: payload.chatId } },
       create: {
