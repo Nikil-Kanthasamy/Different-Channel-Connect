@@ -54,6 +54,13 @@ export interface SendMessageInput {
   recipient: string;
   text: string;
   idempotencyKey: string;
+  media?: {
+    type: "image" | "video" | "audio" | "document";
+    url: string;
+    mimeType?: string;
+    fileName?: string;
+    caption?: string;
+  };
 }
 
 export interface ProviderAdapter {
