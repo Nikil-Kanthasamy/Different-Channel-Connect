@@ -55,3 +55,19 @@ export async function sendTelegramText(
   if (!Number.isSafeInteger(result.message_id)) throw new Error("Telegram response did not include a message ID");
   return { externalMessageId: String(result.message_id), acceptedAt: new Date() };
 }
+
+/** Registers an HTTPS webhook and a per-bot secret header with Telegram. */
+export async function setTelegramWebhook(
+  input: { token: string; url: string; secretToken: string },
+  fetcher: typeof fetch = fetch,
+): Promise<void> {
+  const url = new URL(input.url);
+  if (url.protocol !== "https:") throw new Error("Telegram webhook URL must use HTTPS");
+  if (!/^[A-Za-z0-9_-]{1,256}$/.test(input.secretToken)) throw new Error("Telegram webhook secret token is invalid");
+  await telegramRequest<boolean>(input.token, "setWebhook", {
+    url: url.toString(),
+    secret_token: input.secretToken,
+    allowed_updates: ["message"],
+    drop_pending_updates: false,
+  }, fetcher);
+}
