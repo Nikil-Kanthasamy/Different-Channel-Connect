@@ -5,8 +5,8 @@
 - Database: PostgreSQL
 - Queue/cache: Redis + BullMQ
 - Web app: React + TypeScript
-- Social messaging: Unipile adapter
-- Email: Gmail API, Microsoft Graph, optional IMAP/SMTP adapter
+- Social messaging: platform-owned provider adapters (target); temporary Unipile compatibility adapter (current)
+- Email: Gmail API, Microsoft Graph, native IMAP/SMTP adapter (planned); temporary Unipile IMAP compatibility adapter
 
 ## High-level flow
 1. User selects an agent and starts a provider connection.
@@ -31,6 +31,8 @@ Use configurable max_accounts_per_provider_per_agent. Default minimum supported 
 tenants, users, agents, channel_accounts, encrypted_credentials, conversations, messages, message_attachments, provider_events, outbound_deliveries, sender_rules, audit_logs, sync_cursors.
 
 ## Provider adapter contract
+
+Provider integrations must be implemented behind our own provider-neutral interfaces. Product routes, account lifecycle, persistence, webhook receipts, retries, and normalized message models must not depend on a third-party aggregator's account IDs, hosted-auth URLs, payload shapes, or SDK. Each provider adapter owns only provider-specific authentication, API calls, pagination, rate-limit handling, webhook verification, and event normalization. The current Unipile integration is a transitional adapter and must not become a required dependency of the core platform.
 Each adapter exposes capabilities and operations:
 - connect, refresh, revoke
 - listAccounts, listConversations, listMessages, getMessage
@@ -53,4 +55,4 @@ Email adapters additionally expose listFolders, listThreads, sendEmail, reply, r
 Record structured logs with tenant/agent/account IDs, provider, event ID, correlation ID, and result. Never log tokens, message bodies by default, or attachment contents. Track webhook lag, sync lag, queue depth, send failures, OAuth refresh failures, and throttling.
 
 ## Configuration
-DATABASE_URL, REDIS_URL, APP_BASE_URL, API_BASE_URL, TOKEN_ENCRYPTION_KEY or managed KMS, UNIPILE_DSN, UNIPILE_ACCESS_TOKEN, UNIPILE_WEBHOOK_BASE_URL, GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_REDIRECT_URI, MICROSOFT_CLIENT_ID, MICROSOFT_CLIENT_SECRET, MICROSOFT_REDIRECT_URI, WEBHOOK_SIGNING_SECRET.
+DATABASE_URL, REDIS_URL, APP_BASE_URL, API_BASE_URL, TOKEN_ENCRYPTION_KEY or managed KMS, (legacy only) UNIPILE_DSN, UNIPILE_ACCESS_TOKEN, UNIPILE_WEBHOOK_BASE_URL, GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_REDIRECT_URI, MICROSOFT_CLIENT_ID, MICROSOFT_CLIENT_SECRET, MICROSOFT_REDIRECT_URI, WEBHOOK_SIGNING_SECRET.
