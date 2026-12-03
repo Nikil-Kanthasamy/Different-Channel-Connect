@@ -40,7 +40,7 @@ export async function sendWhatsAppMedia(
   if (!input.phoneNumberId.trim() || !input.accessToken.trim()) {
     throw new Error("WhatsApp phone number ID and access token are required");
   }
-  if (!/^\\+?[1-9]\\d{6,14}$/.test(input.recipient)) {
+  if (!/^\+?[1-9]\d{6,14}$/.test(input.recipient)) {
     throw new Error("WhatsApp recipient must be a phone number in international format");
   }
   const url = validateMediaUrl(input.media.url);
@@ -65,7 +65,7 @@ export async function sendWhatsAppMedia(
       body: JSON.stringify({
         messaging_product: "whatsapp",
         recipient_type: "individual",
-        to: input.recipient.replace(/^\\+/, ""),
+        to: input.recipient.replace(/^\+/, ""),
         type: input.media.type,
         [input.media.type]: mediaContent,
       }),
