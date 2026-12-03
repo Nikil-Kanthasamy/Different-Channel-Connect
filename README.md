@@ -33,7 +33,7 @@ Do not expose this development branch publicly or connect production mailboxes u
 2. For Google/Outlook connections, configure the matching OAuth client ID, secret and exact redirect URI, plus `OAUTH_STATE_SECRET` (at least 32 random characters), `TOKEN_ENCRYPTION_KEY` (base64-encoded 32-byte key), and optionally `TOKEN_ENCRYPTION_KEY_ID`.
 3. For WhatsApp, Instagram, LinkedIn, Telegram and IMAP, configure `UNIPILE_DSN`, `UNIPILE_ACCESS_TOKEN`, `UNIPILE_WEBHOOK_SECRET`, and a public HTTPS `UNIPILE_WEBHOOK_BASE_URL` (use an HTTPS tunnel for local development). Register the webhook endpoint in the Unipile dashboard as described in [provider setup](docs/PROVIDER_SETUP.md).
 4. Start dependencies from the repository root: `docker compose up -d`.
-5. In `apps/api`, run `npm install`, `npm run db:push`, then `npm run dev`.
+5. In `apps/api`, run `npm install`, `npm run db:push` against a local development database, then `npm run dev`. For production, use the reviewed and committed Prisma migration workflow described in [database migrations](docs/DATABASE_MIGRATIONS.md); never use `db push` against production.
 6. In `apps/web`, run `npm install` and `npm run dev`.
 7. Open `http://localhost:5173`. API health is at `http://localhost:4101/health`.
 
@@ -43,6 +43,7 @@ Do not expose this development branch publicly or connect production mailboxes u
 - [Provider setup](docs/PROVIDER_SETUP.md)
 - [API reference](docs/API.md)
 - [Prisma data model](prisma/schema.prisma)
+- [Database migration and baseline procedure](docs/DATABASE_MIGRATIONS.md)
 
 ## Security baseline
 Use HTTPS, least-privilege OAuth scopes, encrypted provider credentials, strict tenant/agent/account authorization enforced by composite tenant-agent foreign keys, webhook verification, idempotent sends, audit logging, shared Redis-backed authentication rate limits, key rotation, and retention/export/delete controls. Configure `REDIS_URL` for shared limits across API instances; without it, development falls back to a process-local limiter. When Redis is configured but unavailable, authentication requests fail closed with HTTP 503. Never commit real secrets.
