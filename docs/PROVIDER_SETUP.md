@@ -3,7 +3,7 @@
 A multi-account communications workspace for agent-scoped messaging and email channels.
 
 ## Provider catalog
-- WhatsApp, Instagram, LinkedIn and Telegram — currently use a temporary Unipile adapter; platform-owned provider connectors are the planned replacement.
+- WhatsApp uses the native Meta Cloud API connector; Telegram uses the native Telegram Bot API connector. Instagram and LinkedIn still use the transitional Unipile adapter.
 - Gmail — Google OAuth and Gmail API.
 - Outlook / Microsoft 365 — Microsoft OAuth and Microsoft Graph.
 - Other email providers — IMAP mailboxes through Unipile Hosted Auth and its email API.
@@ -26,7 +26,7 @@ The capacity policy supports a minimum baseline of four connected accounts per p
 - Unit tests, CI, local PostgreSQL/Redis Compose setup, Redis-backed shared authentication rate limiting (with fail-closed behavior when Redis is configured but unavailable), and provider/API/architecture documentation.
 
 ## Not production-ready yet
-Live provider account tests require the user's own Google and Microsoft OAuth app credentials. Platform-owned WhatsApp, Instagram, LinkedIn, Telegram and IMAP/SMTP connectors; live provider verification; attachment download/storage; background sync; a true cross-account unified inbox; distributed rate limiting outside authentication; generation and review of the initial migration SQL; automated migration deployment; deployment hardening; and end-to-end tests remain outstanding. The current Unipile adapter is transitional and is not the target architecture. The current inbox UI can select and view one connected email account at a time. The provider readiness endpoint checks configuration presence only; it does not verify provider connectivity.
+Live provider account tests require the user's own Google and Microsoft OAuth app credentials. Platform-owned Instagram, LinkedIn and IMAP/SMTP connectors; live provider verification; WhatsApp media download/storage; richer Telegram update support; background sync; a true cross-account unified inbox; distributed rate limiting outside authentication; generation and review of the initial migration SQL; automated migration deployment; deployment hardening; and end-to-end tests remain outstanding. The current Unipile adapter is transitional and is not the target architecture. The current inbox UI can select and view one connected email account at a time. The provider readiness endpoint checks configuration presence only; it does not verify provider connectivity.
 
 Do not expose this development branch publicly or connect production mailboxes until the remaining security and operational controls are reviewed.
 
@@ -76,4 +76,4 @@ Connect a Telegram bot using the token issued by BotFather:
 - Telegram text sends use the official `sendMessage` Bot API through the native messaging adapter.
 - Configure `TOKEN_ENCRYPTION_KEY` and optionally `TOKEN_ENCRYPTION_KEY_ID`.
 
-The API registers a per-bot HTTPS webhook at `/api/v1/webhooks/telegram/:botId`, validates Telegram’s `X-Telegram-Bot-Api-Secret-Token` header, persists durable update receipts, and recovers failed processing. Inbound text messages are stored as conversations and messages. Supported media types (photos, documents, videos, audio, voice notes, animations and stickers) are downloaded to local storage with a 20 MB maximum per file. Authenticated attachment URLs are returned with message data. Configure `TELEGRAM_MEDIA_DIR` to a persistent volume; the default `./data/telegram-media` directory is suitable only for local development. A bot cannot initiate a private conversation with a user; the user must first start the bot. Group/channel permissions and Telegram bot platform limits also apply.
+The API registers a per-bot HTTPS webhook at `/api/v1/webhooks/telegram/:botId`, validates Telegram’s `X-Telegram-Bot-Api-Secret-Token` header, persists durable update receipts, and recovers failed processing. Inbound text messages are stored as conversations and messages. Supported media types (photos, documents, videos, audio, voice notes, video notes, animations and stickers) are downloaded to local storage with a 20 MB maximum per file. Authenticated attachment URLs are returned with message data. Configure `TELEGRAM_MEDIA_DIR` to a persistent volume; the default `./var/telegram-media` directory is suitable only for local development. A bot cannot initiate a private conversation with a user; the user must first start the bot. Group/channel permissions and Telegram bot platform limits also apply.
