@@ -55,7 +55,14 @@ export class TelegramBotMessagingAdapter implements ProviderAdapter {
       textBody: message.textBody ?? undefined,
       sentAt: message.sentAt ?? undefined,
       receivedAt: message.receivedAt ?? undefined,
-      attachments: message.attachments.map((attachment) => ({\n        fileName: attachment.fileName, mimeType: attachment.mimeType ?? undefined,\n        byteSize: attachment.byteSize === null ? undefined : Number(attachment.byteSize),\n        providerFileId: attachment.providerFileId ?? undefined,\n        url: "/api/v1/attachments/" + attachment.id,\n      })) as NormalizedMessage["attachments"],\n      metadata: message.metadata as Record<string, unknown> | undefined,
+      attachments: message.attachments.map((attachment) => ({
+        fileName: attachment.fileName,
+        mimeType: attachment.mimeType ?? undefined,
+        byteSize: attachment.byteSize === null ? undefined : Number(attachment.byteSize),
+        providerFileId: attachment.providerFileId ?? undefined,
+        url: "/api/v1/attachments/telegram/" + attachment.id,
+      })),
+      metadata: message.metadata as Record<string, unknown> | undefined,
     }));
     return { items };
   }
