@@ -10,7 +10,10 @@
     "typecheck": "prisma generate --schema ../../prisma/schema.prisma && tsc --noEmit -p tsconfig.json",
     "test": "tsx --test test/**/*.test.ts",
     "db:generate": "prisma generate --schema ../../prisma/schema.prisma",
-    "db:push": "prisma db push --schema ../../prisma/schema.prisma"
+    "db:push": "prisma db push --schema ../../prisma/schema.prisma",
+    "db:migrate:initial": "node scripts/create-initial-migration.mjs",
+    "db:migrate:deploy": "prisma migrate deploy --schema ../../prisma/schema.prisma",
+    "db:migrate:status": "prisma migrate status --schema ../../prisma/schema.prisma"
   },
   "dependencies": {
     "@prisma/client": "^6.2.1",
