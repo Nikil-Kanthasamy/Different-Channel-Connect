@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
+import type { PrismaClient } from "@prisma/client";
 import { describe, it } from "node:test";
-import { isDuplicateProviderEventError, resolveUnipileProvider, verifyUnipileSignature } from "../src/channels/unipile-webhook.js";
+import { handleUnipileWebhook, isDuplicateProviderEventError, resolveUnipileProvider, verifyUnipileSignature } from "../src/channels/unipile-webhook.js";
 import { assertUnipileAccountIdentity } from "../src/channels/unipile-routes.js";
 
 describe("Unipile webhook signature", () => {
@@ -67,5 +68,76 @@ describe("Unipile webhook event deduplication", () => {
     }), false);
     assert.equal(isDuplicateProviderEventError({ code: "P2003", meta: { target: ["provider", "externalEventId"] } }), false);
     assert.equal(isDuplicateProviderEventError(new Error("database unavailable")), false);
+  });
+});
+
+
+describe("Unipile webhook receipt recovery", () => {
+  const secret = "unipile-receipt-test-secret";
+  const signedRequest = () => {
+    const body = Buffer.from(JSON.stringify({
+      id: "evt_unlinked_account",
+      type: "message.new",
+      account_id: "not-linked-yet",
+      account_provider: "whatsapp",
+      payload: { id: "msg_1", chat_id: "chat_1", text: "hello" },
+    }));
+    const timestamp = String(Math.floor(Date.now() / 1000));
+    const digest = createHmac("sha256", secret).update(timestamp + "." + body.toString("utf8")).digest("hex");
+    return { body, signature: "t=" + timestamp + ",v0=" + digest };
+  };
+
+  it("keeps events for not-yet-linked accounts pending for later retry", async () => {
+    const previousSecret = process.env.UNIPILE_WEBHOOK_SECRET;
+    process.env.UNIPILE_WEBHOOK_SECRET = secret;
+    const receiptUpdates: Array<Record<string, unknown>> = [];
+    const prisma = {
+      providerEvent: {
+        create: async () => ({}),
+        update: async (args: { data: Record<string, unknown> }) => { receiptUpdates.push(args.data); return {}; },
+      },
+      $transaction: async (callback: (tx: unknown) => Promise<unknown>) => callback({
+        providerEvent: { update: async (args: { data: Record<string, unknown> }) => { receiptUpdates.push(args.data); return {}; } },
+        channelAccount: { findUnique: async () => null },
+      }),
+    } as unknown as PrismaClient;
+    try {
+      const request = signedRequest();
+      const result = await handleUnipileWebhook(prisma, request.body, request.signature);
+      assert.deepEqual(result, { duplicate: false });
+      assert.equal(receiptUpdates.some((data) => data.processingError === "No local account matches this Unipile account ID"), true);
+      assert.equal(receiptUpdates.some((data) => "processedAt" in data), false);
+    } finally {
+      if (previousSecret === undefined) delete process.env.UNIPILE_WEBHOOK_SECRET;
+      else process.env.UNIPILE_WEBHOOK_SECRET = previousSecret;
+    }
+  });
+
+  it("records unexpected processing failures as retryable receipts", async () => {
+    const previousSecret = process.env.UNIPILE_WEBHOOK_SECRET;
+    process.env.UNIPILE_WEBHOOK_SECRET = secret;
+    let failureUpdate: Record<string, unknown> | undefined;
+    const prisma = {
+      providerEvent: {
+        create: async () => ({}),
+        updateMany: async (args: { where: Record<string, unknown>; data: Record<string, unknown> }) => {
+          assert.equal(args.where.processedAt, null);
+          failureUpdate = args.data;
+          return { count: 1 };
+        },
+      },
+      $transaction: async (callback: (tx: unknown) => Promise<unknown>) => callback({
+        providerEvent: { update: async () => ({}) },
+        channelAccount: { findUnique: async () => { throw new Error("database read failed"); } },
+      }),
+    } as unknown as PrismaClient;
+    try {
+      const request = signedRequest();
+      await assert.rejects(handleUnipileWebhook(prisma, request.body, request.signature), /database read failed/);
+      assert.deepEqual(failureUpdate, { processingError: "Webhook processing failed; delivery may be retried" });
+    } finally {
+      if (previousSecret === undefined) delete process.env.UNIPILE_WEBHOOK_SECRET;
+      else process.env.UNIPILE_WEBHOOK_SECRET = previousSecret;
+    }
   });
 });
