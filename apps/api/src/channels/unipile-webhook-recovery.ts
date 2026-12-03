@@ -43,7 +43,8 @@ export async function recoverUnprocessedUnipileWebhooks(
   let failed = 0;
   for (const receipt of receipts) {
     try {
-      const signed = signStoredPayload(receipt.payload, secret, now);
+      // The normal webhook verifier enforces a five-minute timestamp window; sign with wall-clock time, not the injected query clock.
+      const signed = signStoredPayload(receipt.payload, secret, new Date());
       await handleUnipileWebhook(prisma, signed.body, signed.signature);
       const payload = receipt.payload as { id?: unknown; account_provider?: unknown };
       const providerName = typeof payload.account_provider === "string" ? payload.account_provider : undefined;
