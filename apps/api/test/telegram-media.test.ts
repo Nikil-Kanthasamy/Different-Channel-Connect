@@ -16,7 +16,7 @@ describe("Telegram media handling", () => {
       ],
     });
     assert.equal(photo?.fileId, "large");
-    assert.equal(photo?.fileName, "photo.jpg");
+    assert.equal(photo?.fileName, "image.jpg");
 
     const document = extractTelegramFile({
       document: {
