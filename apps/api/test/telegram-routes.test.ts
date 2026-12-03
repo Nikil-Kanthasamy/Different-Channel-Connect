@@ -1,0 +1,149 @@
+import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+import express, { type RequestHandler } from "express";
+import type { PrismaClient } from "@prisma/client";
+import { createServer, type Server } from "node:http";
+import { afterEach, describe, it } from "node:test";
+import { createTelegramRouter } from "../src/channels/telegram-routes.js";
+
+const originalApiBaseUrl = process.env.API_BASE_URL;
+const originalEncryptionKey = process.env.TOKEN_ENCRYPTION_KEY;
+const originalEncryptionKeyId = process.env.TOKEN_ENCRYPTION_KEY_ID;
+
+interface HarnessOptions {
+  existing?: { id: string; tenantId: string; agentId: string; status: string } | null;
+  webhookFails?: boolean;
+}
+
+async function createHarness(options: HarnessOptions = {}) {
+  process.env.API_BASE_URL = "https://api.example.test";
+  process.env.TOKEN_ENCRYPTION_KEY = randomBytes(32).toString("base64");
+  process.env.TOKEN_ENCRYPTION_KEY_ID = "test-key";
+  const events: string[] = [];
+  const account = {
+    id: options.existing?.id ?? "account-1",
+    displayName: "@support_bot",
+    status: "CONNECTED",
+  };
+  const existing = options.existing === undefined ? null : options.existing;
+  const tx = {
+    $queryRawUnsafe: async () => { events.push("capacity-lock"); return []; },
+    channelAccount: {
+      count: async () => { events.push("capacity-count"); return 0; },
+      create: async () => { events.push("account-create"); return account; },
+      update: async () => { events.push("account-update"); return account; },
+    },
+    encryptedCredential: {
+      upsert: async (args: unknown) => { events.push("credential-upsert"); return args; },
+    },
+    auditLog: {
+      create: async () => { events.push("audit-create"); return {}; },
+    },
+  };
+  const prisma = {
+    agent: { findFirst: async () => ({ id: "agent-1" }) },
+    channelAccount: {
+      findUnique: async () => existing,
+      updateMany: async () => { events.push("account-disconnect"); return { count: 1 }; },
+    },
+    $transaction: async (callback: (transaction: typeof tx) => Promise<unknown>) => {
+      const result = await callback(tx);
+      events.push("transaction-resolved");
+      return result;
+    },
+  } as unknown as PrismaClient;
+  const requireAuth: RequestHandler = (request, _response, next) => {
+    request.auth = { tenantId: "tenant-1", userId: "user-1" };
+    next();
+  };
+  const app = express();
+  app.use(express.json());
+  app.use(createTelegramRouter(prisma, requireAuth, async (input, init) => {
+    const url = String(input);
+    if (url.endsWith("/getMe")) {
+      events.push("telegram-getMe");
+      return new Response(JSON.stringify({
+        ok: true,
+        result: { id: 123456, is_bot: true, first_name: "Support", username: "support_bot" },
+      }), { status: 200 });
+    }
+    if (url.endsWith("/setWebhook")) {
+      events.push("telegram-setWebhook");
+      if (options.webhookFails) {
+        return new Response(JSON.stringify({ ok: false, description: "Webhook rejected" }), { status: 400 });
+      }
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      assert.equal(body.url, "https://api.example.test/api/v1/webhooks/telegram/123456");
+      assert.equal(typeof body.secret_token, "string");
+      return new Response(JSON.stringify({ ok: true, result: true }), { status: 200 });
+    }
+    throw new Error("Unexpected Telegram API URL: " + url);
+  }));
+  const server: Server = createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("Test server did not bind to a TCP port");
+  const response = await fetch(`http://127.0.0.1:${address.port}/agents/agent-1/providers/telegram/connect`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ botToken: "123456:abcdefghijklmnopqrstuvwxyz" }),
+  });
+  return {
+    events,
+    response,
+    close: () => new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve())),
+  };
+}
+
+afterEach(() => {
+  if (originalApiBaseUrl === undefined) delete process.env.API_BASE_URL;
+  else process.env.API_BASE_URL = originalApiBaseUrl;
+  if (originalEncryptionKey === undefined) delete process.env.TOKEN_ENCRYPTION_KEY;
+  else process.env.TOKEN_ENCRYPTION_KEY = originalEncryptionKey;
+  if (originalEncryptionKeyId === undefined) delete process.env.TOKEN_ENCRYPTION_KEY_ID;
+  else process.env.TOKEN_ENCRYPTION_KEY_ID = originalEncryptionKeyId;
+});
+
+describe("Telegram account connection lifecycle", () => {
+  it("persists the account and encrypted credentials before registering its webhook", async () => {
+    const harness = await createHarness();
+    try {
+      assert.equal(harness.response.status, 201);
+      assert.deepEqual(harness.events.slice(-5), [
+        "credential-upsert", "audit-create", "transaction-resolved", "telegram-setWebhook",
+      ].slice(-5));
+      assert.ok(harness.events.indexOf("account-create") < harness.events.indexOf("telegram-setWebhook"));
+      assert.ok(harness.events.indexOf("credential-upsert") < harness.events.indexOf("telegram-setWebhook"));
+      const body = await harness.response.json() as { account: { status: string }; bot: { username: string } };
+      assert.equal(body.account.status, "CONNECTED");
+      assert.equal(body.bot.username, "support_bot");
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it("marks the persisted account disconnected when webhook registration fails", async () => {
+    const harness = await createHarness({ webhookFails: true });
+    try {
+      assert.equal(harness.response.status, 503);
+      assert.ok(harness.events.indexOf("transaction-resolved") < harness.events.indexOf("telegram-setWebhook"));
+      assert.ok(harness.events.indexOf("telegram-setWebhook") < harness.events.indexOf("account-disconnect"));
+      assert.deepEqual(await harness.response.json(), { error: "Telegram Bot API 400: Webhook rejected" });
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it("does not register a webhook when the bot belongs to another agent", async () => {
+    const harness = await createHarness({
+      existing: { id: "other-account", tenantId: "tenant-else", agentId: "agent-else", status: "CONNECTED" },
+    });
+    try {
+      assert.equal(harness.response.status, 409);
+      assert.equal(harness.events.includes("telegram-setWebhook"), false);
+      assert.equal(harness.events.some((event) => event.endsWith("upsert")), false);
+    } finally {
+      await harness.close();
+    }
+  });
+});
