@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { Router, type RequestHandler } from "express";
 import { PrismaClient, Provider } from "@prisma/client";
@@ -143,4 +143,15 @@ export function createTelegramMediaRouter(prisma: PrismaClient, requireAuth: Req
     }
   });
   return router;
+}
+
+/** Removes a downloaded file when its webhook receipt cannot be committed. */
+export async function removeTelegramAttachment(storageKey: string): Promise<void> {
+  if (!/^[0-9a-f-]{36}$/i.test(storageKey)) return;
+  try {
+    await unlink(path.join(STORAGE_DIR, storageKey));
+  } catch (error) {
+    if (typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT") return;
+    throw error;
+  }
 }
