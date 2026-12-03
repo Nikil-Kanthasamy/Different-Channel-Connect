@@ -92,7 +92,9 @@ export function createMessagingRouter(prisma: PrismaClient, requireAuth: Request
       text: z.string().max(20_000).optional(),
       media: z.object({
         type: z.enum(["image", "video", "audio", "document"]),
-        url: z.string().url().max(4096),
+        url: z.string().url().max(4096).refine((value) => {
+          try { return new URL(value).protocol === "https:"; } catch { return false; }
+        }, "Media URL must use HTTPS"),
         fileName: z.string().max(240).optional(),
         mimeType: z.string().max(160).optional(),
         caption: z.string().max(1024).optional(),
@@ -209,8 +211,8 @@ export function createMessagingRouter(prisma: PrismaClient, requireAuth: Request
             media: {
               type: parsed.data.media.type,
               url: parsed.data.media.url,
-              fileName: parsed.data.media.fileName,
-              mimeType: parsed.data.media.mimeType,
+              ...(parsed.data.media.fileName ? { fileName: parsed.data.media.fileName } : {}),
+              ...(parsed.data.media.mimeType ? { mimeType: parsed.data.media.mimeType } : {}),
             },
           } : undefined,
           sentAt: sent.acceptedAt,
