@@ -20,20 +20,21 @@ export function normalizeTelegramUpdate(payload: unknown): TelegramInbound | und
   const update = payload as {
     update_id?: number;
     message?: TelegramMessage;
+    channel_post?: TelegramMessage;
   };
-  const message = update.message;
+  const message = update.message ?? update.channel_post;
   if (!Number.isSafeInteger(update.update_id) || !message ||
       !Number.isSafeInteger(message.message_id) || !Number.isFinite(message.date) ||
-      message.chat?.id === undefined || message.from?.id === undefined) return undefined;
+      message.chat?.id === undefined) return undefined;
   const timestamp = new Date(message.date! * 1000);
   if (Number.isNaN(timestamp.getTime())) return undefined;
-  const senderName = [message.from.first_name, message.from.last_name].filter(Boolean).join(" ") ||
-    (message.from.username ? "@" + message.from.username : undefined);
+  const senderName = [message.from?.first_name, message.from?.last_name].filter(Boolean).join(" ") ||
+    (message.from?.username ? "@" + message.from.username : undefined) || message.sender_chat?.title || message.chat?.title;
   return {
     updateId: update.update_id!,
     chatId: String(message.chat.id),
     messageId: message.message_id!,
-    senderId: String(message.from.id),
+    senderId: String(message.from?.id ?? message.sender_chat?.id ?? message.chat.id),
     senderName,
     text: typeof message.text === "string" ? message.text : typeof message.caption === "string" ? message.caption : undefined,
     timestamp,
