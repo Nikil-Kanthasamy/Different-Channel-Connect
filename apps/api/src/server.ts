@@ -14,6 +14,7 @@ import { createEmailInboxRouter } from "./email/inbox-routes.js";
 import { createUnipileRouter } from "./channels/unipile-routes.js";
 import { createMessagingRouter } from "./channels/messaging-routes.js";
 import { createWhatsAppRouter } from "./channels/whatsapp-routes.js";
+import { createTelegramRouter } from "./channels/telegram-routes.js";
 import { createWhatsAppWebhookRouter } from "./channels/whatsapp-webhook-routes.js";
 import { startWhatsAppWebhookRecoveryWorker } from "./channels/whatsapp-webhook-recovery.js";
 import { createLegacyMessagingAdapterRegistry } from "./channels/messaging-registry.js";
@@ -67,6 +68,7 @@ app.get("/api/v1/providers/readiness", (_request, response) => {
     process.env.UNIPILE_WEBHOOK_SECRET &&
     publicCallbackBase.startsWith("https://")
   );
+  const telegram = Boolean(process.env.TOKEN_ENCRYPTION_KEY);
   const whatsapp = Boolean(
     process.env.WHATSAPP_GRAPH_API_VERSION &&
     process.env.META_APP_SECRET &&
@@ -74,7 +76,7 @@ app.get("/api/v1/providers/readiness", (_request, response) => {
   );
   response.json({
     providers: {
-      whatsapp, instagram: unipile, linkedin: unipile, telegram: unipile,
+      whatsapp, instagram: unipile, linkedin: unipile, telegram,
       gmail: email.gmail, outlook: email.outlook, imap_smtp: unipile,
     },
     note: "Readiness indicates configuration presence only; it does not verify credentials or provider connectivity.",
@@ -164,6 +166,7 @@ app.post("/api/v1/auth/login", authRateLimit, async (request, response) => {
 const requireAuth = sessionAuth(prisma);
 app.use("/api/v1", createUnipileRouter(prisma, requireAuth));
 app.use("/api/v1", createWhatsAppRouter(prisma, requireAuth));
+app.use("/api/v1", createTelegramRouter(prisma, requireAuth));
 app.use("/api/v1", createMessagingRouter(prisma, requireAuth, createLegacyMessagingAdapterRegistry(prisma)));
 app.use("/api/v1", createSenderRuleRouter(prisma, requireAuth));
 app.use("/api/v1", createEmailOAuthRouter(prisma, requireAuth));
