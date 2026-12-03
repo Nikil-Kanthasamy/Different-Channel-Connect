@@ -146,10 +146,10 @@ export function createTelegramMediaRouter(prisma: PrismaClient, requireAuth: Req
 }
 
 /** Removes a downloaded file when its webhook receipt cannot be committed. */
-export async function removeTelegramAttachment(storageKey: string): Promise<void> {
+export async function removeTelegramAttachment(storageKey: string, directory = STORAGE_DIR): Promise<void> {
   if (!/^[0-9a-f-]{36}$/i.test(storageKey)) return;
   try {
-    await unlink(path.join(STORAGE_DIR, storageKey));
+    await unlink(path.join(path.resolve(directory), storageKey));
   } catch (error) {
     if (typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT") return;
     throw error;
