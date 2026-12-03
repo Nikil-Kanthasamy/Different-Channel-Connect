@@ -89,11 +89,28 @@ export function createMessagingRouter(prisma: PrismaClient, requireAuth: Request
     const context = await loadAccount(request, response);
     if (!context) return;
     const parsed = z.object({
-      text: z.string().min(1).max(20_000),
+      text: z.string().max(20_000).optional(),
+      media: z.object({
+        type: z.enum(["image", "video", "audio", "document"]),
+        url: z.string().url().max(4096),
+        fileName: z.string().max(240).optional(),
+        mimeType: z.string().max(160).optional(),
+        caption: z.string().max(1024).optional(),
+      }).optional(),
       idempotencyKey: z.string().min(8).max(128),
+    }).refine((value) => Boolean(value.text?.trim() || value.media), {
+      message: "Provide text or a media attachment",
     }).safeParse(request.body);
     if (!parsed.success) {
       response.status(400).json({ error: "Invalid message", details: parsed.error.flatten() });
+      return;
+    }
+    if (parsed.data.media && context.account.provider !== "WHATSAPP") {
+      response.status(400).json({ error: "Media URL sending is currently supported for WhatsApp only" });
+      return;
+    }
+    if (parsed.data.media && parsed.data.text?.trim()) {
+      response.status(400).json({ error: "Provide either text or media caption, not both" });
       return;
     }
     const key = parsed.data.idempotencyKey;
@@ -147,7 +164,8 @@ export function createMessagingRouter(prisma: PrismaClient, requireAuth: Request
         account: context.connected,
         externalThreadId: String(request.params.conversationId),
         recipient: "",
-        text: parsed.data.text,
+        text: parsed.data.text ?? parsed.data.media?.caption ?? "",
+        media: parsed.data.media,
         idempotencyKey: key,
       });
       // Publish the provider ID before persisting the local message so a fast
@@ -186,10 +204,29 @@ export function createMessagingRouter(prisma: PrismaClient, requireAuth: Request
           conversationId: conversation.id,
           externalMessageId: sent.externalMessageId,
           direction: "OUTBOUND",
-          textBody: parsed.data.text,
+          textBody: parsed.data.text ?? parsed.data.media?.caption ?? null,
+          metadata: parsed.data.media ? {
+            media: {
+              type: parsed.data.media.type,
+              url: parsed.data.media.url,
+              fileName: parsed.data.media.fileName,
+              mimeType: parsed.data.media.mimeType,
+            },
+          } : undefined,
           sentAt: sent.acceptedAt,
         },
-        update: { textBody: parsed.data.text, sentAt: sent.acceptedAt },
+        update: {
+          textBody: parsed.data.text ?? parsed.data.media?.caption ?? null,
+          metadata: parsed.data.media ? {
+            media: {
+              type: parsed.data.media.type,
+              url: parsed.data.media.url,
+              fileName: parsed.data.media.fileName,
+              mimeType: parsed.data.media.mimeType,
+            },
+          } : undefined,
+          sentAt: sent.acceptedAt,
+        },
       });
       if (context.account.provider === "WHATSAPP") {
         const earlyStatuses = await prisma.providerEvent.findMany({
