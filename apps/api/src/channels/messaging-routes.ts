@@ -181,8 +181,14 @@ export function createMessagingRouter(prisma: PrismaClient, requireAuth: Request
         },
         update: { textBody: parsed.data.text, sentAt: sent.acceptedAt },
       });
-      await prisma.outboundDelivery.update({
-        where,
+      // A fast provider webhook may already have advanced this delivery to
+      // delivered/read/failed. Only promote PROCESSING to SENT; never downgrade it.
+      await prisma.outboundDelivery.updateMany({
+        where: {
+          channelAccountId: context.account.id,
+          idempotencyKey: key,
+          status: "PROCESSING",
+        },
         data: { status: "SENT", externalMessageId: sent.externalMessageId },
       });
       response.status(202).json({ sent: true, ...sent });
