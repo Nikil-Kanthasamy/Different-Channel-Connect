@@ -44,6 +44,7 @@ export async function recoverUnprocessedWhatsAppWebhooks(
       const payload = asRecord(receipt.payload);
       if (!payload || !receipt.channelAccountId) throw new Error("Webhook receipt payload is invalid");
       let downloaded: Awaited<ReturnType<typeof downloadWhatsAppAttachment>> | undefined;
+      let attachmentPersisted = false;
       if (receipt.eventType === "message.received" && typeof payload.attachment === "object" && payload.attachment !== null) {
         const attachment = payload.attachment as Partial<WhatsAppMediaDescriptor>;
         if (typeof attachment.mediaId !== "string" || typeof attachment.fileName !== "string") {
@@ -111,6 +112,7 @@ export async function recoverUnprocessedWhatsAppWebhooks(
                   storageKey: downloaded.storageKey,
                 },
               });
+              attachmentPersisted = true;
             }
             await tx.conversation.update({ where: { id: conversation.id }, data: { unreadCount: { increment: 1 } } });
           }
@@ -142,6 +144,9 @@ export async function recoverUnprocessedWhatsAppWebhooks(
           data: { processedAt: new Date(), processingError: null },
         });
       });
+      if (downloaded && !attachmentPersisted) {
+        await removeWhatsAppAttachment(downloaded.storageKey).catch(() => undefined);
+      }
       recovered += 1;
       } catch (error) {
         if (downloaded) await removeWhatsAppAttachment(downloaded.storageKey).catch(() => undefined);
