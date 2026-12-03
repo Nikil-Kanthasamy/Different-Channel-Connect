@@ -53,7 +53,7 @@ async function createHarness(options: HarnessOptions = {}) {
     },
   } as unknown as PrismaClient;
   const requireAuth: RequestHandler = (request, _response, next) => {
-    request.auth = { tenantId: "tenant-1", userId: "user-1" };
+    request.auth = { tenantId: "tenant-1", userId: "user-1", sessionId: "session-1", email: "test@example.test" };
     next();
   };
   const app = express();
