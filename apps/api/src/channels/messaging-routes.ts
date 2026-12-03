@@ -150,6 +150,16 @@ export function createMessagingRouter(prisma: PrismaClient, requireAuth: Request
         text: parsed.data.text,
         idempotencyKey: key,
       });
+      // Publish the provider ID before persisting the local message so a fast
+      // status webhook can safely update this delivery without being overwritten.
+      await prisma.outboundDelivery.updateMany({
+        where: {
+          channelAccountId: context.account.id,
+          idempotencyKey: key,
+          status: "PROCESSING",
+        },
+        data: { externalMessageId: sent.externalMessageId },
+      });
       const conversation = await prisma.conversation.upsert({
         where: {
           channelAccountId_externalThreadId: {
@@ -165,7 +175,7 @@ export function createMessagingRouter(prisma: PrismaClient, requireAuth: Request
         update: { lastMessageAt: sent.acceptedAt },
         select: { id: true },
       });
-      await prisma.message.upsert({
+      const savedMessage = await prisma.message.upsert({
         where: {
           conversationId_externalMessageId: {
             conversationId: conversation.id,
@@ -181,6 +191,36 @@ export function createMessagingRouter(prisma: PrismaClient, requireAuth: Request
         },
         update: { textBody: parsed.data.text, sentAt: sent.acceptedAt },
       });
+      if (context.account.provider === "WHATSAPP") {
+        const earlyStatuses = await prisma.providerEvent.findMany({
+          where: {
+            provider: "WHATSAPP",
+            channelAccountId: context.account.id,
+            eventType: "message.status",
+            externalEventId: { startsWith: sent.externalMessageId + ":" },
+          },
+          select: { payload: true },
+          take: 20,
+        });
+        const latest = earlyStatuses
+          .map((event) => event.payload as { status?: string; timestamp?: Date | string })
+          .filter((event) => typeof event.status === "string" && event.timestamp)
+          .sort((a, b) => new Date(b.timestamp!).getTime() - new Date(a.timestamp!).getTime())[0];
+        if (latest?.status) {
+          await prisma.message.update({
+            where: { id: savedMessage.id },
+            data: { providerStatus: latest.status },
+          });
+          await prisma.outboundDelivery.updateMany({
+            where: {
+              channelAccountId: context.account.id,
+              idempotencyKey: key,
+              status: "PROCESSING",
+            },
+            data: { status: latest.status, externalMessageId: sent.externalMessageId },
+          });
+        }
+      }
       // A fast provider webhook may already have advanced this delivery to
       // delivered/read/failed. Only promote PROCESSING to SENT; never downgrade it.
       await prisma.outboundDelivery.updateMany({
