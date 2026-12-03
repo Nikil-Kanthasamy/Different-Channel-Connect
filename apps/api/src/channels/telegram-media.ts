@@ -13,7 +13,8 @@ export type TelegramMessage = {
   date?: number;
   text?: string;
   caption?: string;
-  chat?: { id?: number | string };
+  chat?: { id?: number | string; title?: string };
+  sender_chat?: { id?: number | string; title?: string };
   from?: { id?: number; first_name?: string; last_name?: string; username?: string };
   document?: TelegramFile;
   photo?: TelegramFile[];
