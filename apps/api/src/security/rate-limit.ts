@@ -16,8 +16,24 @@ export class FixedWindowRateLimiter {
   }
 
   consume(key: string, now = Date.now()): { allowed: boolean; remaining: number; retryAfterSeconds: number } {
+    // Expire old buckets before considering capacity. Never evict a live bucket:
+    // doing so would let an attacker reset another client's request allowance.
+    for (const [entryKey, entry] of this.buckets) {
+      if (now - entry.startedAt >= this.windowMs || now < entry.startedAt) {
+        this.buckets.delete(entryKey);
+      }
+    }
+
     let bucket = this.buckets.get(key);
-    if (!bucket || now - bucket.startedAt >= this.windowMs || now < bucket.startedAt) {
+    if (!bucket) {
+      if (this.buckets.size >= this.maxKeys) {
+        const earliestExpiry = Math.min(...Array.from(this.buckets.values(), (entry) => entry.startedAt + this.windowMs));
+        return {
+          allowed: false,
+          remaining: 0,
+          retryAfterSeconds: Math.max(1, Math.ceil((earliestExpiry - now) / 1000)),
+        };
+      }
       bucket = { startedAt: now, count: 0 };
       this.buckets.set(key, bucket);
     }
@@ -31,16 +47,6 @@ export class FixedWindowRateLimiter {
     }
 
     bucket.count += 1;
-    if (this.buckets.size > this.maxKeys) {
-      for (const [entryKey, entry] of this.buckets) {
-        if (now - entry.startedAt >= this.windowMs || now < entry.startedAt) this.buckets.delete(entryKey);
-      }
-      while (this.buckets.size > this.maxKeys) {
-        const oldest = this.buckets.keys().next().value;
-        if (oldest === undefined) break;
-        this.buckets.delete(oldest);
-      }
-    }
     return { allowed: true, remaining: this.maxRequests - bucket.count, retryAfterSeconds: 0 };
   }
 }
