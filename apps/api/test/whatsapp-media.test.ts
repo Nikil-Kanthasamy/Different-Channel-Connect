@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import express, { type RequestHandler } from "express";
+import { createServer, type Server } from "node:http";
+import type { PrismaClient } from "@prisma/client";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, it } from "node:test";
 import {
-  downloadWhatsAppAttachment, readWhatsAppAttachment, removeWhatsAppAttachment, WHATSAPP_MAX_MEDIA_BYTES,
+  createWhatsAppMediaRouter, downloadWhatsAppAttachment, readWhatsAppAttachment, removeWhatsAppAttachment, WHATSAPP_MAX_MEDIA_BYTES,
 } from "../src/channels/whatsapp-media.js";
 
 const originalVersion = process.env.WHATSAPP_GRAPH_API_VERSION;
@@ -113,6 +117,52 @@ describe("WhatsApp media handling", () => {
           : new Response(new Uint8Array([1])),
       }), /does not match Meta's metadata/);
     } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
+
+  it("serves stored attachments only to the owning tenant", async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), "whatsapp-media-route-"));
+    const storageKey = randomUUID();
+    const attachmentId = "attachment-1";
+    await writeFile(path.join(directory, storageKey), Buffer.from("private-media"));
+    const lookups: Array<Record<string, unknown>> = [];
+    const prisma = {
+      messageAttachment: {
+        findFirst: async ({ where }: { where: Record<string, unknown> }) => {
+          lookups.push(where);
+          const message = where.message as { conversation: { account: { tenantId: string } } };
+          if (message.conversation.account.tenantId !== "tenant-owner") return null;
+          return { fileName: "private.txt", mimeType: "text/plain", storageKey };
+        },
+      },
+    } as unknown as PrismaClient;
+    const requireAuth: RequestHandler = (request, _response, next) => {
+      request.auth = {
+        tenantId: request.header("x-test-tenant") || "tenant-other",
+        userId: "user-1", sessionId: "session-1", email: "test@example.test",
+      };
+      next();
+    };
+    const app = express();
+    app.use(createWhatsAppMediaRouter(prisma, requireAuth));
+    const server: Server = createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("Test server did not bind to a TCP port");
+    try {
+      const baseUrl = `http://127.0.0.1:${address.port}/attachments/whatsapp/${attachmentId}`;
+      const denied = await fetch(baseUrl, { headers: { "x-test-tenant": "tenant-other" } });
+      assert.equal(denied.status, 404);
+      const allowed = await fetch(baseUrl, { headers: { "x-test-tenant": "tenant-owner" } });
+      assert.equal(allowed.status, 200);
+      assert.equal(await allowed.text(), "private-media");
+      assert.equal(allowed.headers.get("cache-control"), "private, no-store");
+      assert.equal(allowed.headers.get("x-content-type-options"), "nosniff");
+      assert.equal(lookups.length, 2);
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
       await rm(directory, { recursive: true, force: true });
     }
   });
