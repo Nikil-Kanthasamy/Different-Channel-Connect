@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { describe, it } from "node:test";
 import { verifyUnipileSignature } from "../src/channels/unipile-webhook.js";
+import { assertUnipileAccountIdentity } from "../src/channels/unipile-routes.js";
 
 describe("Unipile webhook signature", () => {
   it("verifies the raw-body HMAC signature", () => {
@@ -20,5 +21,15 @@ describe("Unipile webhook signature", () => {
     assert.equal(verifyUnipileSignature(Buffer.from(body.toString("utf8") + " "), "t=" + timestamp + ",v0=" + digest, secret), false);
     assert.equal(verifyUnipileSignature(body, "t=" + timestamp + ",v0=bad", secret), false);
     assert.equal(verifyUnipileSignature(body, "t=1,v0=" + digest, secret), false);
+  });
+});
+
+
+describe("Unipile callback account identity", () => {
+  it("accepts only the exact account ID requested from the provider", () => {
+    assert.doesNotThrow(() => assertUnipileAccountIdentity("account-123", "account-123"));
+    assert.throws(() => assertUnipileAccountIdentity("account-123", "account-456"));
+    assert.throws(() => assertUnipileAccountIdentity("account-123", ""));
+    assert.throws(() => assertUnipileAccountIdentity("", "account-123"));
   });
 });
