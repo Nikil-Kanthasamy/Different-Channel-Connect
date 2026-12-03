@@ -3,6 +3,7 @@ import { createHmac } from "node:crypto";
 import { describe, it } from "node:test";
 import {
   normalizeWhatsAppWebhook,
+  normalizeWhatsAppStatuses,
   sendWhatsAppText,
   verifyMetaWebhookChallenge,
   verifyMetaWebhookSignature,
@@ -63,4 +64,22 @@ describe("WhatsApp Cloud API primitives", () => {
     assert.equal(messages[0]?.senderName, "Alex");
     assert.equal(messages[0]?.text, "Hi there");
   });
+  it("normalizes delivery status updates including provider errors", () => {
+    const statuses = normalizeWhatsAppStatuses({
+      entry: [{ changes: [{ value: {
+        metadata: { phone_number_id: "phone-1" },
+        statuses: [{
+          id: "wamid.outbound", status: "failed", timestamp: "1796200000",
+          recipient_id: "15551234567",
+          errors: [{ code: 131026, title: "Message undeliverable" }],
+        }],
+      } }] }],
+    });
+    assert.equal(statuses.length, 1);
+    assert.equal(statuses[0]?.externalMessageId, "wamid.outbound");
+    assert.equal(statuses[0]?.status, "failed");
+    assert.equal(statuses[0]?.errorCode, "131026");
+    assert.equal(statuses[0]?.errorTitle, "Message undeliverable");
+  });
+
 });
