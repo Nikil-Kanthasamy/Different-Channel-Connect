@@ -69,7 +69,11 @@ export class WhatsAppCloudMessagingAdapter implements ProviderAdapter {
         },
       },
     });
-    const messages: NormalizedMessage[] = (conversation?.messages ?? []).map((message) => ({
+    const messages: NormalizedMessage[] = (conversation?.messages ?? []).map((message) => {
+      const metadata = message.metadata as {
+        media?: { url?: string; fileName?: string; mimeType?: string };
+      } | undefined;
+      return {
       externalMessageId: message.externalMessageId,
       externalThreadId: input.externalThreadId,
       direction: message.direction,
@@ -80,15 +84,23 @@ export class WhatsAppCloudMessagingAdapter implements ProviderAdapter {
       textBody: message.textBody ?? undefined,
       sentAt: message.sentAt ?? undefined,
       receivedAt: message.receivedAt ?? undefined,
-      attachments: message.attachments.map((attachment) => ({
-        fileName: attachment.fileName,
-        mimeType: attachment.mimeType ?? undefined,
-        byteSize: attachment.byteSize === null ? undefined : Number(attachment.byteSize),
-        providerFileId: attachment.providerFileId ?? undefined,
-        url: "/api/v1/attachments/whatsapp/" + attachment.id,
-      })),
+      attachments: [
+        ...message.attachments.map((attachment) => ({
+          fileName: attachment.fileName,
+          mimeType: attachment.mimeType ?? undefined,
+          byteSize: attachment.byteSize === null ? undefined : Number(attachment.byteSize),
+          providerFileId: attachment.providerFileId ?? undefined,
+          url: "/api/v1/attachments/whatsapp/" + attachment.id,
+        })),
+        ...(metadata?.media?.url ? [{
+          fileName: metadata.media.fileName ?? "whatsapp-media",
+          mimeType: metadata.media.mimeType,
+          url: metadata.media.url,
+        }] : []),
+      ],
       metadata: message.metadata as Record<string, unknown> | undefined,
-    }));
+    };
+    });
     return { items: messages };
   }
 
