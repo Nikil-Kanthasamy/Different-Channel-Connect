@@ -1,4 +1,6 @@
 import { Prisma, PrismaClient, Provider } from "@prisma/client";
+import { decodeEncryptionKey, decryptSecret } from "../security/token-crypto.js";
+import { downloadWhatsAppAttachment, removeWhatsAppAttachment, type WhatsAppMediaDescriptor } from "./whatsapp-media.js";
 
 type RecoveryOptions = {
   batchSize?: number;
@@ -41,6 +43,22 @@ export async function recoverUnprocessedWhatsAppWebhooks(
     try {
       const payload = asRecord(receipt.payload);
       if (!payload || !receipt.channelAccountId) throw new Error("Webhook receipt payload is invalid");
+      let downloaded: Awaited<ReturnType<typeof downloadWhatsAppAttachment>> | undefined;
+      if (receipt.eventType === "message.received" && typeof payload.attachment === "object" && payload.attachment !== null) {
+        const attachment = payload.attachment as Partial<WhatsAppMediaDescriptor>;
+        if (typeof attachment.mediaId !== "string" || typeof attachment.fileName !== "string") {
+          throw new Error("WhatsApp media receipt is incomplete");
+        }
+        const mediaAccount = await prisma.channelAccount.findFirst({
+          where: { id: receipt.channelAccountId, provider: Provider.WHATSAPP, status: "CONNECTED" },
+          select: { credential: { select: { accessTokenCipher: true } } },
+        });
+        const cipher = mediaAccount?.credential?.accessTokenCipher;
+        if (!cipher) throw new Error("WhatsApp access token is unavailable for media recovery");
+        const accessToken = decryptSecret(JSON.parse(Buffer.from(cipher).toString("utf8")), decodeEncryptionKey());
+        downloaded = await downloadWhatsAppAttachment(accessToken, attachment as WhatsAppMediaDescriptor);
+      }
+      try {
       await prisma.$transaction(async (tx) => {
         const account = await tx.channelAccount.findFirst({
           where: { id: receipt.channelAccountId!, provider: Provider.WHATSAPP, status: "CONNECTED" },
@@ -68,7 +86,7 @@ export async function recoverUnprocessedWhatsAppWebhooks(
             select: { id: true },
           });
           if (!existing) {
-            await tx.message.create({
+            const savedMessage = await tx.message.create({
               data: {
                 conversationId: conversation.id,
                 externalMessageId: messageId,
@@ -79,7 +97,21 @@ export async function recoverUnprocessedWhatsAppWebhooks(
                 receivedAt: timestamp,
                 metadata: { messageType: typeof payload.type === "string" ? payload.type : "unknown" },
               },
+              select: { id: true },
             });
+            if (downloaded && typeof payload.attachment === "object" && payload.attachment !== null) {
+              const descriptor = payload.attachment as Record<string, unknown>;
+              await tx.messageAttachment.create({
+                data: {
+                  messageId: savedMessage.id,
+                  fileName: downloaded.fileName,
+                  mimeType: downloaded.mimeType,
+                  byteSize: BigInt(downloaded.byteSize),
+                  providerFileId: typeof descriptor.mediaId === "string" ? descriptor.mediaId : null,
+                  storageKey: downloaded.storageKey,
+                },
+              });
+            }
             await tx.conversation.update({ where: { id: conversation.id }, data: { unreadCount: { increment: 1 } } });
           }
         } else if (receipt.eventType === "message.status") {
@@ -111,6 +143,10 @@ export async function recoverUnprocessedWhatsAppWebhooks(
         });
       });
       recovered += 1;
+      } catch (error) {
+        if (downloaded) await removeWhatsAppAttachment(downloaded.storageKey).catch(() => undefined);
+        throw error;
+      }
     } catch (error) {
       failed += 1;
       await prisma.providerEvent.updateMany({
