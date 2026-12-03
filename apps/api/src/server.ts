@@ -70,6 +70,8 @@ app.get("/api/v1/providers/readiness", (_request, response) => {
 });
 
 const authRateLimit = createAuthRateLimit();
+// Perform equivalent password-hash work for unknown emails to reduce enumeration timing signals.
+const DUMMY_PASSWORD_HASH = "scrypt$" + Buffer.alloc(16, 0x5a).toString("base64url") + "$" + Buffer.alloc(64).toString("base64url");
 
 const registerSchema = z.object({
   tenantName: z.string().trim().min(2).max(100),
@@ -126,7 +128,8 @@ app.post("/api/v1/auth/login", authRateLimit, async (request, response) => {
       where: { email: parsed.data.email },
       include: { tenant: true },
     });
-    if (!user || !(await verifyPassword(parsed.data.password, user.passwordHash))) {
+    const passwordValid = await verifyPassword(parsed.data.password, user?.passwordHash ?? DUMMY_PASSWORD_HASH);
+    if (!user || !passwordValid) {
       response.status(401).json({ error: "Invalid email or password" });
       return;
     }
