@@ -255,7 +255,7 @@ export async function handleUnipileWebhook(
         }
       } else if (eventType === "message.delete" || eventType === "email.delete") {
         const messageId = asString(payload.id);
-        const chatId = asString(payload.chat_id);
+        const chatId = asString(payload.chat_id) ?? (eventType === "email.delete" ? asString(payload.thread_id) : undefined);
         if (messageId && chatId) {
           const conversation = await tx.conversation.findUnique({
             where: { channelAccountId_externalThreadId: { channelAccountId: account.id, externalThreadId: chatId } },
