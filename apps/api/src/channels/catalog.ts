@@ -12,7 +12,7 @@ export interface ProviderDefinition {
   id: ProviderId;
   label: string;
   family: "messaging" | "email";
-  auth: "unipile_hosted" | "meta_cloud_api" | "google_oauth" | "microsoft_oauth" | "imap_smtp";
+  auth: "unipile_hosted" | "meta_cloud_api" | "telegram_bot_api" | "google_oauth" | "microsoft_oauth" | "imap_smtp";
   minimumAccountsPerAgent: number;
   capabilities: readonly Capability[];
 }
@@ -32,7 +32,7 @@ export const PROVIDERS: readonly ProviderDefinition[] = [
   { id: "whatsapp", label: "WhatsApp", family: "messaging", auth: "meta_cloud_api", minimumAccountsPerAgent: 4, capabilities: messagingCapabilities },
   { id: "instagram", label: "Instagram", family: "messaging", auth: "unipile_hosted", minimumAccountsPerAgent: 4, capabilities: messagingCapabilities },
   { id: "linkedin", label: "LinkedIn", family: "messaging", auth: "unipile_hosted", minimumAccountsPerAgent: 4, capabilities: messagingCapabilities },
-  { id: "telegram", label: "Telegram", family: "messaging", auth: "unipile_hosted", minimumAccountsPerAgent: 4, capabilities: messagingCapabilities },
+  { id: "telegram", label: "Telegram", family: "messaging", auth: "telegram_bot_api", minimumAccountsPerAgent: 4, capabilities: ["list_accounts", "list_conversations", "read_messages", "send_messages"] },
   { id: "gmail", label: "Gmail", family: "email", auth: "google_oauth", minimumAccountsPerAgent: 4, capabilities: emailCapabilities },
   { id: "outlook", label: "Outlook / Microsoft 365", family: "email", auth: "microsoft_oauth", minimumAccountsPerAgent: 4, capabilities: emailCapabilities },
   { id: "imap_smtp", label: "Other email (IMAP/SMTP)", family: "email", auth: "unipile_hosted", minimumAccountsPerAgent: 4, capabilities: emailCapabilities },
