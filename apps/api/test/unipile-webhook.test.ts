@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { describe, it } from "node:test";
-import { verifyUnipileSignature } from "../src/channels/unipile-webhook.js";
+import { resolveUnipileProvider, verifyUnipileSignature } from "../src/channels/unipile-webhook.js";
 import { assertUnipileAccountIdentity } from "../src/channels/unipile-routes.js";
 
 describe("Unipile webhook signature", () => {
@@ -31,5 +31,22 @@ describe("Unipile callback account identity", () => {
     assert.throws(() => assertUnipileAccountIdentity("account-123", "account-456"));
     assert.throws(() => assertUnipileAccountIdentity("account-123", ""));
     assert.throws(() => assertUnipileAccountIdentity("", "account-123"));
+  });
+});
+
+
+describe("Unipile provider mapping", () => {
+  it("maps only supported provider names to persisted provider values", () => {
+    assert.equal(resolveUnipileProvider("whatsapp"), "WHATSAPP");
+    assert.equal(resolveUnipileProvider("INSTAGRAM"), "INSTAGRAM");
+    assert.equal(resolveUnipileProvider("linkedin"), "LINKEDIN");
+    assert.equal(resolveUnipileProvider("telegram"), "TELEGRAM");
+    assert.equal(resolveUnipileProvider("imap"), "IMAP_SMTP");
+  });
+
+  it("rejects missing and unsupported providers instead of assigning a false provider namespace", () => {
+    assert.throws(() => resolveUnipileProvider(undefined), /Unsupported or missing/);
+    assert.throws(() => resolveUnipileProvider("unknown-provider"), /Unsupported or missing/);
+    assert.throws(() => resolveUnipileProvider("gmail"), /Unsupported or missing/);
   });
 });
