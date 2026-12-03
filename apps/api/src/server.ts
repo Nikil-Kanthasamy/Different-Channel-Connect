@@ -31,7 +31,7 @@ app.post("/api/v1/channels/webhook/unipile", express.raw({ type: "application/js
     response.status(200).json({ received: true, duplicate: result.duplicate });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Unipile webhook processing failed";
-    response.status(message.includes("signature") ? 401 : 503).json({ error: message });
+    response.status(message.includes("signature") ? 401 : error instanceof SyntaxError ? 400 : 503).json({ error: message });
   }
 });
 app.use(express.json({ limit: "1mb" }));
