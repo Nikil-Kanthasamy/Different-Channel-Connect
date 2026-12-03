@@ -146,7 +146,7 @@ describe("WhatsApp media handling", () => {
       next();
     };
     const app = express();
-    app.use(createWhatsAppMediaRouter(prisma, requireAuth));
+    app.use(createWhatsAppMediaRouter(prisma, requireAuth, directory));
     const server: Server = createServer(app);
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     const address = server.address();
