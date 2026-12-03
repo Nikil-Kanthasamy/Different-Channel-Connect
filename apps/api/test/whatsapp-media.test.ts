@@ -59,17 +59,22 @@ describe("WhatsApp media handling", () => {
   it("disables redirects for both authenticated Meta media requests", async () => {
     process.env.WHATSAPP_GRAPH_API_VERSION = "v99.0";
     const options: RequestInit[] = [];
-    await downloadWhatsAppAttachment("token", { mediaId: "media-1", fileName: "x.bin" }, {
-      directory: await mkdtemp(path.join(os.tmpdir(), "whatsapp-redirect-")),
-      fetcher: async (input, init) => {
-        options.push(init ?? {});
-        return String(input).includes("/media-1")
-          ? new Response(JSON.stringify({ url: "https://lookaside.fbsbx.com/file", file_size: 1 }))
-          : new Response(new Uint8Array([7]));
-      },
-    });
-    assert.equal(options.length, 2);
-    assert.ok(options.every((option) => option.redirect === "error"));
+    const directory = await mkdtemp(path.join(os.tmpdir(), "whatsapp-redirect-"));
+    try {
+      await downloadWhatsAppAttachment("token", { mediaId: "media-1", fileName: "x.bin" }, {
+        directory,
+        fetcher: async (input, init) => {
+          options.push(init ?? {});
+          return String(input).includes("/media-1")
+            ? new Response(JSON.stringify({ url: "https://lookaside.fbsbx.com/file", file_size: 1 }))
+            : new Response(new Uint8Array([7]));
+        },
+      });
+      assert.equal(options.length, 2);
+      assert.ok(options.every((option) => option.redirect === "error"));
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
   });
 
   it("rejects a media response whose streamed bytes exceed the limit", async () => {
