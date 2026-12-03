@@ -189,5 +189,3 @@ export function normalizeWhatsAppStatuses(payload: unknown): WhatsAppDeliverySta
   }
   return normalized;
 }
-
-}
