@@ -15,6 +15,7 @@ import { createUnipileRouter } from "./channels/unipile-routes.js";
 import { createMessagingRouter } from "./channels/messaging-routes.js";
 import { createSenderRuleRouter } from "./channels/sender-rule-routes.js";
 import { handleUnipileWebhook } from "./channels/unipile-webhook.js";
+import { startUnipileWebhookRecoveryWorker } from "./channels/unipile-webhook-recovery.js";
 import { createSessionToken, hashPassword, sessionAuth, verifyPasswordOrDummy } from "./security/auth.js";
 import { createAuthRateLimit, createRedisAuthRateLimit } from "./security/rate-limit.js";
 
@@ -256,8 +257,10 @@ app.use((error: unknown, _request: express.Request, response: express.Response, 
 const server = app.listen(port, () => {
   console.log("Different Channel Connect API listening on port " + port);
 });
+const stopWebhookRecovery = startUnipileWebhookRecoveryWorker(prisma);
 
 async function shutdown() {
+  stopWebhookRecovery();
   server.close();
   await prisma.$disconnect();
   if (redis) await redis.quit().catch(() => redis.disconnect());
