@@ -54,11 +54,11 @@ export function createWhatsAppWebhookRouter(prisma: PrismaClient): Router {
       }
       const eventId = [status.externalMessageId, status.status, status.timestamp.getTime()].join(":");
       try {
+        await prisma.providerEvent.create({ data: {
+          provider: Provider.WHATSAPP, externalEventId: eventId, channelAccountId: account.id,
+          eventType: "message.status", payload: status as unknown as Prisma.InputJsonValue,
+        } });
         await prisma.$transaction(async (tx) => {
-          await tx.providerEvent.create({ data: {
-            provider: Provider.WHATSAPP, externalEventId: eventId, channelAccountId: account.id,
-            eventType: "message.status", payload: status as unknown as Prisma.InputJsonValue,
-          } });
           const conversation = await tx.conversation.findUnique({
             where: { channelAccountId_externalThreadId: { channelAccountId: account.id, externalThreadId: status.recipient } },
             select: { id: true },
@@ -105,16 +105,16 @@ export function createWhatsAppWebhookRouter(prisma: PrismaClient): Router {
         return;
       }
       try {
+        await prisma.providerEvent.create({
+          data: {
+            provider: Provider.WHATSAPP,
+            externalEventId: message.externalMessageId,
+            channelAccountId: account.id,
+            eventType: "message.received",
+            payload: message as unknown as Prisma.InputJsonValue,
+          },
+        });
         await prisma.$transaction(async (tx) => {
-          await tx.providerEvent.create({
-            data: {
-              provider: Provider.WHATSAPP,
-              externalEventId: message.externalMessageId,
-              channelAccountId: account.id,
-              eventType: "message.received",
-              payload: message as unknown as Prisma.InputJsonValue,
-            },
-          });
           const conversation = await tx.conversation.upsert({
             where: {
               channelAccountId_externalThreadId: {
