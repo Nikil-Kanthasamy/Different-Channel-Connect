@@ -130,6 +130,7 @@ export function createTelegramMediaRouter(prisma: PrismaClient, requireAuth: Req
       response.setHeader("Content-Length", String(bytes.byteLength));
       response.setHeader("Content-Disposition", `attachment; filename="${safeFileName(attachment.fileName, "attachment").replace(/["\\\\]/g, "_")}"`);
       response.setHeader("X-Content-Type-Options", "nosniff");
+      response.setHeader("Cache-Control", "private, no-store");
       response.send(bytes);
     } catch {
       response.status(404).json({ error: "Attachment file is unavailable" });
