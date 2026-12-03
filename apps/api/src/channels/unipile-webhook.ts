@@ -101,6 +101,12 @@ export async function handleUnipileWebhook(
     });
   } catch (error) {
     if (!isDuplicateProviderEventError(error)) throw error;
+    const existingEvent = await prisma.providerEvent.findUnique({
+      where: { provider_externalEventId: { provider, externalEventId: eventId } },
+      select: { processedAt: true },
+    });
+    if (!existingEvent) throw error;
+    if (existingEvent.processedAt) return { duplicate: true };
   }
 
   try {
