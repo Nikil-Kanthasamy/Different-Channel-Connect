@@ -141,3 +141,72 @@ describe("Unipile webhook receipt recovery", () => {
     }
   });
 });
+
+
+describe("Unipile webhook recovery worker", () => {
+  it("does not query receipts when the webhook secret is unavailable", async () => {
+    const { recoverUnprocessedUnipileWebhooks } = await import("../src/channels/unipile-webhook-recovery.js");
+    const previousSecret = process.env.UNIPILE_WEBHOOK_SECRET;
+    delete process.env.UNIPILE_WEBHOOK_SECRET;
+    let queried = false;
+    const prisma = {
+      providerEvent: { findMany: async () => { queried = true; return []; } },
+    } as unknown as PrismaClient;
+    try {
+      assert.deepEqual(await recoverUnprocessedUnipileWebhooks(prisma), { examined: 0, recovered: 0, failed: 0 });
+      assert.equal(queried, false);
+    } finally {
+      if (previousSecret !== undefined) process.env.UNIPILE_WEBHOOK_SECRET = previousSecret;
+    }
+  });
+
+  it("replays an old durable receipt through the normal signed webhook handler", async () => {
+    const { recoverUnprocessedUnipileWebhooks } = await import("../src/channels/unipile-webhook-recovery.js");
+    const previousSecret = process.env.UNIPILE_WEBHOOK_SECRET;
+    process.env.UNIPILE_WEBHOOK_SECRET = "recovery-worker-secret";
+    const payload = {
+      id: "evt_recovery_without_account",
+      type: "system.notice",
+      account_provider: "whatsapp",
+    };
+    let processedAt: Date | null = null;
+    let queryArgs: Record<string, unknown> | undefined;
+    const prisma = {
+      providerEvent: {
+        findMany: async (args: Record<string, unknown>) => {
+          queryArgs = args;
+          return [{ payload }];
+        },
+        create: async () => { throw { code: "P2002", meta: { target: ["provider", "externalEventId"] } }; },
+        findUnique: async () => ({ processedAt }),
+        update: async (args: { data: { processedAt?: Date } }) => {
+          processedAt = args.data.processedAt ?? null;
+          return {};
+        },
+      },
+      $transaction: async (callback: (tx: unknown) => Promise<unknown>) => callback({
+        providerEvent: {
+          update: async (args: { data: { processedAt?: Date } }) => {
+            processedAt = args.data.processedAt ?? null;
+            return {};
+          },
+        },
+      }),
+    } as unknown as PrismaClient;
+    try {
+      const result = await recoverUnprocessedUnipileWebhooks(prisma, {
+        now: () => new Date("2026-12-03T00:00:00.000Z"),
+        minimumAgeMs: 1_000,
+      });
+      assert.deepEqual(result, { examined: 1, recovered: 1, failed: 0 });
+      assert.equal(processedAt instanceof Date, true);
+      assert.deepEqual(queryArgs?.where, {
+        processedAt: null,
+        receivedAt: { lt: new Date("2026-12-02T23:59:59.000Z") },
+      });
+    } finally {
+      if (previousSecret === undefined) delete process.env.UNIPILE_WEBHOOK_SECRET;
+      else process.env.UNIPILE_WEBHOOK_SECRET = previousSecret;
+    }
+  });
+});
