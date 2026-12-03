@@ -1,0 +1,96 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { createRedisAuthRateLimit, FixedWindowRateLimiter } from "../src/security/rate-limit.js";
+
+describe("FixedWindowRateLimiter", () => {
+  it("allows requests up to the limit and rejects the next request", () => {
+    const limiter = new FixedWindowRateLimiter(60_000, 2);
+    assert.equal(limiter.consume("client", 1_000).allowed, true);
+    assert.equal(limiter.consume("client", 2_000).remaining, 0);
+    const blocked = limiter.consume("client", 3_000);
+    assert.equal(blocked.allowed, false);
+    assert.equal(blocked.retryAfterSeconds, 58);
+  });
+
+  it("resets a bucket after the window expires", () => {
+    const limiter = new FixedWindowRateLimiter(1_000, 1);
+    assert.equal(limiter.consume("client", 1_000).allowed, true);
+    assert.equal(limiter.consume("client", 1_500).allowed, false);
+    assert.equal(limiter.consume("client", 2_000).allowed, true);
+  });
+
+  it("isolates different clients", () => {
+    const limiter = new FixedWindowRateLimiter(1_000, 1);
+    assert.equal(limiter.consume("one", 1_000).allowed, true);
+    assert.equal(limiter.consume("two", 1_000).allowed, true);
+  });
+
+  it("does not evict active buckets when the bounded key store is full", () => {
+    const limiter = new FixedWindowRateLimiter(60_000, 1, 2);
+    assert.equal(limiter.consume("one", 1_000).allowed, true);
+    assert.equal(limiter.consume("two", 1_000).allowed, true);
+
+    const unknown = limiter.consume("three", 1_001);
+    assert.equal(unknown.allowed, false);
+    assert.equal(unknown.retryAfterSeconds, 60);
+
+    // Existing clients retain their counters; a full store cannot reset quotas.
+    assert.equal(limiter.consume("one", 1_002).allowed, false);
+    assert.equal(limiter.consume("two", 1_002).allowed, false);
+
+    // A new client can enter once expired buckets have been pruned.
+    assert.equal(limiter.consume("three", 61_000).allowed, true);
+  });
+});
+
+
+describe("Redis-backed authentication rate limiting", () => {
+  it("shares counters across middleware instances using the same Redis backend", async () => {
+    const counts = new Map<string, number>();
+    const redis = {
+      async eval(_script: string, _keys: number, key: string, windowMs: number) {
+        const count = (counts.get(key) ?? 0) + 1;
+        counts.set(key, count);
+        return [count, windowMs];
+      },
+    };
+    const first = createRedisAuthRateLimit(redis, { maxRequests: 2, windowMs: 60_000 });
+    const second = createRedisAuthRateLimit(redis, { maxRequests: 2, windowMs: 60_000 });
+    const invoke = async (middleware: typeof first) => {
+      let status = 200;
+      let body: unknown;
+      let nextCalled = false;
+      const headers = new Map<string, string>();
+      const request = { socket: { remoteAddress: "198.51.100.7" } } as never;
+      const response = {
+        setHeader: (name: string, value: string) => headers.set(name, value),
+        status: (value: number) => { status = value; return response; },
+        json: (value: unknown) => { body = value; return response; },
+      } as never;
+      await middleware(request, response, (() => { nextCalled = true; }) as never);
+      return { status, body, nextCalled, headers };
+    };
+    assert.equal((await invoke(first)).nextCalled, true);
+    assert.equal((await invoke(second)).nextCalled, true);
+    const blocked = await invoke(first);
+    assert.equal(blocked.status, 429);
+    assert.equal(blocked.nextCalled, false);
+    assert.equal(blocked.headers.get("RateLimit-Remaining"), "0");
+  });
+
+  it("fails closed when the shared Redis service is unavailable", async () => {
+    const middleware = createRedisAuthRateLimit({
+      async eval() { throw new Error("Redis unavailable"); },
+    });
+    let status = 200;
+    let nextCalled = false;
+    const response = {
+      setHeader() {},
+      status(value: number) { status = value; return response; },
+      json() { return response; },
+    } as never;
+    await middleware({ socket: { remoteAddress: "198.51.100.8" } } as never, response, (() => { nextCalled = true; }) as never);
+    assert.equal(status, 503);
+    assert.equal(nextCalled, false);
+  });
+});

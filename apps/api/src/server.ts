@@ -1,0 +1,291 @@
+import "dotenv/config";
+import "express-async-errors";
+import cors from "cors";
+import express from "express";
+import helmet from "helmet";
+import { Redis } from "ioredis";
+import { PrismaClient, Provider } from "@prisma/client";
+import { z } from "zod";
+import { PROVIDERS } from "./channels/catalog.js";
+import { evaluateAccountCapacity } from "./channels/capacity.js";
+import { emailOAuthReadiness } from "./email/oauth-config.js";
+import { createEmailOAuthRouter } from "./email/oauth-routes.js";
+import { createEmailInboxRouter } from "./email/inbox-routes.js";
+import { createUnipileRouter } from "./channels/unipile-routes.js";
+import { createMessagingRouter } from "./channels/messaging-routes.js";
+import { createWhatsAppRouter } from "./channels/whatsapp-routes.js";
+import { createTelegramRouter } from "./channels/telegram-routes.js";
+import { createTelegramWebhookRouter, startTelegramWebhookRecoveryWorker } from "./channels/telegram-webhook.js";
+import { createTelegramMediaRouter } from "./channels/telegram-media.js";
+import { createWhatsAppWebhookRouter } from "./channels/whatsapp-webhook-routes.js";
+import { startWhatsAppWebhookRecoveryWorker } from "./channels/whatsapp-webhook-recovery.js";
+import { createLegacyMessagingAdapterRegistry } from "./channels/messaging-registry.js";
+import { createSenderRuleRouter } from "./channels/sender-rule-routes.js";
+import { handleUnipileWebhook } from "./channels/unipile-webhook.js";
+import { startUnipileWebhookRecoveryWorker } from "./channels/unipile-webhook-recovery.js";
+import { createSessionToken, hashPassword, sessionAuth, verifyPasswordOrDummy } from "./security/auth.js";
+import { createAuthRateLimit, createRedisAuthRateLimit } from "./security/rate-limit.js";
+
+const app = express();
+const prisma = new PrismaClient();
+const port = Number(process.env.PORT ?? 4101);
+
+app.use(helmet());
+app.use(cors({ origin: process.env.WEB_ORIGIN?.split(",") ?? false }));
+app.post("/api/v1/channels/webhook/unipile", express.raw({ type: "application/json", limit: "2mb" }), async (request, response) => {
+  try {
+    const rawBody = Buffer.isBuffer(request.body) ? request.body : Buffer.from([]);
+    const result = await handleUnipileWebhook(prisma, rawBody, request.header("unipile-signature"));
+    response.status(200).json({ received: true, duplicate: result.duplicate });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Unipile webhook processing failed";
+    response.status(message.includes("signature") ? 401 : error instanceof SyntaxError ? 400 : 503).json({ error: message });
+  }
+});
+app.use("/api/v1", createWhatsAppWebhookRouter(prisma));
+app.use("/api/v1", createTelegramWebhookRouter(prisma));
+app.use(express.json({ limit: "1mb" }));
+
+app.get("/health", async (_request, response) => {
+  try {
+    await prisma.$queryRawUnsafe("SELECT 1");
+    response.json({ status: "ok", database: "connected", service: "different-channel-connect-api" });
+  } catch {
+    response.status(503).json({ status: "degraded", database: "unavailable" });
+  }
+});
+
+app.get("/api/v1/providers", (_request, response) => {
+  response.json({
+    providers: PROVIDERS,
+    defaultMaxAccountsPerProviderPerAgent: Number(process.env.MAX_ACCOUNTS_PER_PROVIDER_PER_AGENT) || 10,
+  });
+});
+
+app.get("/api/v1/providers/readiness", (_request, response) => {
+  const email = emailOAuthReadiness();
+  const publicCallbackBase = process.env.UNIPILE_WEBHOOK_BASE_URL || process.env.API_BASE_URL || "";
+  const unipile = Boolean(
+    process.env.UNIPILE_DSN &&
+    process.env.UNIPILE_ACCESS_TOKEN &&
+    process.env.UNIPILE_WEBHOOK_SECRET &&
+    publicCallbackBase.startsWith("https://")
+  );
+  const telegram = Boolean(process.env.TOKEN_ENCRYPTION_KEY && process.env.API_BASE_URL?.startsWith("https://"));
+  const whatsapp = Boolean(
+    process.env.WHATSAPP_GRAPH_API_VERSION &&
+    process.env.META_APP_SECRET &&
+    process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN
+  );
+  response.json({
+    providers: {
+      whatsapp, instagram: unipile, linkedin: unipile, telegram,
+      gmail: email.gmail, outlook: email.outlook, imap_smtp: unipile,
+    },
+    note: "Readiness indicates configuration presence only; it does not verify credentials or provider connectivity.",
+  });
+});
+
+const redis = process.env.REDIS_URL
+  ? new Redis(process.env.REDIS_URL, { lazyConnect: true, maxRetriesPerRequest: 1, enableOfflineQueue: false })
+  : undefined;
+const authRateLimit = redis ? createRedisAuthRateLimit(redis) : createAuthRateLimit();
+
+const registerSchema = z.object({
+  tenantName: z.string().trim().min(2).max(100),
+  email: z.string().trim().email().max(254).transform((value) => value.toLowerCase()),
+  password: z.string().min(12).max(256),
+});
+app.post("/api/v1/auth/register", authRateLimit, async (request, response) => {
+  const parsed = registerSchema.safeParse(request.body);
+  if (!parsed.success) {
+    response.status(400).json({ error: "Invalid registration details", details: parsed.error.flatten() });
+    return;
+  }
+  try {
+    const passwordHash = await hashPassword(parsed.data.password);
+    const sessionToken = createSessionToken();
+    const created = await prisma.$transaction(async (tx) => {
+      const tenant = await tx.tenant.create({ data: { name: parsed.data.tenantName } });
+      const user = await tx.user.create({
+        data: { tenantId: tenant.id, email: parsed.data.email, passwordHash },
+      });
+      await tx.agent.create({ data: { tenantId: tenant.id, name: "Default agent" } });
+      const session = await tx.session.create({
+        data: { userId: user.id, tokenHash: sessionToken.tokenHash, expiresAt: sessionToken.expiresAt },
+      });
+      return { tenant, user, session };
+    });
+    response.status(201).json({
+      token: sessionToken.token,
+      expiresAt: created.session.expiresAt,
+      user: { id: created.user.id, email: created.user.email },
+      tenant: { id: created.tenant.id, name: created.tenant.name },
+    });
+  } catch (error) {
+    if (typeof error === "object" && error !== null && "code" in error && error.code === "P2002") {
+      response.status(409).json({ error: "An account with this email already exists" });
+      return;
+    }
+    response.status(500).json({ error: "Could not create account" });
+  }
+});
+
+const loginSchema = z.object({
+  email: z.string().trim().email().max(254).transform((value) => value.toLowerCase()),
+  password: z.string().min(1).max(256),
+});
+app.post("/api/v1/auth/login", authRateLimit, async (request, response) => {
+  const parsed = loginSchema.safeParse(request.body);
+  if (!parsed.success) {
+    response.status(400).json({ error: "Invalid login details" });
+    return;
+  }
+  try {
+    const user = await prisma.user.findUnique({
+      where: { email: parsed.data.email },
+      include: { tenant: true },
+    });
+    const passwordValid = await verifyPasswordOrDummy(parsed.data.password, user?.passwordHash);
+    if (!user || !passwordValid) {
+      response.status(401).json({ error: "Invalid email or password" });
+      return;
+    }
+    const sessionToken = createSessionToken();
+    const session = await prisma.session.create({
+      data: { userId: user.id, tokenHash: sessionToken.tokenHash, expiresAt: sessionToken.expiresAt },
+    });
+    response.json({
+      token: sessionToken.token,
+      expiresAt: session.expiresAt,
+      user: { id: user.id, email: user.email },
+      tenant: { id: user.tenant.id, name: user.tenant.name },
+    });
+  } catch {
+    response.status(503).json({ error: "Authentication service unavailable" });
+  }
+});
+
+const requireAuth = sessionAuth(prisma);
+app.use("/api/v1", createTelegramMediaRouter(prisma, requireAuth));
+app.use("/api/v1", createUnipileRouter(prisma, requireAuth));
+app.use("/api/v1", createWhatsAppRouter(prisma, requireAuth));
+app.use("/api/v1", createTelegramRouter(prisma, requireAuth));
+app.use("/api/v1", createMessagingRouter(prisma, requireAuth, createLegacyMessagingAdapterRegistry(prisma)));
+app.use("/api/v1", createSenderRuleRouter(prisma, requireAuth));
+app.use("/api/v1", createEmailOAuthRouter(prisma, requireAuth));
+app.use("/api/v1", createEmailInboxRouter(prisma, requireAuth));
+app.get("/api/v1/auth/me", requireAuth, async (request, response) => {
+  response.json({ user: { id: request.auth!.userId, email: request.auth!.email }, tenantId: request.auth!.tenantId });
+});
+app.post("/api/v1/auth/logout", requireAuth, async (request, response) => {
+  await prisma.session.deleteMany({ where: { id: request.auth!.sessionId, userId: request.auth!.userId } });
+  response.status(204).end();
+});
+
+app.get("/api/v1/agents", requireAuth, async (request, response) => {
+  const agents = await prisma.agent.findMany({
+    where: { tenantId: request.auth!.tenantId },
+    select: { id: true, name: true, createdAt: true },
+    orderBy: { createdAt: "asc" },
+  });
+  response.json({ agents });
+});
+
+app.post("/api/v1/agents", requireAuth, async (request, response) => {
+  const parsed = z.object({ name: z.string().trim().min(2).max(100) }).safeParse(request.body);
+  if (!parsed.success) {
+    response.status(400).json({ error: "Agent name must be between 2 and 100 characters" });
+    return;
+  }
+  const agent = await prisma.agent.create({
+    data: { tenantId: request.auth!.tenantId, name: parsed.data.name },
+    select: { id: true, name: true, createdAt: true },
+  });
+  response.status(201).json({ agent });
+});
+
+app.get("/api/v1/agents/:agentId/accounts", requireAuth, async (request, response) => {
+  const agent = await prisma.agent.findFirst({
+    where: { id: request.params.agentId, tenantId: request.auth!.tenantId },
+    select: { id: true },
+  });
+  if (!agent) {
+    response.status(404).json({ error: "Agent not found" });
+    return;
+  }
+  const accounts = await prisma.channelAccount.findMany({
+    where: { agentId: agent.id, tenantId: request.auth!.tenantId },
+    select: {
+      id: true, provider: true, externalAccountId: true, displayName: true,
+      emailAddress: true, status: true, connectedAt: true, lastSyncAt: true,
+    },
+    orderBy: { createdAt: "desc" },
+  });
+  response.json({ accounts });
+});
+
+const capacitySchema = z.object({
+  agentId: z.string().min(1),
+  providerId: z.string(),
+  requestedCount: z.number().int().positive().max(20).default(1),
+});
+app.post("/api/v1/providers/account-capacity/check", requireAuth, async (request, response) => {
+  const parsed = capacitySchema.safeParse(request.body);
+  if (!parsed.success) {
+    response.status(400).json({ error: "Invalid request", details: parsed.error.flatten() });
+    return;
+  }
+  const agent = await prisma.agent.findFirst({
+    where: { id: parsed.data.agentId, tenantId: request.auth!.tenantId },
+    select: { id: true },
+  });
+  if (!agent) {
+    response.status(404).json({ error: "Agent not found" });
+    return;
+  }
+  const provider = PROVIDERS.find((item) => item.id === parsed.data.providerId);
+  if (!provider) {
+    response.status(404).json({ error: "Unknown provider" });
+    return;
+  }
+  const providerEnum = parsed.data.providerId.toUpperCase() as Provider;
+  const currentCount = await prisma.channelAccount.count({
+    where: { agentId: agent.id, tenantId: request.auth!.tenantId, provider: providerEnum, status: { not: "DISCONNECTED" } },
+  });
+  const maximum = Number(process.env.MAX_ACCOUNTS_PER_PROVIDER_PER_AGENT) || 10;
+  const decision = evaluateAccountCapacity({
+    providerId: parsed.data.providerId,
+    currentCount,
+    requestedCount: parsed.data.requestedCount,
+    configuredMaximum: maximum,
+  });
+  response.json(decision);
+});
+
+app.use((error: unknown, _request: express.Request, response: express.Response, next: express.NextFunction) => {
+  if (response.headersSent) {
+    next(error);
+    return;
+  }
+  console.error("Unhandled API error", error);
+  response.status(500).json({ error: "Internal server error" });
+});
+
+const server = app.listen(port, () => {
+  console.log("Different Channel Connect API listening on port " + port);
+});
+const stopWebhookRecovery = startUnipileWebhookRecoveryWorker(prisma);
+const stopWhatsAppWebhookRecovery = startWhatsAppWebhookRecoveryWorker(prisma);
+const stopTelegramWebhookRecovery = startTelegramWebhookRecoveryWorker(prisma);
+
+async function shutdown() {
+  stopWebhookRecovery();
+  stopWhatsAppWebhookRecovery();
+  stopTelegramWebhookRecovery();
+  server.close();
+  await prisma.$disconnect();
+  if (redis) await redis.quit().catch(() => redis.disconnect());
+}
+process.on("SIGINT", () => void shutdown());
+process.on("SIGTERM", () => void shutdown());

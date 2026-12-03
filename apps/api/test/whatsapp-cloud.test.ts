@@ -1,0 +1,85 @@
+import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
+import { describe, it } from "node:test";
+import {
+  normalizeWhatsAppWebhook,
+  normalizeWhatsAppStatuses,
+  sendWhatsAppText,
+  verifyMetaWebhookChallenge,
+  verifyMetaWebhookSignature,
+} from "../src/channels/whatsapp-cloud.js";
+
+describe("WhatsApp Cloud API primitives", () => {
+  it("sends a text message using Meta's Graph API and returns the provider message ID", async () => {
+    let requestBody: Record<string, unknown> = {};
+    const result = await sendWhatsAppText({
+      phoneNumberId: "123456789",
+      accessToken: "test-token",
+      recipient: "+15551234567",
+      text: "Hello",
+      graphApiVersion: "v23.0",
+    }, async (url, init) => {
+      assert.equal(String(url), "https://graph.facebook.com/v23.0/123456789/messages");
+      assert.equal(new Headers(init?.headers).get("Authorization"), "Bearer test-token");
+      requestBody = JSON.parse(String(init?.body));
+      return new Response(JSON.stringify({ messages: [{ id: "wamid.test" }] }), { status: 200 });
+    });
+    assert.equal(requestBody.messaging_product, "whatsapp");
+    assert.equal(requestBody.to, "15551234567");
+    assert.equal(result.externalMessageId, "wamid.test");
+  });
+
+  it("rejects invalid recipients before making a request", async () => {
+    await assert.rejects(() => sendWhatsAppText({
+      phoneNumberId: "123", accessToken: "token", recipient: "not-a-number",
+      text: "Hello", graphApiVersion: "v23.0",
+    }, async () => { throw new Error("fetch must not run"); }), /international format/);
+  });
+
+  it("validates Meta webhook verification challenges", () => {
+    assert.equal(verifyMetaWebhookChallenge("subscribe", "verify-secret", "challenge-1", "verify-secret"), "challenge-1");
+    assert.equal(verifyMetaWebhookChallenge("subscribe", "wrong", "challenge-1", "verify-secret"), undefined);
+  });
+
+  it("verifies the raw-body HMAC signature", () => {
+    const body = Buffer.from('{"object":"whatsapp_business_account"}');
+    const signature = "sha256=" + createHmac("sha256", "app-secret").update(body).digest("hex");
+    assert.equal(verifyMetaWebhookSignature(body, signature, "app-secret"), true);
+    assert.equal(verifyMetaWebhookSignature(body, signature, "wrong-secret"), false);
+  });
+
+  it("normalizes inbound WhatsApp text messages from webhook payloads", () => {
+    const messages = normalizeWhatsAppWebhook({
+      entry: [{ changes: [{ value: {
+        metadata: { phone_number_id: "phone-1" },
+        contacts: [{ wa_id: "15551234567", profile: { name: "Alex" } }],
+        messages: [{
+          id: "wamid.inbound", from: "15551234567", timestamp: "1796200000",
+          type: "text", text: { body: "Hi there" },
+        }],
+      } }] }],
+    });
+    assert.equal(messages.length, 1);
+    assert.equal(messages[0]?.phoneNumberId, "phone-1");
+    assert.equal(messages[0]?.senderName, "Alex");
+    assert.equal(messages[0]?.text, "Hi there");
+  });
+  it("normalizes delivery status updates including provider errors", () => {
+    const statuses = normalizeWhatsAppStatuses({
+      entry: [{ changes: [{ value: {
+        metadata: { phone_number_id: "phone-1" },
+        statuses: [{
+          id: "wamid.outbound", status: "failed", timestamp: "1796200000",
+          recipient_id: "15551234567",
+          errors: [{ code: 131026, title: "Message undeliverable" }],
+        }],
+      } }] }],
+    });
+    assert.equal(statuses.length, 1);
+    assert.equal(statuses[0]?.externalMessageId, "wamid.outbound");
+    assert.equal(statuses[0]?.status, "failed");
+    assert.equal(statuses[0]?.errorCode, "131026");
+    assert.equal(statuses[0]?.errorTitle, "Message undeliverable");
+  });
+
+});

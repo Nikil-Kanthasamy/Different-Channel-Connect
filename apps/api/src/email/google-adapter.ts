@@ -1,0 +1,202 @@
+import type { ConnectedAccount } from "../channels/adapter.js";
+import type {
+  EmailAddress,
+  EmailComposeInput,
+  EmailFolder,
+  EmailProviderAdapter,
+  EmailThread,
+} from "./types.js";
+
+type GmailHeader = { name?: string; value?: string };
+type GmailMessage = {
+  id: string;
+  threadId: string;
+  internalDate?: string;
+  snippet?: string;
+  labelIds?: string[];
+  payload?: {
+    headers?: GmailHeader[];
+    mimeType?: string;
+    body?: { data?: string };
+    parts?: GmailMessage["payload"][];
+  };
+};
+type GmailThread = { id: string; messages?: GmailMessage[] };
+
+function decodeBase64Url(value: string): string {
+  const normalized = value.replace(/-/g, "+").replace(/_/g, "/");
+  return Buffer.from(normalized, "base64").toString("utf8");
+}
+function encodeBase64Url(value: string): string {
+  return Buffer.from(value, "utf8").toString("base64")
+    .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+}
+function header(message: GmailMessage, name: string): string | undefined {
+  return message.payload?.headers?.find((h) => h.name?.toLowerCase() === name.toLowerCase())?.value;
+}
+function parseAddressList(value = ""): EmailAddress[] {
+  return value.split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/).map((part) => {
+    const match = part.trim().match(/^(.*?)\s*<([^<>]+)>$/);
+    return match
+      ? { name: match[1]!.replace(/^"|"$/g, ""), address: match[2]!.trim() }
+      : { address: part.trim() };
+  }).filter((item) => item.address.length > 0);
+}
+function findBody(payload: GmailMessage["payload"], mime: string): string | undefined {
+  if (!payload) return undefined;
+  if (payload.mimeType === mime && payload.body?.data) return decodeBase64Url(payload.body.data);
+  for (const part of payload.parts ?? []) {
+    const found = findBody(part, mime);
+    if (found) return found;
+  }
+  return undefined;
+}
+function toNormalized(message: GmailMessage, ownerAddress?: string) {
+  const sender = parseAddressList(header(message, "From"))[0];
+  const outbound = Boolean(ownerAddress && sender?.address.toLowerCase() === ownerAddress.toLowerCase());
+  const timestamp = message.internalDate ? new Date(Number(message.internalDate)) : undefined;
+  return {
+    externalMessageId: message.id,
+    externalThreadId: message.threadId,
+    direction: outbound ? "OUTBOUND" as const : "INBOUND" as const,
+    sender: sender ? { externalId: sender.address, address: sender.address, displayName: sender.name } : undefined,
+    subject: header(message, "Subject"),
+    textBody: findBody(message.payload, "text/plain") ?? message.snippet ?? "",
+    htmlBody: findBody(message.payload, "text/html"),
+    sentAt: outbound ? timestamp : undefined,
+    receivedAt: outbound ? undefined : timestamp,
+    metadata: { labels: message.labelIds ?? [] },
+  };
+}
+
+export class GmailAdapter implements EmailProviderAdapter {
+  constructor(
+    private readonly accessToken: (account: ConnectedAccount) => Promise<string>,
+    private readonly fetcher: typeof fetch = fetch,
+  ) {}
+
+  private async request<T>(account: ConnectedAccount, path: string, init: RequestInit = {}): Promise<T> {
+    const token = await this.accessToken(account);
+    const response = await this.fetcher("https://gmail.googleapis.com/gmail/v1/users/me" + path, {
+      ...init,
+      headers: {
+        Authorization: "Bearer " + token,
+        "Content-Type": "application/json",
+        ...init.headers,
+      },
+    });
+    if (!response.ok) {
+      const detail = await response.text();
+      throw new Error("Gmail API " + response.status + ": " + detail.slice(0, 500));
+    }
+    if (response.status === 204) return undefined as T;
+    return await response.json() as T;
+  }
+
+  async listFolders(account: ConnectedAccount): Promise<EmailFolder[]> {
+    const data = await this.request<{ labels?: Array<{ id: string; name: string; messagesUnread?: number; messagesTotal?: number }> }>(account, "/labels");
+    return (data.labels ?? []).map((label) => ({
+      id: label.id,
+      name: label.name,
+      unreadCount: label.messagesUnread,
+      totalCount: label.messagesTotal,
+    }));
+  }
+
+  async listThreads(input: { account: ConnectedAccount; folderId?: string; query?: string; cursor?: string; limit: number }) {
+    const params = new URLSearchParams({ maxResults: String(Math.min(Math.max(input.limit, 1), 100)) });
+    if (input.folderId) params.set("labelIds", input.folderId);
+    if (input.query) params.set("q", input.query);
+    if (input.cursor) params.set("pageToken", input.cursor);
+    const data = await this.request<{ threads?: Array<{ id: string }>; nextPageToken?: string }>(input.account, "/threads?" + params);
+    const items: EmailThread[] = await Promise.all((data.threads ?? []).map(async (thread) => {
+      const full = await this.request<GmailThread>(input.account, "/threads/" + encodeURIComponent(thread.id) + "?format=metadata&metadataHeaders=Subject&metadataHeaders=From&metadataHeaders=Date");
+      const first = full.messages?.[0];
+      const last = full.messages?.at(-1);
+      return {
+        externalThreadId: thread.id,
+        subject: first ? header(first, "Subject") : undefined,
+        participants: first ? parseAddressList(header(first, "From")) : [],
+        lastMessageAt: last?.internalDate ? new Date(Number(last.internalDate)) : undefined,
+      };
+    }));
+    return { items, nextCursor: data.nextPageToken };
+  }
+
+  async listThreadMessages(input: { account: ConnectedAccount; threadId: string; cursor?: string; limit: number }) {
+    const thread = await this.request<GmailThread>(input.account, "/threads/" + encodeURIComponent(input.threadId) + "?format=full");
+    const items = (thread.messages ?? []).slice(-Math.min(Math.max(input.limit, 1), 100)).map((message) => toNormalized(message, input.account.address));
+    return { items };
+  }
+
+  async sendEmail(input: EmailComposeInput) {
+    const recipients = (label: string, list: EmailAddress[] = []) =>
+      list.length ? label + ": " + list.map((x) => x.name ? '"' + x.name + '" <' + x.address + ">" : x.address).join(", ") + "\r\n" : "";
+    const headers =
+      recipients("To", input.to) +
+      recipients("Cc", input.cc) +
+      recipients("Bcc", input.bcc) +
+      "Subject: " + input.subject.replace(/[\r\n]/g, " ") + "\r\n" +
+      (input.inReplyToHeader ? "In-Reply-To: " + input.inReplyToHeader.replace(/[\r\n]/g, "") + "\r\n" : "") +
+      (input.referencesHeader ? "References: " + input.referencesHeader.replace(/[\r\n]/g, "") + "\r\n" : "") +
+      "MIME-Version: 1.0\r\n" +
+      "Content-Type: text/plain; charset=UTF-8\r\n" +
+      "Content-Transfer-Encoding: 8bit\r\n\r\n";
+    const raw = headers + (input.textBody ?? input.htmlBody ?? "");
+    const result = await this.request<{ id: string; threadId: string }>(input.account, "/messages/send", {
+      method: "POST",
+      body: JSON.stringify({ raw: encodeBase64Url(raw), threadId: input.threadId }),
+    });
+    return { externalMessageId: result.id, threadId: result.threadId };
+  }
+
+  async reply(input: EmailComposeInput & { inReplyTo: string }) {
+    const original = await this.request<GmailMessage>(input.account, "/messages/" + encodeURIComponent(input.inReplyTo) + "?format=metadata&metadataHeaders=Message-ID&metadataHeaders=References&metadataHeaders=Subject");
+    const messageId = header(original, "Message-ID");
+    const priorReferences = header(original, "References");
+    const referencesHeader = [priorReferences, messageId].filter(Boolean).join(" ");
+    const originalSubject = header(original, "Subject") ?? "";
+    return this.sendEmail({
+      ...input,
+      subject: input.subject || (originalSubject.startsWith("Re:") ? originalSubject : "Re: " + originalSubject),
+      threadId: input.threadId ?? original.threadId,
+      inReplyToHeader: messageId,
+      referencesHeader: referencesHeader || undefined,
+    });
+  }
+  async replyAll(input: EmailComposeInput & { inReplyTo: string }) {
+    return this.reply(input);
+  }
+  async forward(input: EmailComposeInput & { forwardedMessageId: string }) {
+    const original = await this.request<GmailMessage>(input.account, "/messages/" + encodeURIComponent(input.forwardedMessageId) + "?format=full");
+    const originalSubject = header(original, "Subject") ?? "";
+    const forwardedBody = [
+      input.textBody ?? "",
+      "",
+      "---------- Forwarded message ----------",
+      "From: " + (header(original, "From") ?? ""),
+      "Subject: " + originalSubject,
+      "",
+      findBody(original.payload, "text/plain") ?? original.snippet ?? "",
+    ].join("\n");
+    return this.sendEmail({
+      ...input,
+      subject: input.subject || (originalSubject.startsWith("Fwd:") ? originalSubject : "Fwd: " + originalSubject),
+      textBody: forwardedBody,
+    });
+  }
+
+  async markRead(input: { account: ConnectedAccount; messageIds: string[]; read: boolean }) {
+    await Promise.all(input.messageIds.map((id) => this.request(input.account, "/messages/" + encodeURIComponent(id) + "/modify", {
+      method: "POST",
+      body: JSON.stringify(input.read ? { removeLabelIds: ["UNREAD"] } : { addLabelIds: ["UNREAD"] }),
+    })));
+  }
+
+  async archive(input: { account: ConnectedAccount; threadIds: string[] }) {
+    await Promise.all(input.threadIds.map((id) => this.request(input.account, "/threads/" + encodeURIComponent(id) + "/modify", {
+      method: "POST",
+      body: JSON.stringify({ removeLabelIds: ["INBOX"] }),
+    })));
+  }
+}

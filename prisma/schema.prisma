@@ -1,0 +1,258 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Provider {
+  WHATSAPP
+  INSTAGRAM
+  LINKEDIN
+  TELEGRAM
+  GMAIL
+  OUTLOOK
+  IMAP_SMTP
+}
+enum AccountStatus {
+  PENDING
+  CONNECTED
+  RECONNECT_REQUIRED
+  ERROR
+  DISCONNECTED
+}
+enum MessageDirection {
+  INBOUND
+  OUTBOUND
+}
+enum SenderRuleMode {
+  OFF
+  ALLOWLIST
+  BLOCKLIST
+}
+
+model Tenant {
+  id              String           @id @default(cuid())
+  name            String
+  createdAt       DateTime         @default(now())
+  users           User[]
+  agents          Agent[]
+  channelAccounts ChannelAccount[]
+}
+
+model User {
+  id           String    @id @default(cuid())
+  tenantId     String
+  email        String   @unique
+  passwordHash String
+  createdAt    DateTime  @default(now())
+  tenant       Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  sessions     Session[]
+  @@index([tenantId])
+}
+
+model Session {
+  id        String   @id @default(cuid())
+  userId    String
+  tokenHash String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@index([userId, expiresAt])
+}
+
+model Agent {
+  id        String           @id @default(cuid())
+  tenantId  String
+  name      String
+  createdAt DateTime         @default(now())
+  tenant    Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  accounts       ChannelAccount[]
+  oauthAttempts  OAuthAttempt[]
+  unipileAttempts UnipileConnectionAttempt[]
+  @@unique([id, tenantId])
+  @@index([tenantId])
+}
+
+model OAuthAttempt {
+  id                 String   @id @default(cuid())
+  tenantId           String
+  agentId            String
+  provider           Provider
+  stateHash          String   @unique
+  codeVerifierCipher Bytes
+  expiresAt          DateTime
+  usedAt             DateTime?
+  createdAt          DateTime @default(now())
+  agent              Agent    @relation(fields: [agentId, tenantId], references: [id, tenantId], onDelete: Cascade)
+  @@index([agentId, expiresAt])
+}
+
+model UnipileConnectionAttempt {
+  id               String   @id @default(cuid())
+  tenantId         String
+  agentId          String
+  provider         Provider
+  callbackTokenHash String  @unique
+  expiresAt        DateTime
+  usedAt           DateTime?
+  createdAt        DateTime @default(now())
+  agent            Agent    @relation(fields: [agentId, tenantId], references: [id, tenantId], onDelete: Cascade)
+  @@index([agentId, expiresAt])
+}
+
+model ChannelAccount {
+  id                String        @id @default(cuid())
+  tenantId          String
+  agentId           String
+  provider          Provider
+  externalAccountId String
+  displayName       String?
+  emailAddress      String?
+  status            AccountStatus @default(PENDING)
+  capabilities      Json?
+  metadata          Json?
+  connectedAt       DateTime?
+  lastSyncAt        DateTime?
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+  tenant            Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  agent             Agent         @relation(fields: [agentId, tenantId], references: [id, tenantId], onDelete: Cascade)
+  credential        EncryptedCredential?
+  conversations     Conversation[]
+  senderRules       SenderRule[]
+  syncCursor        SyncCursor?
+  outboundDeliveries OutboundDelivery[]
+  @@unique([id, tenantId, agentId])
+  @@unique([provider, externalAccountId])
+  @@index([tenantId, agentId, provider])
+  @@index([agentId, status])
+}
+
+model EncryptedCredential {
+  id                 String         @id @default(cuid())
+  channelAccountId   String         @unique
+  accessTokenCipher  Bytes?
+  refreshTokenCipher Bytes?
+  secretCipher       Bytes?
+  encryptionKeyId    String
+  expiresAt          DateTime?
+  scopes             String[]
+  updatedAt          DateTime       @updatedAt
+  account            ChannelAccount @relation(fields: [channelAccountId], references: [id], onDelete: Cascade)
+}
+
+model Conversation {
+  id                  String            @id @default(cuid())
+  channelAccountId    String
+  externalThreadId    String
+  subject             String?
+  participantSummary Json?
+  lastMessageAt       DateTime?
+  unreadCount         Int               @default(0)
+  createdAt           DateTime          @default(now())
+  updatedAt           DateTime          @updatedAt
+  account             ChannelAccount    @relation(fields: [channelAccountId], references: [id], onDelete: Cascade)
+  messages            Message[]
+  @@unique([channelAccountId, externalThreadId])
+  @@index([channelAccountId, lastMessageAt])
+}
+
+model Message {
+  id                String           @id @default(cuid())
+  conversationId    String
+  externalMessageId String
+  direction         MessageDirection
+  senderExternalId  String?
+  senderDisplayName String?
+  subject           String?
+  textBody          String?
+  htmlBody          String?
+  sentAt            DateTime?
+  receivedAt        DateTime?
+  providerStatus    String?
+  metadata          Json?
+  createdAt         DateTime         @default(now())
+  conversation      Conversation     @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  attachments       MessageAttachment[]
+  @@unique([conversationId, externalMessageId])
+  @@index([conversationId, sentAt])
+}
+
+model MessageAttachment {
+  id             String   @id @default(cuid())
+  messageId      String
+  fileName       String
+  mimeType       String?
+  byteSize       BigInt?
+  providerFileId String?
+  storageKey     String?
+  createdAt      DateTime @default(now())
+  message        Message  @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  @@index([messageId])
+}
+
+model ProviderEvent {
+  id               String   @id @default(cuid())
+  provider         Provider
+  externalEventId  String
+  channelAccountId String?
+  eventType        String
+  payload          Json
+  receivedAt       DateTime @default(now())
+  processedAt      DateTime?
+  processingError  String?
+  @@unique([provider, externalEventId])
+  @@index([processedAt, receivedAt])
+}
+
+model OutboundDelivery {
+  id                String   @id @default(cuid())
+  tenantId          String
+  agentId           String
+  channelAccountId  String
+  idempotencyKey    String
+  externalMessageId String?
+  status            String
+  errorCode         String?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+  account           ChannelAccount @relation(fields: [channelAccountId, tenantId, agentId], references: [id, tenantId, agentId], onDelete: Cascade)
+  @@unique([channelAccountId, idempotencyKey])
+  @@index([tenantId, agentId, createdAt])
+}
+
+model SenderRule {
+  id                String         @id @default(cuid())
+  channelAccountId  String         @unique
+  mode              SenderRuleMode @default(OFF)
+  senderIdentifiers String[]
+  updatedAt         DateTime       @updatedAt
+  account           ChannelAccount @relation(fields: [channelAccountId], references: [id], onDelete: Cascade)
+}
+
+model SyncCursor {
+  id                    String         @id @default(cuid())
+  channelAccountId      String         @unique
+  cursor                String?
+  subscriptionId        String?
+  subscriptionExpiresAt DateTime?
+  updatedAt             DateTime       @updatedAt
+  account               ChannelAccount @relation(fields: [channelAccountId], references: [id], onDelete: Cascade)
+}
+
+model AuditLog {
+  id           String   @id @default(cuid())
+  tenantId     String
+  agentId      String?
+  userId       String?
+  action       String
+  resourceType String
+  resourceId   String?
+  metadata     Json?
+  createdAt    DateTime @default(now())
+  @@index([tenantId, createdAt])
+  @@index([resourceType, resourceId])
+}

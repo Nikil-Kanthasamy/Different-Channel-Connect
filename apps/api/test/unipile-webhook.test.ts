@@ -1,0 +1,212 @@
+import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
+import type { PrismaClient } from "@prisma/client";
+import { describe, it } from "node:test";
+import { handleUnipileWebhook, isDuplicateProviderEventError, resolveUnipileProvider, verifyUnipileSignature } from "../src/channels/unipile-webhook.js";
+import { assertUnipileAccountIdentity } from "../src/channels/unipile-routes.js";
+
+describe("Unipile webhook signature", () => {
+  it("verifies the raw-body HMAC signature", () => {
+    const body = Buffer.from('{"type":"message.new","id":"evt_1"}');
+    const timestamp = String(Math.floor(Date.now() / 1000));
+    const secret = "unipile-test-secret";
+    const digest = createHmac("sha256", secret).update(timestamp + "." + body.toString("utf8")).digest("hex");
+    assert.equal(verifyUnipileSignature(body, "t=" + timestamp + ",v0=" + digest, secret), true);
+  });
+
+  it("rejects modified bodies, invalid signatures and stale timestamps", () => {
+    const body = Buffer.from('{"type":"message.new","id":"evt_1"}');
+    const timestamp = String(Math.floor(Date.now() / 1000));
+    const secret = "unipile-test-secret";
+    const digest = createHmac("sha256", secret).update(timestamp + "." + body.toString("utf8")).digest("hex");
+    assert.equal(verifyUnipileSignature(Buffer.from(body.toString("utf8") + " "), "t=" + timestamp + ",v0=" + digest, secret), false);
+    assert.equal(verifyUnipileSignature(body, "t=" + timestamp + ",v0=bad", secret), false);
+    assert.equal(verifyUnipileSignature(body, "t=1,v0=" + digest, secret), false);
+  });
+});
+
+
+describe("Unipile callback account identity", () => {
+  it("accepts only the exact account ID requested from the provider", () => {
+    assert.doesNotThrow(() => assertUnipileAccountIdentity("account-123", "account-123"));
+    assert.throws(() => assertUnipileAccountIdentity("account-123", "account-456"));
+    assert.throws(() => assertUnipileAccountIdentity("account-123", ""));
+    assert.throws(() => assertUnipileAccountIdentity("", "account-123"));
+  });
+});
+
+
+describe("Unipile provider mapping", () => {
+  it("maps only supported provider names to persisted provider values", () => {
+    assert.equal(resolveUnipileProvider("whatsapp"), "WHATSAPP");
+    assert.equal(resolveUnipileProvider("INSTAGRAM"), "INSTAGRAM");
+    assert.equal(resolveUnipileProvider("linkedin"), "LINKEDIN");
+    assert.equal(resolveUnipileProvider("telegram"), "TELEGRAM");
+    assert.equal(resolveUnipileProvider("imap"), "IMAP_SMTP");
+  });
+
+  it("rejects missing and unsupported providers instead of assigning a false provider namespace", () => {
+    assert.throws(() => resolveUnipileProvider(undefined), /Unsupported or missing/);
+    assert.throws(() => resolveUnipileProvider("unknown-provider"), /Unsupported or missing/);
+    assert.throws(() => resolveUnipileProvider("gmail"), /Unsupported or missing/);
+  });
+});
+
+describe("Unipile webhook event deduplication", () => {
+  it("acknowledges only the provider-event composite unique constraint", () => {
+    assert.equal(isDuplicateProviderEventError({
+      code: "P2002",
+      meta: { target: ["provider", "externalEventId"] },
+    }), true);
+    assert.equal(isDuplicateProviderEventError({
+      code: "P2002",
+      meta: { target: ["conversationId", "externalMessageId"] },
+    }), false);
+    assert.equal(isDuplicateProviderEventError({
+      code: "P2002",
+      meta: { target: ["email"] },
+    }), false);
+    assert.equal(isDuplicateProviderEventError({ code: "P2003", meta: { target: ["provider", "externalEventId"] } }), false);
+    assert.equal(isDuplicateProviderEventError(new Error("database unavailable")), false);
+  });
+});
+
+
+describe("Unipile webhook receipt recovery", () => {
+  const secret = "unipile-receipt-test-secret";
+  const signedRequest = () => {
+    const body = Buffer.from(JSON.stringify({
+      id: "evt_unlinked_account",
+      type: "message.new",
+      account_id: "not-linked-yet",
+      account_provider: "whatsapp",
+      payload: { id: "msg_1", chat_id: "chat_1", text: "hello" },
+    }));
+    const timestamp = String(Math.floor(Date.now() / 1000));
+    const digest = createHmac("sha256", secret).update(timestamp + "." + body.toString("utf8")).digest("hex");
+    return { body, signature: "t=" + timestamp + ",v0=" + digest };
+  };
+
+  it("keeps events for not-yet-linked accounts pending for later retry", async () => {
+    const previousSecret = process.env.UNIPILE_WEBHOOK_SECRET;
+    process.env.UNIPILE_WEBHOOK_SECRET = secret;
+    const receiptUpdates: Array<Record<string, unknown>> = [];
+    const prisma = {
+      providerEvent: {
+        create: async () => ({}),
+        update: async (args: { data: Record<string, unknown> }) => { receiptUpdates.push(args.data); return {}; },
+      },
+      $transaction: async (callback: (tx: unknown) => Promise<unknown>) => callback({
+        providerEvent: { update: async (args: { data: Record<string, unknown> }) => { receiptUpdates.push(args.data); return {}; } },
+        channelAccount: { findUnique: async () => null },
+      }),
+    } as unknown as PrismaClient;
+    try {
+      const request = signedRequest();
+      const result = await handleUnipileWebhook(prisma, request.body, request.signature);
+      assert.deepEqual(result, { duplicate: false });
+      assert.equal(receiptUpdates.some((data) => data.processingError === "No local account matches this Unipile account ID"), true);
+      assert.equal(receiptUpdates.some((data) => "processedAt" in data), false);
+    } finally {
+      if (previousSecret === undefined) delete process.env.UNIPILE_WEBHOOK_SECRET;
+      else process.env.UNIPILE_WEBHOOK_SECRET = previousSecret;
+    }
+  });
+
+  it("records unexpected processing failures as retryable receipts", async () => {
+    const previousSecret = process.env.UNIPILE_WEBHOOK_SECRET;
+    process.env.UNIPILE_WEBHOOK_SECRET = secret;
+    let failureUpdate: Record<string, unknown> | undefined;
+    const prisma = {
+      providerEvent: {
+        create: async () => ({}),
+        updateMany: async (args: { where: Record<string, unknown>; data: Record<string, unknown> }) => {
+          assert.equal(args.where.processedAt, null);
+          failureUpdate = args.data;
+          return { count: 1 };
+        },
+      },
+      $transaction: async (callback: (tx: unknown) => Promise<unknown>) => callback({
+        providerEvent: { update: async () => ({}) },
+        channelAccount: { findUnique: async () => { throw new Error("database read failed"); } },
+      }),
+    } as unknown as PrismaClient;
+    try {
+      const request = signedRequest();
+      await assert.rejects(handleUnipileWebhook(prisma, request.body, request.signature), /database read failed/);
+      assert.deepEqual(failureUpdate, { processingError: "Webhook processing failed; delivery may be retried" });
+    } finally {
+      if (previousSecret === undefined) delete process.env.UNIPILE_WEBHOOK_SECRET;
+      else process.env.UNIPILE_WEBHOOK_SECRET = previousSecret;
+    }
+  });
+});
+
+
+describe("Unipile webhook recovery worker", () => {
+  it("does not query receipts when the webhook secret is unavailable", async () => {
+    const { recoverUnprocessedUnipileWebhooks } = await import("../src/channels/unipile-webhook-recovery.js");
+    const previousSecret = process.env.UNIPILE_WEBHOOK_SECRET;
+    delete process.env.UNIPILE_WEBHOOK_SECRET;
+    let queried = false;
+    const prisma = {
+      providerEvent: { findMany: async () => { queried = true; return []; } },
+    } as unknown as PrismaClient;
+    try {
+      assert.deepEqual(await recoverUnprocessedUnipileWebhooks(prisma), { examined: 0, recovered: 0, failed: 0 });
+      assert.equal(queried, false);
+    } finally {
+      if (previousSecret !== undefined) process.env.UNIPILE_WEBHOOK_SECRET = previousSecret;
+    }
+  });
+
+  it("replays an old durable receipt through the normal signed webhook handler", async () => {
+    const { recoverUnprocessedUnipileWebhooks } = await import("../src/channels/unipile-webhook-recovery.js");
+    const previousSecret = process.env.UNIPILE_WEBHOOK_SECRET;
+    process.env.UNIPILE_WEBHOOK_SECRET = "recovery-worker-secret";
+    const payload = {
+      id: "evt_recovery_without_account",
+      type: "system.notice",
+      account_provider: "whatsapp",
+    };
+    let processedAt: Date | null = null;
+    let queryArgs: Record<string, unknown> | undefined;
+    const prisma = {
+      providerEvent: {
+        findMany: async (args: Record<string, unknown>) => {
+          queryArgs = args;
+          return [{ payload }];
+        },
+        create: async () => { throw { code: "P2002", meta: { target: ["provider", "externalEventId"] } }; },
+        findUnique: async () => ({ processedAt }),
+        update: async (args: { data: { processedAt?: Date } }) => {
+          processedAt = args.data.processedAt ?? null;
+          return {};
+        },
+      },
+      $transaction: async (callback: (tx: unknown) => Promise<unknown>) => callback({
+        providerEvent: {
+          update: async (args: { data: { processedAt?: Date } }) => {
+            processedAt = args.data.processedAt ?? null;
+            return {};
+          },
+        },
+      }),
+    } as unknown as PrismaClient;
+    try {
+      const result = await recoverUnprocessedUnipileWebhooks(prisma, {
+        now: () => new Date("2026-12-03T00:00:00.000Z"),
+        minimumAgeMs: 1_000,
+      });
+      assert.deepEqual(result, { examined: 1, recovered: 1, failed: 0 });
+      assert.equal(processedAt instanceof Date, true);
+      assert.deepEqual(queryArgs?.where, {
+        processedAt: null,
+        receivedAt: { lt: new Date("2026-12-02T23:59:59.000Z") },
+      });
+    } finally {
+      if (previousSecret === undefined) delete process.env.UNIPILE_WEBHOOK_SECRET;
+      else process.env.UNIPILE_WEBHOOK_SECRET = previousSecret;
+    }
+  });
+});

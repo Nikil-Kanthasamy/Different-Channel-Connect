@@ -1,0 +1,121 @@
+import type { RequestHandler } from "express";
+
+type Bucket = { startedAt: number; count: number };
+
+export class FixedWindowRateLimiter {
+  private readonly buckets = new Map<string, Bucket>();
+
+  constructor(
+    private readonly windowMs: number,
+    private readonly maxRequests: number,
+    private readonly maxKeys = 10_000,
+  ) {
+    if (!Number.isSafeInteger(windowMs) || windowMs < 1) throw new Error("windowMs must be a positive integer");
+    if (!Number.isSafeInteger(maxRequests) || maxRequests < 1) throw new Error("maxRequests must be a positive integer");
+    if (!Number.isSafeInteger(maxKeys) || maxKeys < 1) throw new Error("maxKeys must be a positive integer");
+  }
+
+  consume(key: string, now = Date.now()): { allowed: boolean; remaining: number; retryAfterSeconds: number } {
+    // Expire old buckets before considering capacity. Never evict a live bucket:
+    // doing so would let an attacker reset another client's request allowance.
+    for (const [entryKey, entry] of this.buckets) {
+      if (now - entry.startedAt >= this.windowMs || now < entry.startedAt) {
+        this.buckets.delete(entryKey);
+      }
+    }
+
+    let bucket = this.buckets.get(key);
+    if (!bucket) {
+      if (this.buckets.size >= this.maxKeys) {
+        const earliestExpiry = Math.min(...Array.from(this.buckets.values(), (entry) => entry.startedAt + this.windowMs));
+        return {
+          allowed: false,
+          remaining: 0,
+          retryAfterSeconds: Math.max(1, Math.ceil((earliestExpiry - now) / 1000)),
+        };
+      }
+      bucket = { startedAt: now, count: 0 };
+      this.buckets.set(key, bucket);
+    }
+
+    if (bucket.count >= this.maxRequests) {
+      return {
+        allowed: false,
+        remaining: 0,
+        retryAfterSeconds: Math.max(1, Math.ceil((bucket.startedAt + this.windowMs - now) / 1000)),
+      };
+    }
+
+    bucket.count += 1;
+    return { allowed: true, remaining: this.maxRequests - bucket.count, retryAfterSeconds: 0 };
+  }
+}
+
+export function createAuthRateLimit(options?: { windowMs?: number; maxRequests?: number }): RequestHandler {
+  const limiter = new FixedWindowRateLimiter(
+    options?.windowMs ?? 15 * 60 * 1000,
+    options?.maxRequests ?? 10,
+  );
+  return (request, response, next) => {
+    // Deliberately use the socket address, not an untrusted X-Forwarded-For header.
+    const key = request.socket.remoteAddress ?? "unknown";
+    const decision = limiter.consume(key);
+    response.setHeader("RateLimit-Limit", String(options?.maxRequests ?? 10));
+    response.setHeader("RateLimit-Remaining", String(decision.remaining));
+    if (!decision.allowed) {
+      response.setHeader("Retry-After", String(decision.retryAfterSeconds));
+      response.status(429).json({ error: "Too many authentication attempts. Please try again later." });
+      return;
+    }
+    next();
+  };
+}
+
+export interface RedisEvalClient {
+  eval(script: string, numberOfKeys: number, ...args: Array<string | number>): Promise<unknown>;
+}
+
+const REDIS_FIXED_WINDOW_SCRIPT = `
+local count = redis.call("INCR", KEYS[1])
+if count == 1 then
+  redis.call("PEXPIRE", KEYS[1], ARGV[1])
+end
+local ttl = redis.call("PTTL", KEYS[1])
+return {count, ttl}
+`;
+
+export function createRedisAuthRateLimit(
+  redis: RedisEvalClient,
+  options?: { windowMs?: number; maxRequests?: number; keyPrefix?: string },
+): RequestHandler {
+  const windowMs = options?.windowMs ?? 15 * 60 * 1000;
+  const maxRequests = options?.maxRequests ?? 10;
+  const prefix = options?.keyPrefix ?? "dcc:rate-limit:auth:";
+  if (!Number.isSafeInteger(windowMs) || windowMs < 1) throw new Error("windowMs must be a positive integer");
+  if (!Number.isSafeInteger(maxRequests) || maxRequests < 1) throw new Error("maxRequests must be a positive integer");
+
+  return async (request, response, next) => {
+    const address = request.socket.remoteAddress ?? "unknown";
+    try {
+      const result = await redis.eval(REDIS_FIXED_WINDOW_SCRIPT, 1, prefix + address, windowMs);
+      if (!Array.isArray(result) || result.length < 2) throw new Error("Unexpected Redis rate-limit response");
+      const count = Number(result[0]);
+      const ttl = Number(result[1]);
+      if (!Number.isFinite(count) || !Number.isFinite(ttl)) throw new Error("Invalid Redis rate-limit response");
+      const remaining = Math.max(0, maxRequests - count);
+      response.setHeader("RateLimit-Limit", String(maxRequests));
+      response.setHeader("RateLimit-Remaining", String(remaining));
+      if (count > maxRequests) {
+        const retryAfter = Math.max(1, Math.ceil(Math.max(0, ttl) / 1000));
+        response.setHeader("Retry-After", String(retryAfter));
+        response.status(429).json({ error: "Too many authentication attempts. Please try again later." });
+        return;
+      }
+      next();
+    } catch {
+      // Fail closed: when shared limiting is configured but unavailable, do not silently
+      // downgrade to per-process counters that can be bypassed across API instances.
+      response.status(503).json({ error: "Authentication protection is temporarily unavailable" });
+    }
+  };
+}

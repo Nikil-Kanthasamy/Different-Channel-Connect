@@ -1,0 +1,63 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { UnipileEmailAdapter } from "../src/email/unipile-email-adapter.js";
+import type { ConnectedAccount } from "../src/channels/adapter.js";
+
+const account: ConnectedAccount = {
+  provider: "imap_smtp",
+  externalAccountId: "acc_imap",
+  address: "owner@example.com",
+  capabilities: ["list_conversations", "read_messages", "send_messages"],
+};
+
+describe("UnipileEmailAdapter", () => {
+  it("lists IMAP folders and threads using folder-scoped email listing", async () => {
+    process.env.UNIPILE_DSN = "api.unipile.com";
+    process.env.UNIPILE_ACCESS_TOKEN = "test-key";
+    const adapter = new UnipileEmailAdapter(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/folders?limit=100")) {
+        return new Response(JSON.stringify({ items: [{ id: "INBOX", name: "Inbox", role: "INBOX" }] }), { status: 200 });
+      }
+      assert.match(url, /\/v2\/acc_imap\/folders\/INBOX\/emails\?/);
+      return new Response(JSON.stringify({
+        items: [{
+          id: "mail-1",
+          thread_id: "thread-1",
+          subject: "Hello",
+          date: "2026-12-01T10:00:00.000Z",
+          from_attendee: { identifier: "sender@example.com", display_name: "Sender" },
+          is_unread: true,
+        }],
+      }), { status: 200 });
+    });
+    const folders = await adapter.listFolders(account);
+    assert.equal(folders[0]?.id, "INBOX");
+    const threads = await adapter.listThreads({ account, limit: 20 });
+    assert.equal(threads.items[0]?.externalThreadId, "INBOX::thread-1");
+    assert.equal(threads.items[0]?.subject, "Hello");
+  });
+
+  it("sends an IMAP email through Unipile with provider idempotency", async () => {
+    process.env.UNIPILE_DSN = "api.unipile.com";
+    process.env.UNIPILE_ACCESS_TOKEN = "test-key";
+    let requestBody: Record<string, unknown> = {};
+    let idempotencyKey = "";
+    const adapter = new UnipileEmailAdapter(async (input, init) => {
+      assert.equal(String(input), "https://api.unipile.com/v2/acc_imap/emails/send");
+      idempotencyKey = new Headers(init?.headers).get("Idempotency-Key") ?? "";
+      requestBody = JSON.parse(String(init?.body));
+      return new Response(JSON.stringify({ id: "sent-1", thread_id: "thread-1" }), { status: 200 });
+    });
+    const result = await adapter.sendEmail({
+      account,
+      to: [{ address: "recipient@example.com", name: "Recipient" }],
+      subject: "Subject",
+      textBody: "Body",
+      idempotencyKey: "mail-send-1",
+    });
+    assert.equal(result.externalMessageId, "sent-1");
+    assert.equal(idempotencyKey, "mail-send-1");
+    assert.equal((requestBody.to as Array<{ email: string }>)[0]?.email, "recipient@example.com");
+  });
+});

@@ -1,0 +1,99 @@
+import { createHash, createHmac } from "node:crypto";
+import { PrismaClient } from "@prisma/client";
+import { handleUnipileWebhook, resolveUnipileProvider } from "./unipile-webhook.js";
+
+type RecoveryOptions = {
+  batchSize?: number;
+  pollIntervalMs?: number;
+  minimumAgeMs?: number;
+  now?: () => Date;
+};
+
+function signStoredPayload(payload: unknown, secret: string, now: Date): { body: Buffer; signature: string } {
+  const body = Buffer.from(JSON.stringify(payload));
+  const timestamp = String(Math.floor(now.getTime() / 1000));
+  const digest = createHmac("sha256", secret).update(timestamp + "." + body.toString("utf8")).digest("hex");
+  return { body, signature: `t=${timestamp},v0=${digest}` };
+}
+
+/**
+ * Retries durable Unipile receipts that have not reached processedAt.
+ * Stored payloads are trusted database records; a fresh internal HMAC is
+ * generated so the normal handler can apply its standard validation and
+ * idempotent processing path.
+ */
+export async function recoverUnprocessedUnipileWebhooks(
+  prisma: PrismaClient,
+  options: RecoveryOptions = {},
+): Promise<{ examined: number; recovered: number; failed: number }> {
+  const secret = process.env.UNIPILE_WEBHOOK_SECRET;
+  if (!secret) return { examined: 0, recovered: 0, failed: 0 };
+
+  const batchSize = Math.min(Math.max(options.batchSize ?? 25, 1), 100);
+  const minimumAgeMs = Math.max(options.minimumAgeMs ?? 30_000, 0);
+  const now = (options.now ?? (() => new Date()))();
+  const receipts = await prisma.providerEvent.findMany({
+    where: { processedAt: null, receivedAt: { lt: new Date(now.getTime() - minimumAgeMs) } },
+    orderBy: { receivedAt: "asc" },
+    take: batchSize,
+    select: { payload: true },
+  });
+
+  let recovered = 0;
+  let failed = 0;
+  for (const receipt of receipts) {
+    try {
+      // The normal webhook verifier enforces a five-minute timestamp window; sign with wall-clock time, not the injected query clock.
+      const signed = signStoredPayload(receipt.payload, secret, new Date());
+      await handleUnipileWebhook(prisma, signed.body, signed.signature);
+      const payload = receipt.payload as { id?: unknown; account_provider?: unknown };
+      const providerName = typeof payload.account_provider === "string" ? payload.account_provider : undefined;
+      const provider = resolveUnipileProvider(providerName);
+      const eventId = typeof payload.id === "string"
+        ? payload.id
+        : createHash("sha256").update(signed.body).digest("hex");
+      const current = await prisma.providerEvent.findUnique({
+        where: { provider_externalEventId: { provider, externalEventId: eventId } },
+        select: { processedAt: true },
+      });
+      if (current?.processedAt) recovered += 1;
+      else failed += 1;
+    } catch {
+      failed += 1;
+    }
+  }
+  return { examined: receipts.length, recovered, failed };
+}
+
+/** Starts a non-overlapping polling loop and returns its shutdown function. */
+export function startUnipileWebhookRecoveryWorker(
+  prisma: PrismaClient,
+  options: RecoveryOptions = {},
+): () => void {
+  const pollIntervalMs = Math.max(options.pollIntervalMs ?? 30_000, 5_000);
+  let stopped = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  const poll = async () => {
+    if (stopped) return;
+    try {
+      const result = await recoverUnprocessedUnipileWebhooks(prisma, options);
+      if (result.examined > 0) {
+        console.info("Unipile webhook recovery batch", result);
+      }
+    } catch (error) {
+      console.error("Unipile webhook recovery worker failed", error);
+    } finally {
+      if (!stopped) {
+        timer = setTimeout(() => void poll(), pollIntervalMs);
+        timer.unref?.();
+      }
+    }
+  };
+
+  void poll();
+  return () => {
+    stopped = true;
+    if (timer) clearTimeout(timer);
+  };
+}

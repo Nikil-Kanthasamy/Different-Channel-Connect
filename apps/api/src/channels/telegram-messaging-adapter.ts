@@ -1,0 +1,75 @@
+import { PrismaClient } from "@prisma/client";
+import type {
+  ConnectedAccount, ListConversationsInput, ListMessagesInput, NormalizedMessage,
+  ProviderAdapter, SendMessageInput,
+} from "./adapter.js";
+import type { Capability } from "./catalog.js";
+import { decodeEncryptionKey, decryptSecret } from "../security/token-crypto.js";
+import { sendTelegramText } from "./telegram-bot.js";
+
+function tokenFromCipher(cipher: Uint8Array | null): string {
+  if (!cipher) throw new Error("Telegram bot token is not configured for this account");
+  return decryptSecret(JSON.parse(Buffer.from(cipher).toString("utf8")), decodeEncryptionKey());
+}
+
+export class TelegramBotMessagingAdapter implements ProviderAdapter {
+  readonly provider = "telegram" as const;
+
+  constructor(
+    private readonly prisma: PrismaClient,
+    private readonly account: ConnectedAccount,
+    private readonly capabilities: readonly Capability[],
+    private readonly fetcher: typeof fetch = fetch,
+  ) {}
+
+  getCapabilities(): readonly Capability[] { return this.capabilities; }
+
+  async listAccounts(): Promise<ConnectedAccount[]> { return [this.account]; }
+
+  async listConversations(input: ListConversationsInput) {
+    const channelAccountId = String(input.account.metadata?.channelAccountId ?? "");
+    const rows = await this.prisma.conversation.findMany({
+      where: { channelAccountId },
+      orderBy: { lastMessageAt: "desc" },
+      take: Math.min(Math.max(input.limit, 1), 100),
+      select: { externalThreadId: true, subject: true, lastMessageAt: true },
+    });
+    return { items: rows.map((row) => ({
+      externalThreadId: row.externalThreadId,
+      subject: row.subject ?? undefined,
+      lastMessageAt: row.lastMessageAt ?? undefined,
+    })) };
+  }
+
+  async listMessages(input: ListMessagesInput) {
+    const channelAccountId = String(input.account.metadata?.channelAccountId ?? "");
+    const conversation = await this.prisma.conversation.findUnique({
+      where: { channelAccountId_externalThreadId: { channelAccountId, externalThreadId: input.externalThreadId } },
+      select: { messages: { select: { externalMessageId: true, direction: true, senderExternalId: true, senderDisplayName: true, textBody: true, sentAt: true, receivedAt: true, metadata: true, attachments: { select: { fileName: true, mimeType: true, byteSize: true, providerFileId: true, id: true } } }, orderBy: [{ receivedAt: "asc" }, { createdAt: "asc" }], take: Math.min(Math.max(input.limit, 1), 100) } },
+    });
+    const items: NormalizedMessage[] = (conversation?.messages ?? []).map((message) => ({
+      externalMessageId: message.externalMessageId,
+      externalThreadId: input.externalThreadId,
+      direction: message.direction,
+      sender: message.senderExternalId ? { externalId: message.senderExternalId, displayName: message.senderDisplayName ?? undefined } : undefined,
+      textBody: message.textBody ?? undefined,
+      sentAt: message.sentAt ?? undefined,
+      receivedAt: message.receivedAt ?? undefined,
+      attachments: message.attachments.map((attachment) => ({\n        fileName: attachment.fileName, mimeType: attachment.mimeType ?? undefined,\n        byteSize: attachment.byteSize === null ? undefined : Number(attachment.byteSize),\n        providerFileId: attachment.providerFileId ?? undefined,\n        url: "/api/v1/attachments/telegram/" + attachment.id,\n      })) as NormalizedMessage["attachments"],\n      metadata: message.metadata as Record<string, unknown> | undefined,
+    }));
+    return { items };
+  }
+
+  async sendMessage(input: SendMessageInput) {
+    const channelAccountId = String(input.account.metadata?.channelAccountId ?? "");
+    const credential = await this.prisma.encryptedCredential.findUnique({
+      where: { channelAccountId }, select: { accessTokenCipher: true },
+    });
+    const result = await sendTelegramText({
+      token: tokenFromCipher(credential?.accessTokenCipher ?? null),
+      chatId: input.externalThreadId ?? input.recipient,
+      text: input.text,
+    }, this.fetcher);
+    return { externalMessageId: result.externalMessageId, acceptedAt: result.acceptedAt };
+  }
+}
