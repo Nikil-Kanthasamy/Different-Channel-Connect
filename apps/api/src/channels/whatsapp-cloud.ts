@@ -133,26 +133,27 @@ export function normalizeWhatsAppWebhook(payload: unknown): WhatsAppInboundMessa
         const timestamp = new Date(Number(message.timestamp) * 1000);
         if (Number.isNaN(timestamp.getTime())) continue;
         const contact = contacts.find((item) => item.wa_id === message.from);
-        const media = message.type === "image" ? message.image :
+        const media: { id?: string; mime_type?: string; file_size?: number; filename?: string; caption?: string } | undefined =
+          message.type === "image" ? message.image :
           message.type === "video" ? message.video :
           message.type === "audio" ? message.audio :
           message.type === "document" ? message.document :
           message.type === "sticker" ? message.sticker : undefined;
-        const mediaId = media && "id" in media ? media.id : undefined;
+        const mediaId = media?.id;
         normalized.push({
           phoneNumberId: metadata.phone_number_id,
           externalMessageId: message.id,
           sender: message.from,
           timestamp,
-          text: message.text?.body ?? (media && "caption" in media ? media.caption : undefined),
+          text: message.text?.body ?? media?.caption,
           type: message.type ?? "unknown",
           senderName: contact?.profile?.name,
           attachment: mediaId ? {
             mediaId,
-            fileName: media && "filename" in media && media.filename ? media.filename : `whatsapp-${message.type}.${message.type === "image" ? "jpg" : message.type === "video" ? "mp4" : message.type === "audio" ? "bin" : message.type === "sticker" ? "webp" : "bin"}`,
-            mimeType: media && "mime_type" in media ? media.mime_type : undefined,
-            byteSize: media && "file_size" in media ? media.file_size : undefined,
-            caption: media && "caption" in media ? media.caption : undefined,
+            fileName: media?.filename || `whatsapp-${message.type}.${message.type === "image" ? "jpg" : message.type === "video" ? "mp4" : message.type === "audio" ? "bin" : message.type === "sticker" ? "webp" : "bin"}`,
+            mimeType: media?.mime_type,
+            byteSize: media?.file_size,
+            caption: media?.caption,
           } : undefined,
         });
       }
