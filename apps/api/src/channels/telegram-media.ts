@@ -5,7 +5,7 @@ import { Router, type RequestHandler } from "express";
 import { PrismaClient } from "@prisma/client";
 
 const MAX_TELEGRAM_FILE_BYTES = 20 * 1024 * 1024;
-const STORAGE_DIR = path.resolve(process.env.ATTACHMENT_STORAGE_DIR || "./var/attachments");
+const STORAGE_DIR = path.resolve(process.env.TELEGRAM_MEDIA_DIR || "./var/telegram-media");
 
 type TelegramFile = { file_id: string; file_unique_id?: string; file_size?: number; file_name?: string; mime_type?: string };
 type TelegramMessage = {
@@ -71,9 +71,26 @@ export async function downloadTelegramAttachment(
   }
   const fileResponse = await fetcher(`https://api.telegram.org/file/bot${token}/${filePath}`);
   if (!fileResponse.ok) throw new Error("Telegram attachment download failed");
-  const bytes = Buffer.from(await fileResponse.arrayBuffer());
-  if (bytes.byteLength > MAX_TELEGRAM_FILE_BYTES ||
-      (info.result.file_size !== undefined && bytes.byteLength !== info.result.file_size)) {
+  const declaredLength = Number(fileResponse.headers.get("content-length"));
+  if (Number.isFinite(declaredLength) && declaredLength > MAX_TELEGRAM_FILE_BYTES) {
+    throw new Error("Telegram attachment exceeds the supported 20 MB limit");
+  }
+  if (!fileResponse.body) throw new Error("Telegram attachment response was empty");
+  const reader = fileResponse.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    totalBytes += value.byteLength;
+    if (totalBytes > MAX_TELEGRAM_FILE_BYTES) {
+      await reader.cancel();
+      throw new Error("Telegram attachment exceeds the supported 20 MB limit");
+    }
+    chunks.push(value);
+  }
+  const bytes = Buffer.concat(chunks.map((chunk) => Buffer.from(chunk)), totalBytes);
+  if (info.result.file_size !== undefined && bytes.byteLength !== info.result.file_size) {
     throw new Error("Telegram attachment size is invalid or exceeds the 20 MB limit");
   }
   const storageKey = randomUUID();
