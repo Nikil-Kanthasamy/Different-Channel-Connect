@@ -13,7 +13,7 @@ type TelegramInbound = {
   timestamp: Date;
 };
 
-function normalizeUpdate(payload: unknown): TelegramInbound | undefined {
+export function normalizeTelegramUpdate(payload: unknown): TelegramInbound | undefined {
   if (typeof payload !== "object" || payload === null) return undefined;
   const update = payload as {
     update_id?: number;
@@ -130,7 +130,7 @@ export function createTelegramWebhookRouter(prisma: PrismaClient): Router {
     let body: unknown;
     try { body = JSON.parse(rawBody.toString("utf8")); }
     catch { response.status(400).json({ error: "Invalid Telegram update JSON" }); return; }
-    const update = normalizeUpdate(body);
+    const update = normalizeTelegramUpdate(body);
     if (!update) { response.status(200).json({ received: true, ignored: true }); return; }
 
     const eventId = botId + ":" + update.updateId;
