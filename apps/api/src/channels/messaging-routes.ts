@@ -205,7 +205,7 @@ export function createMessagingRouter(prisma: PrismaClient, requireAuth: Request
         const latest = earlyStatuses
           .map((event) => event.payload as { status?: string; timestamp?: Date | string })
           .filter((event) => typeof event.status === "string" && event.timestamp)
-          .sort((a, b) => new Date(b.timestamp!).getTime() - new Date(a.timestamp!).getTime())[0];
+          .sort((a, b) => new Date(String(b.timestamp)).getTime() - new Date(String(a.timestamp)).getTime())[0];
         if (latest?.status) {
           await prisma.message.update({
             where: { id: savedMessage.id },
