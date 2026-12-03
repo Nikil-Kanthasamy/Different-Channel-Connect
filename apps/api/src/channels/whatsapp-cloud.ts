@@ -140,4 +140,52 @@ export function normalizeWhatsAppWebhook(payload: unknown): WhatsAppInboundMessa
     }
   }
   return normalized;
+export interface WhatsAppDeliveryStatus {
+  phoneNumberId: string;
+  externalMessageId: string;
+  status: string;
+  timestamp: Date;
+  recipient: string;
+  errorCode?: string;
+  errorTitle?: string;
+}
+
+export function normalizeWhatsAppStatuses(payload: unknown): WhatsAppDeliveryStatus[] {
+  if (typeof payload !== "object" || payload === null) return [];
+  const entries = (payload as { entry?: unknown[] }).entry;
+  if (!Array.isArray(entries)) return [];
+  const normalized: WhatsAppDeliveryStatus[] = [];
+  for (const entry of entries) {
+    if (typeof entry !== "object" || entry === null) continue;
+    const changes = (entry as { changes?: unknown[] }).changes;
+    if (!Array.isArray(changes)) continue;
+    for (const change of changes) {
+      if (typeof change !== "object" || change === null) continue;
+      const value = (change as { value?: Record<string, unknown> }).value;
+      if (!value || !Array.isArray(value.statuses)) continue;
+      const metadata = value.metadata as { phone_number_id?: string } | undefined;
+      for (const candidate of value.statuses) {
+        if (typeof candidate !== "object" || candidate === null) continue;
+        const status = candidate as {
+          id?: string; status?: string; timestamp?: string; recipient_id?: string;
+          errors?: Array<{ code?: number; title?: string; message?: string }>;
+        };
+        if (!metadata?.phone_number_id || !status.id || !status.status || !status.timestamp || !status.recipient_id) continue;
+        const timestamp = new Date(Number(status.timestamp) * 1000);
+        if (Number.isNaN(timestamp.getTime())) continue;
+        normalized.push({
+          phoneNumberId: metadata.phone_number_id,
+          externalMessageId: status.id,
+          status: status.status,
+          timestamp,
+          recipient: status.recipient_id,
+          errorCode: status.errors?.[0]?.code === undefined ? undefined : String(status.errors[0].code),
+          errorTitle: status.errors?.[0]?.title ?? status.errors?.[0]?.message,
+        });
+      }
+    }
+  }
+  return normalized;
+}
+
 }
