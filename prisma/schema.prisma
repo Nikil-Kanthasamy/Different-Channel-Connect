@@ -72,6 +72,7 @@ model Agent {
   accounts       ChannelAccount[]
   oauthAttempts  OAuthAttempt[]
   unipileAttempts UnipileConnectionAttempt[]
+  @@unique([id, tenantId])
   @@index([tenantId])
 }
 
@@ -85,7 +86,7 @@ model OAuthAttempt {
   expiresAt          DateTime
   usedAt             DateTime?
   createdAt          DateTime @default(now())
-  agent              Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  agent              Agent    @relation(fields: [agentId, tenantId], references: [id, tenantId], onDelete: Cascade)
   @@index([agentId, expiresAt])
 }
 
@@ -98,7 +99,7 @@ model UnipileConnectionAttempt {
   expiresAt        DateTime
   usedAt           DateTime?
   createdAt        DateTime @default(now())
-  agent            Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  agent            Agent    @relation(fields: [agentId, tenantId], references: [id, tenantId], onDelete: Cascade)
   @@index([agentId, expiresAt])
 }
 
@@ -118,7 +119,7 @@ model ChannelAccount {
   createdAt         DateTime      @default(now())
   updatedAt         DateTime      @updatedAt
   tenant            Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  agent             Agent         @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  agent             Agent         @relation(fields: [agentId, tenantId], references: [id, tenantId], onDelete: Cascade)
   credential        EncryptedCredential?
   conversations     Conversation[]
   senderRules       SenderRule[]
