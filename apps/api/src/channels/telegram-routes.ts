@@ -61,16 +61,6 @@ export function createTelegramRouter(
       return;
     }
     const webhookSecret = randomBytes(32).toString("base64url");
-    try {
-      await setTelegramWebhook({
-        token: parsed.data.botToken,
-        url: apiBaseUrl.replace(/\/$/, "") + "/api/v1/webhooks/telegram/" + externalAccountId,
-        secretToken: webhookSecret,
-      }, fetcher);
-    } catch (error) {
-      response.status(503).json({ error: error instanceof Error ? error.message : "Could not register Telegram webhook" });
-      return;
-    }
     const existing = await prisma.channelAccount.findUnique({
       where: { provider_externalAccountId: { provider, externalAccountId } },
       select: { id: true, tenantId: true, agentId: true, status: true },
@@ -145,6 +135,20 @@ export function createTelegramRouter(
         });
         return saved;
       });
+      try {
+        await setTelegramWebhook({
+          token: parsed.data.botToken,
+          url: apiBaseUrl.replace(/\/$/, "") + "/api/v1/webhooks/telegram/" + externalAccountId,
+          secretToken: webhookSecret,
+        }, fetcher);
+      } catch (error) {
+        await prisma.channelAccount.updateMany({
+          where: { id: account.id, tenantId: auth.tenantId },
+          data: { status: "DISCONNECTED" },
+        });
+        response.status(503).json({ error: error instanceof Error ? error.message : "Could not register Telegram webhook" });
+        return;
+      }
       response.status(201).json({
         account: { id: account.id, provider: "telegram", displayName: account.displayName, status: account.status },
         bot: { id: profile.id, username: profile.username, firstName: profile.first_name },
