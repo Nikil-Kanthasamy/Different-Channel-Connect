@@ -2,7 +2,7 @@ import express, { Router } from "express";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { Prisma, PrismaClient, Provider } from "@prisma/client";
 import { decodeEncryptionKey, decryptSecret } from "../security/token-crypto.js";
-import { downloadTelegramAttachment, extractTelegramFile } from "./telegram-media.js";
+import { downloadTelegramAttachment, extractTelegramFile, type TelegramMessage } from "./telegram-media.js";
 
 type TelegramInbound = {
   updateId: number;
@@ -19,14 +19,7 @@ export function normalizeTelegramUpdate(payload: unknown): TelegramInbound | und
   if (typeof payload !== "object" || payload === null) return undefined;
   const update = payload as {
     update_id?: number;
-    message?: {
-      message_id?: number;
-      date?: number;
-      text?: string;
-      caption?: string;
-      chat?: { id?: number | string };
-      from?: { id?: number; first_name?: string; last_name?: string; username?: string };
-    };
+    message?: TelegramMessage;
   };
   const message = update.message;
   if (!Number.isSafeInteger(update.update_id) || !message ||
