@@ -14,6 +14,71 @@ export interface WhatsAppTextSendResult {
   acceptedAt: Date;
 }
 
+export interface WhatsAppMediaSendInput extends Omit<WhatsAppTextSendInput, "text"> {
+  media: {
+    type: "image" | "video" | "audio" | "document";
+    url: string;
+    fileName?: string;
+    caption?: string;
+  };
+}
+
+function validateMediaUrl(value: string): string {
+  let url: URL;
+  try { url = new URL(value); } catch { throw new Error("WhatsApp media URL must be a valid HTTPS URL"); }
+  if (url.protocol !== "https:" || url.username || url.password || (url.port && url.port !== "443")) {
+    throw new Error("WhatsApp media URL must use HTTPS without credentials or a custom port");
+  }
+  return url.toString();
+}
+
+/** Sends media hosted at a public HTTPS URL through Meta's WhatsApp Cloud API. */
+export async function sendWhatsAppMedia(
+  input: WhatsAppMediaSendInput,
+  fetcher: typeof fetch = fetch,
+): Promise<WhatsAppTextSendResult> {
+  if (!input.phoneNumberId.trim() || !input.accessToken.trim()) {
+    throw new Error("WhatsApp phone number ID and access token are required");
+  }
+  if (!/^\\+?[1-9]\\d{6,14}$/.test(input.recipient)) {
+    throw new Error("WhatsApp recipient must be a phone number in international format");
+  }
+  const url = validateMediaUrl(input.media.url);
+  const caption = input.media.caption?.trim();
+  if (caption && caption.length > 1024) throw new Error("WhatsApp media captions cannot exceed 1024 characters");
+  if (input.media.type === "audio" && caption) throw new Error("WhatsApp audio messages do not support captions");
+  const version = graphVersion(input.graphApiVersion);
+  const mediaContent: Record<string, string> = { link: url };
+  if (caption && input.media.type !== "audio") mediaContent.caption = caption;
+  if (input.media.type === "document" && input.media.fileName) {
+    mediaContent.filename = input.media.fileName.slice(0, 240);
+  }
+  const response = await fetcher(
+    `https://graph.facebook.com/${version}/${encodeURIComponent(input.phoneNumberId)}/messages`,
+    {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + input.accessToken,
+        "Content-Type": "application/json",
+        ...(input.idempotencyKey ? { "X-Idempotency-Key": input.idempotencyKey } : {}),
+      },
+      body: JSON.stringify({
+        messaging_product: "whatsapp",
+        recipient_type: "individual",
+        to: input.recipient.replace(/^\\+/, ""),
+        type: input.media.type,
+        [input.media.type]: mediaContent,
+      }),
+    },
+  );
+  const body = await response.text();
+  const data = body ? JSON.parse(body) as { messages?: Array<{ id?: string }>; error?: { message?: string } } : {};
+  if (!response.ok) throw new Error(`WhatsApp Cloud API ${response.status}: ${data.error?.message ?? body.slice(0, 400)}`);
+  const messageId = data.messages?.[0]?.id;
+  if (!messageId) throw new Error("WhatsApp Cloud API response did not include a message ID");
+  return { externalMessageId: messageId, acceptedAt: new Date() };
+}
+
 function graphVersion(value: string): string {
   if (!/^v\d+\.\d+$/.test(value)) throw new Error("WHATSAPP_GRAPH_API_VERSION must look like vNN.N");
   return value;
