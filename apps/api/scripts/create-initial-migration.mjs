@@ -12,7 +12,7 @@ if (!existsSync(schemaPath)) {
 if (existsSync(initialPath)) {
   throw new Error("prisma/migrations/0001_initial already exists; use Prisma migrate dev to create a subsequent migration.");
 }
-if (existsSync(migrationsPath) && existsSync(resolve(migrationsPath, "migration_lock.toml"))) {
+if (existsSync(migrationsPath) && readdirSync(migrationsPath).length > 0) {
   throw new Error("A migration history already exists; do not generate another initial migration.");
 }
 
