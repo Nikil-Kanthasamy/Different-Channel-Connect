@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { Router, type RequestHandler } from "express";
-import { PrismaClient } from "@prisma/client";
+import { PrismaClient, Provider } from "@prisma/client";
 
 export const TELEGRAM_MAX_FILE_BYTES = 20 * 1024 * 1024;
 const STORAGE_DIR = path.resolve(process.env.TELEGRAM_MEDIA_DIR || "./var/telegram-media");
@@ -67,7 +67,7 @@ export async function downloadTelegramAttachment(
     throw new Error("Telegram could not provide the attachment file path");
   }
   if (info.result.file_size !== undefined &&
-      (!Number.isSafeInteger(info.result.file_size) || info.result.file_size < 0 || info.result.file_size > MAX_TELEGRAM_FILE_BYTES)) {
+      (!Number.isSafeInteger(info.result.file_size) || info.result.file_size < 0 || info.result.file_size > TELEGRAM_MAX_FILE_BYTES)) {
     throw new Error("Telegram attachment exceeds the supported 20 MB limit");
   }
   const filePath = info.result.file_path;
@@ -77,7 +77,7 @@ export async function downloadTelegramAttachment(
   const fileResponse = await fetcher(`https://api.telegram.org/file/bot${token}/${filePath}`);
   if (!fileResponse.ok) throw new Error("Telegram attachment download failed");
   const declaredLength = Number(fileResponse.headers.get("content-length"));
-  if (Number.isFinite(declaredLength) && declaredLength > MAX_TELEGRAM_FILE_BYTES) {
+  if (Number.isFinite(declaredLength) && declaredLength > TELEGRAM_MAX_FILE_BYTES) {
     throw new Error("Telegram attachment exceeds the supported 20 MB limit");
   }
   if (!fileResponse.body) throw new Error("Telegram attachment response was empty");
@@ -88,7 +88,7 @@ export async function downloadTelegramAttachment(
     const { done, value } = await reader.read();
     if (done) break;
     totalBytes += value.byteLength;
-    if (totalBytes > MAX_TELEGRAM_FILE_BYTES) {
+    if (totalBytes > TELEGRAM_MAX_FILE_BYTES) {
       await reader.cancel();
       throw new Error("Telegram attachment exceeds the supported 20 MB limit");
     }
@@ -110,7 +110,7 @@ export function createTelegramMediaRouter(prisma: PrismaClient, requireAuth: Req
     const attachment = await prisma.messageAttachment.findFirst({
       where: {
         id: String(request.params.attachmentId),
-        message: { conversation: { account: { tenantId: request.auth!.tenantId } } },
+        message: { conversation: { account: { tenantId: request.auth!.tenantId, provider: Provider.TELEGRAM } } },
       },
       select: {
         fileName: true, mimeType: true, storageKey: true,
