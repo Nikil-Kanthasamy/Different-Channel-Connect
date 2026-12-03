@@ -63,3 +63,17 @@ The API includes a first-party account registration endpoint:
 The connector primitives in `apps/api/src/channels/whatsapp-cloud.ts` send text messages directly through Meta's official Cloud API, verify Meta webhook signatures using the exact raw request body, validate webhook subscription challenges, and normalize inbound text events.
 
 This is an initial connector, not a production-complete WhatsApp inbox: text sending is wired into the messaging adapter, inbound text webhook events are persisted with deduplication, and the API reads conversations from its own database. Media download/attachment storage, production credentials and Meta app review have not been completed. Durable webhook receipts are committed before processing, and an API recovery worker retries older unprocessed WhatsApp events. Delivery-status callbacks (sent, delivered, read, failed) are stored against matching outbound messages and delivery records. WhatsApp message charges and Meta business eligibility may still apply; this implementation does not guarantee free messaging.
+
+
+## Native Telegram Bot API (initial connector)
+
+Connect a Telegram bot using the token issued by BotFather:
+
+- `POST /api/v1/agents/:agentId/providers/telegram/connect`
+- Body: `{ "botToken": "<bot-token>" }`
+- The API calls Telegram `getMe` to verify the token and bot identity before saving.
+- The bot token is encrypted using the existing AES-256-GCM credential storage and is never returned.
+- Telegram text sends use the official `sendMessage` Bot API through the native messaging adapter.
+- Configure `TOKEN_ENCRYPTION_KEY` and optionally `TOKEN_ENCRYPTION_KEY_ID`.
+
+This first phase is outbound-only. A bot cannot initiate a private conversation with a user; the user must first start the bot, and inbound update/webhook processing is still to be implemented. Group/channel permissions and Telegram bot platform limits also apply.
