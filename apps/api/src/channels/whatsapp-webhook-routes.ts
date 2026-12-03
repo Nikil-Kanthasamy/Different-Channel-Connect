@@ -1,5 +1,7 @@
 import express, { Router } from "express";
 import { Prisma, PrismaClient, Provider } from "@prisma/client";
+import { decodeEncryptionKey, decryptSecret } from "../security/token-crypto.js";
+import { downloadWhatsAppAttachment, removeWhatsAppAttachment } from "./whatsapp-media.js";
 import {
   normalizeWhatsAppWebhook,
   normalizeWhatsAppStatuses,
@@ -97,13 +99,14 @@ export function createWhatsAppWebhookRouter(prisma: PrismaClient): Router {
           externalAccountId: message.phoneNumberId,
           status: "CONNECTED",
         },
-        select: { id: true },
+        select: { id: true, credential: { select: { accessTokenCipher: true } } },
       });
       if (!account) {
         // Return a retryable failure so Meta can redeliver after the account is connected.
         response.status(503).json({ error: "WhatsApp phone number is not connected yet" });
         return;
       }
+      let downloaded: Awaited<ReturnType<typeof downloadWhatsAppAttachment>> | undefined;
       try {
         await prisma.providerEvent.create({
           data: {
@@ -114,6 +117,15 @@ export function createWhatsAppWebhookRouter(prisma: PrismaClient): Router {
             payload: message as unknown as Prisma.InputJsonValue,
           },
         });
+        if (message.attachment) {
+          const cipher = account.credential?.accessTokenCipher;
+          if (!cipher) throw new Error("WhatsApp access token is unavailable for media download");
+          const accessToken = decryptSecret(
+            JSON.parse(Buffer.from(cipher).toString("utf8")),
+            decodeEncryptionKey(),
+          );
+          downloaded = await downloadWhatsAppAttachment(accessToken, message.attachment);
+        }
         await prisma.$transaction(async (tx) => {
           const conversation = await tx.conversation.upsert({
             where: {
@@ -136,7 +148,7 @@ export function createWhatsAppWebhookRouter(prisma: PrismaClient): Router {
             },
             select: { id: true },
           });
-          await tx.message.create({
+          const savedMessage = await tx.message.create({
             data: {
               conversationId: conversation.id,
               externalMessageId: message.externalMessageId,
@@ -147,7 +159,20 @@ export function createWhatsAppWebhookRouter(prisma: PrismaClient): Router {
               receivedAt: message.timestamp,
               metadata: { messageType: message.type } as Prisma.InputJsonValue,
             },
+            select: { id: true },
           });
+          if (message.attachment && downloaded) {
+            await tx.messageAttachment.create({
+              data: {
+                messageId: savedMessage.id,
+                fileName: downloaded.fileName,
+                mimeType: downloaded.mimeType,
+                byteSize: BigInt(downloaded.byteSize),
+                providerFileId: message.attachment.mediaId,
+                storageKey: downloaded.storageKey,
+              },
+            });
+          }
           await tx.providerEvent.update({
             where: {
               provider_externalEventId: {
@@ -160,11 +185,17 @@ export function createWhatsAppWebhookRouter(prisma: PrismaClient): Router {
         });
         processed += 1;
       } catch (error) {
+        if (downloaded) await removeWhatsAppAttachment(downloaded.storageKey).catch(() => undefined);
         if (typeof error === "object" && error !== null && "code" in error && error.code === "P2002") {
           duplicates += 1;
           continue;
         }
-        throw error;
+        await prisma.providerEvent.updateMany({
+          where: { provider: Provider.WHATSAPP, externalEventId: message.externalMessageId, processedAt: null },
+          data: { processingError: error instanceof Error ? error.message.slice(0, 500) : "WhatsApp message processing failed" },
+        }).catch(() => undefined);
+        response.status(503).json({ error: "WhatsApp message processing failed; retry later" });
+        return;
       }
     }
     response.status(200).json({ received: true, processed, duplicates });
