@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { describe, it } from "node:test";
-import { resolveUnipileProvider, verifyUnipileSignature } from "../src/channels/unipile-webhook.js";
+import { isDuplicateProviderEventError, resolveUnipileProvider, verifyUnipileSignature } from "../src/channels/unipile-webhook.js";
 import { assertUnipileAccountIdentity } from "../src/channels/unipile-routes.js";
 
 describe("Unipile webhook signature", () => {
@@ -48,5 +48,24 @@ describe("Unipile provider mapping", () => {
     assert.throws(() => resolveUnipileProvider(undefined), /Unsupported or missing/);
     assert.throws(() => resolveUnipileProvider("unknown-provider"), /Unsupported or missing/);
     assert.throws(() => resolveUnipileProvider("gmail"), /Unsupported or missing/);
+  });
+});
+
+describe("Unipile webhook event deduplication", () => {
+  it("acknowledges only the provider-event composite unique constraint", () => {
+    assert.equal(isDuplicateProviderEventError({
+      code: "P2002",
+      meta: { target: ["provider", "externalEventId"] },
+    }), true);
+    assert.equal(isDuplicateProviderEventError({
+      code: "P2002",
+      meta: { target: ["conversationId", "externalMessageId"] },
+    }), false);
+    assert.equal(isDuplicateProviderEventError({
+      code: "P2002",
+      meta: { target: ["email"] },
+    }), false);
+    assert.equal(isDuplicateProviderEventError({ code: "P2003", meta: { target: ["provider", "externalEventId"] } }), false);
+    assert.equal(isDuplicateProviderEventError(new Error("database unavailable")), false);
   });
 });
