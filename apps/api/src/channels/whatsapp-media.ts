@@ -117,7 +117,11 @@ export async function removeWhatsAppAttachment(storageKey: string, directory = S
 }
 
 /** Serves stored media only to an authenticated user in the owning tenant. */
-export function createWhatsAppMediaRouter(prisma: PrismaClient, requireAuth: RequestHandler): Router {
+export function createWhatsAppMediaRouter(
+  prisma: PrismaClient,
+  requireAuth: RequestHandler,
+  directory = STORAGE_DIR,
+): Router {
   const router = Router();
   router.get("/attachments/whatsapp/:attachmentId", requireAuth, async (request, response) => {
     const attachment = await prisma.messageAttachment.findFirst({
@@ -132,7 +136,7 @@ export function createWhatsAppMediaRouter(prisma: PrismaClient, requireAuth: Req
       return;
     }
     try {
-      const bytes = await readWhatsAppAttachment(attachment.storageKey);
+      const bytes = await readWhatsAppAttachment(attachment.storageKey, directory);
       const fileName = safeFileName(attachment.fileName, "attachment").replace(/["\\\\]/g, "_");
       response.setHeader("Content-Type", attachment.mimeType || "application/octet-stream");
       response.setHeader("Content-Length", String(bytes.byteLength));
