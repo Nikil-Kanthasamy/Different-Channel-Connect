@@ -91,17 +91,20 @@ export async function handleUnipileWebhook(
   const payload = event.payload ?? {};
 
   try {
-    await prisma.$transaction(async (tx) => {
-      await tx.providerEvent.create({
-        data: {
-          provider,
-          externalEventId: eventId,
-          channelAccountId: undefined,
-          eventType,
-          payload: event as unknown as Prisma.InputJsonValue,
-        },
-      });
+    await prisma.providerEvent.create({
+      data: {
+        provider,
+        externalEventId: eventId,
+        eventType,
+        payload: event as unknown as Prisma.InputJsonValue,
+      },
+    });
+  } catch (error) {
+    if (!isDuplicateProviderEventError(error)) throw error;
+  }
 
+  try {
+    await prisma.$transaction(async (tx) => {
       if (!accountId) {
         await tx.providerEvent.update({
           where: { provider_externalEventId: { provider, externalEventId: eventId } },
