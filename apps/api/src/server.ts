@@ -3,7 +3,7 @@ import "express-async-errors";
 import cors from "cors";
 import express from "express";
 import helmet from "helmet";
-import Redis from "ioredis";
+import { Redis } from "ioredis";
 import { PrismaClient, Provider } from "@prisma/client";
 import { z } from "zod";
 import { PROVIDERS } from "./channels/catalog.js";
