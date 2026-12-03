@@ -4,6 +4,7 @@ import { describe, it } from "node:test";
 import {
   normalizeWhatsAppWebhook,
   normalizeWhatsAppStatuses,
+  sendWhatsAppMedia,
   sendWhatsAppText,
   verifyMetaWebhookChallenge,
   verifyMetaWebhookSignature,
@@ -27,6 +28,58 @@ describe("WhatsApp Cloud API primitives", () => {
     assert.equal(requestBody.messaging_product, "whatsapp");
     assert.equal(requestBody.to, "15551234567");
     assert.equal(result.externalMessageId, "wamid.test");
+  });
+
+
+  it("sends WhatsApp document media using a public HTTPS link and preserves the idempotency key", async () => {
+    let body: Record<string, unknown> = {};
+    const result = await sendWhatsAppMedia({
+      phoneNumberId: "123456789",
+      accessToken: "test-token",
+      recipient: "+15551234567",
+      graphApiVersion: "v23.0",
+      idempotencyKey: "media-send-0001",
+      media: {
+        type: "document",
+        url: "https://cdn.example.test/invoice.pdf",
+        fileName: "invoice.pdf",
+        caption: "Your invoice",
+      },
+    }, async (url, init) => {
+      assert.equal(String(url), "https://graph.facebook.com/v23.0/123456789/messages");
+      assert.equal(new Headers(init?.headers).get("X-Idempotency-Key"), "media-send-0001");
+      body = JSON.parse(String(init?.body));
+      return new Response(JSON.stringify({ messages: [{ id: "wamid.media" }] }));
+    });
+    assert.equal(body.type, "document");
+    assert.deepEqual(body.document, {
+      link: "https://cdn.example.test/invoice.pdf",
+      caption: "Your invoice",
+      filename: "invoice.pdf",
+    });
+    assert.equal(result.externalMessageId, "wamid.media");
+  });
+
+  it("rejects insecure or credentialed WhatsApp media URLs before calling Meta", async () => {
+    for (const url of ["http://cdn.example.test/file.jpg", "https://user:pass@cdn.example.test/file.jpg", "https://cdn.example.test:8443/file.jpg"]) {
+      await assert.rejects(() => sendWhatsAppMedia({
+        phoneNumberId: "123456789",
+        accessToken: "test-token",
+        recipient: "15551234567",
+        graphApiVersion: "v23.0",
+        media: { type: "image", url },
+      }, async () => { throw new Error("fetch must not run"); }), /HTTPS/);
+    }
+  });
+
+  it("rejects captions for WhatsApp audio messages", async () => {
+    await assert.rejects(() => sendWhatsAppMedia({
+      phoneNumberId: "123456789",
+      accessToken: "test-token",
+      recipient: "15551234567",
+      graphApiVersion: "v23.0",
+      media: { type: "audio", url: "https://cdn.example.test/audio.ogg", caption: "Voice note" },
+    }, async () => { throw new Error("fetch must not run"); }), /do not support captions/);
   });
 
   it("rejects invalid recipients before making a request", async () => {
