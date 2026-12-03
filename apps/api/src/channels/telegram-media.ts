@@ -106,7 +106,7 @@ export async function downloadTelegramAttachment(
 
 export function createTelegramMediaRouter(prisma: PrismaClient, requireAuth: RequestHandler): Router {
   const router = Router();
-  router.get("/attachments/:attachmentId", requireAuth, async (request, response) => {
+  router.get("/attachments/telegram/:attachmentId", requireAuth, async (request, response) => {
     const attachment = await prisma.messageAttachment.findFirst({
       where: {
         id: String(request.params.attachmentId),
