@@ -98,6 +98,7 @@ export interface WhatsAppInboundMessage {
   text?: string;
   type: string;
   senderName?: string;
+  attachment?: { mediaId: string; fileName: string; mimeType?: string; byteSize?: number; caption?: string };
 }
 
 export function normalizeWhatsAppWebhook(payload: unknown): WhatsAppInboundMessage[] {
@@ -122,19 +123,37 @@ export function normalizeWhatsAppWebhook(payload: unknown): WhatsAppInboundMessa
         const message = candidate as {
           id?: string; from?: string; timestamp?: string; type?: string;
           text?: { body?: string };
+          image?: { id?: string; mime_type?: string; file_size?: number; caption?: string };
+          video?: { id?: string; mime_type?: string; file_size?: number; caption?: string };
+          audio?: { id?: string; mime_type?: string; file_size?: number };
+          document?: { id?: string; mime_type?: string; file_size?: number; filename?: string; caption?: string };
+          sticker?: { id?: string; mime_type?: string; file_size?: number };
         };
         if (!message.id || !message.from || !message.timestamp || !metadata?.phone_number_id) continue;
         const timestamp = new Date(Number(message.timestamp) * 1000);
         if (Number.isNaN(timestamp.getTime())) continue;
         const contact = contacts.find((item) => item.wa_id === message.from);
+        const media = message.type === "image" ? message.image :
+          message.type === "video" ? message.video :
+          message.type === "audio" ? message.audio :
+          message.type === "document" ? message.document :
+          message.type === "sticker" ? message.sticker : undefined;
+        const mediaId = media && "id" in media ? media.id : undefined;
         normalized.push({
           phoneNumberId: metadata.phone_number_id,
           externalMessageId: message.id,
           sender: message.from,
           timestamp,
-          text: message.text?.body,
+          text: message.text?.body ?? (media && "caption" in media ? media.caption : undefined),
           type: message.type ?? "unknown",
           senderName: contact?.profile?.name,
+          attachment: mediaId ? {
+            mediaId,
+            fileName: media && "filename" in media && media.filename ? media.filename : `whatsapp-${message.type}.${message.type === "image" ? "jpg" : message.type === "video" ? "mp4" : message.type === "audio" ? "bin" : message.type === "sticker" ? "webp" : "bin"}`,
+            mimeType: media && "mime_type" in media ? media.mime_type : undefined,
+            byteSize: media && "file_size" in media ? media.file_size : undefined,
+            caption: media && "caption" in media ? media.caption : undefined,
+          } : undefined,
         });
       }
     }
