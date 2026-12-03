@@ -29,7 +29,7 @@ function fallbackName(mimeType?: string): string {
 function allowedMediaUrl(value: string): URL {
   const url = new URL(value);
   const host = url.hostname.toLowerCase();
-  if (url.protocol !== "https:" ||
+  if (url.protocol !== "https:" || url.username || url.password || (url.port && url.port !== "443") ||
       !(host === "facebook.com" || host.endsWith(".facebook.com") ||
         host === "fbcdn.net" || host.endsWith(".fbcdn.net") ||
         host === "fbsbx.com" || host.endsWith(".fbsbx.com"))) {
@@ -54,6 +54,7 @@ export async function downloadWhatsAppAttachment(
   if (!/^v\d+\.\d+$/.test(version)) throw new Error("WHATSAPP_GRAPH_API_VERSION must be configured");
   const metadataResponse = await fetcher(`https://graph.facebook.com/${version}/${encodeURIComponent(media.mediaId)}`, {
     headers: { Authorization: "Bearer " + accessToken },
+    redirect: "error",
   });
   const metadata = await metadataResponse.json() as { url?: string; mime_type?: string; file_size?: number; error?: { message?: string } };
   if (!metadataResponse.ok || !metadata.url) {
@@ -64,7 +65,10 @@ export async function downloadWhatsAppAttachment(
     throw new Error("WhatsApp attachment exceeds the supported 20 MB limit");
   }
   const downloadUrl = allowedMediaUrl(metadata.url);
-  const fileResponse = await fetcher(downloadUrl, { headers: { Authorization: "Bearer " + accessToken } });
+  const fileResponse = await fetcher(downloadUrl, {
+    headers: { Authorization: "Bearer " + accessToken },
+    redirect: "error",
+  });
   if (!fileResponse.ok || !fileResponse.body) throw new Error("WhatsApp media download failed");
   const declaredLength = Number(fileResponse.headers.get("content-length"));
   if (Number.isFinite(declaredLength) && declaredLength > WHATSAPP_MAX_MEDIA_BYTES) {
