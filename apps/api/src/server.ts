@@ -15,6 +15,7 @@ import { createUnipileRouter } from "./channels/unipile-routes.js";
 import { createMessagingRouter } from "./channels/messaging-routes.js";
 import { createWhatsAppRouter } from "./channels/whatsapp-routes.js";
 import { createTelegramRouter } from "./channels/telegram-routes.js";
+import { createTelegramWebhookRouter, startTelegramWebhookRecoveryWorker } from "./channels/telegram-webhook.js";
 import { createWhatsAppWebhookRouter } from "./channels/whatsapp-webhook-routes.js";
 import { startWhatsAppWebhookRecoveryWorker } from "./channels/whatsapp-webhook-recovery.js";
 import { createLegacyMessagingAdapterRegistry } from "./channels/messaging-registry.js";
@@ -41,6 +42,7 @@ app.post("/api/v1/channels/webhook/unipile", express.raw({ type: "application/js
   }
 });
 app.use("/api/v1", createWhatsAppWebhookRouter(prisma));
+app.use("/api/v1", createTelegramWebhookRouter(prisma));
 app.use(express.json({ limit: "1mb" }));
 
 app.get("/health", async (_request, response) => {
@@ -68,7 +70,7 @@ app.get("/api/v1/providers/readiness", (_request, response) => {
     process.env.UNIPILE_WEBHOOK_SECRET &&
     publicCallbackBase.startsWith("https://")
   );
-  const telegram = Boolean(process.env.TOKEN_ENCRYPTION_KEY);
+  const telegram = Boolean(process.env.TOKEN_ENCRYPTION_KEY && process.env.API_BASE_URL?.startsWith("https://"));
   const whatsapp = Boolean(
     process.env.WHATSAPP_GRAPH_API_VERSION &&
     process.env.META_APP_SECRET &&
@@ -273,10 +275,12 @@ const server = app.listen(port, () => {
 });
 const stopWebhookRecovery = startUnipileWebhookRecoveryWorker(prisma);
 const stopWhatsAppWebhookRecovery = startWhatsAppWebhookRecoveryWorker(prisma);
+const stopTelegramWebhookRecovery = startTelegramWebhookRecoveryWorker(prisma);
 
 async function shutdown() {
   stopWebhookRecovery();
   stopWhatsAppWebhookRecovery();
+  stopTelegramWebhookRecovery();
   server.close();
   await prisma.$disconnect();
   if (redis) await redis.quit().catch(() => redis.disconnect());
