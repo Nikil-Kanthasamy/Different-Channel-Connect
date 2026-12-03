@@ -25,12 +25,20 @@ describe("FixedWindowRateLimiter", () => {
     assert.equal(limiter.consume("two", 1_000).allowed, true);
   });
 
-  it("bounds its key store", () => {
+  it("does not evict active buckets when the bounded key store is full", () => {
     const limiter = new FixedWindowRateLimiter(60_000, 1, 2);
-    limiter.consume("one", 1_000);
-    limiter.consume("two", 1_000);
-    limiter.consume("three", 1_000);
-    assert.equal(limiter.consume("three", 1_001).allowed, false);
-    assert.equal(limiter.consume("one", 1_001).allowed, true);
+    assert.equal(limiter.consume("one", 1_000).allowed, true);
+    assert.equal(limiter.consume("two", 1_000).allowed, true);
+
+    const unknown = limiter.consume("three", 1_001);
+    assert.equal(unknown.allowed, false);
+    assert.equal(unknown.retryAfterSeconds, 60);
+
+    // Existing clients retain their counters; a full store cannot reset quotas.
+    assert.equal(limiter.consume("one", 1_002).allowed, false);
+    assert.equal(limiter.consume("two", 1_002).allowed, false);
+
+    // A new client can enter once expired buckets have been pruned.
+    assert.equal(limiter.consume("three", 61_000).allowed, true);
   });
 });
