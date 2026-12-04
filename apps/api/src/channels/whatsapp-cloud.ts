@@ -17,7 +17,8 @@ export interface WhatsAppTextSendResult {
 export interface WhatsAppMediaSendInput extends Omit<WhatsAppTextSendInput, "text"> {
   media: {
     type: "image" | "video" | "audio" | "document";
-    url: string;
+    url?: string;
+    mediaId?: string;
     fileName?: string;
     caption?: string;
   };
@@ -106,12 +107,14 @@ export async function sendWhatsAppMedia(
   if (!/^\+?[1-9]\d{6,14}$/.test(input.recipient)) {
     throw new Error("WhatsApp recipient must be a phone number in international format");
   }
-  const url = validateMediaUrl(input.media.url);
+  if (Boolean(input.media.url) === Boolean(input.media.mediaId)) throw new Error("Provide exactly one WhatsApp media URL or uploaded media ID");
+  const url = input.media.mediaId ? undefined : validateMediaUrl(input.media.url ?? "");
+  if (input.media.mediaId && !/^[A-Za-z0-9_-]{1,256}$/.test(input.media.mediaId)) throw new Error("WhatsApp media ID is invalid");
   const caption = input.media.caption?.trim();
   if (caption && caption.length > 1024) throw new Error("WhatsApp media captions cannot exceed 1024 characters");
   if (input.media.type === "audio" && caption) throw new Error("WhatsApp audio messages do not support captions");
   const version = graphVersion(input.graphApiVersion);
-  const mediaContent: Record<string, string> = { link: url };
+  const mediaContent: Record<string, string> = input.media.mediaId ? { id: input.media.mediaId } : { link: url! };
   if (caption && input.media.type !== "audio") mediaContent.caption = caption;
   if (input.media.type === "document" && input.media.fileName) {
     mediaContent.filename = input.media.fileName.slice(0, 240);
