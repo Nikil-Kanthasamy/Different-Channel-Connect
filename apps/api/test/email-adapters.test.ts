@@ -37,6 +37,29 @@ describe("GmailAdapter", () => {
     assert.ok(JSON.parse(requestBody).raw);
   });
 
+  it("sends HTML and plain text as multipart alternatives", async () => {
+    let raw = "";
+    const adapter = new GmailAdapter(async () => "test-token", async (_input, init) => {
+      raw = Buffer.from(JSON.parse(String(init?.body)).raw, "base64url").toString("utf8");
+      return new Response(JSON.stringify({ id: "html-1", threadId: "thread-html" }), { status: 200 });
+    });
+    await adapter.sendEmail({
+      account,
+      to: [{ address: "person@example.com", name: 'A "quoted" name' }],
+      subject: "Café update",
+      textBody: "Plain version",
+      htmlBody: "<p>Rich version</p>",
+      idempotencyKey: "html-send-1",
+    });
+    assert.match(raw, /Content-Type: multipart\/alternative/);
+    assert.match(raw, /Content-Type: text\/plain; charset=UTF-8/);
+    assert.match(raw, /Content-Type: text\/html; charset=UTF-8/);
+    assert.match(raw, /=?UTF-8\?B\?/);
+    assert.match(raw, /Plain version/);
+    assert.match(raw, /Rich version/);
+    assert.match(raw, /A \\"quoted\\" name/);
+  });
+
   it("reply-all includes the original sender and other recipients without replying to the mailbox", async () => {
     let sendBody = "";
     let call = 0;
