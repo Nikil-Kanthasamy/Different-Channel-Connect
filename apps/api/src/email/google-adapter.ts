@@ -131,38 +131,38 @@ export class GmailAdapter implements EmailProviderAdapter {
   }
 
   async sendEmail(input: EmailComposeInput) {
-    const cleanHeader = (value: string) => value.replace(/[\\r\\n\\x00-\\x1f\\x7f]/g, " ").trim();
+    const cleanHeader = (value: string) => value.replace(/[\r\n\x00-\x1f\x7f]/g, " ").trim();
     const recipients = (label: string, list: EmailAddress[] = []) =>
       list.length ? label + ": " + list.map((item) => {
         const address = cleanHeader(item.address);
         if (!item.name) return address;
-        const name = cleanHeader(item.name).replace(/\\\\/g, "\\\\\\").replace(/"/g, '\\"');
+        const name = cleanHeader(item.name).replace(/\\/g, "\\\\").replace(/"/g, '\\"');
         return '"' + name + '" <' + address + ">";
-      }).join(", ") + "\\r\\n" : "";
+      }).join(", ") + "\r\n" : "";
     const subject = cleanHeader(input.subject);
-    const subjectHeader = /[^\\x20-\\x7e]/.test(subject)
+    const subjectHeader = /[^\x20-\x7e]/.test(subject)
       ? "=?UTF-8?B?" + Buffer.from(subject, "utf8").toString("base64") + "?="
       : subject;
     const headers =
       recipients("To", input.to) +
       recipients("Cc", input.cc) +
       recipients("Bcc", input.bcc) +
-      "Subject: " + subjectHeader + "\\r\\n" +
-      (input.inReplyToHeader ? "In-Reply-To: " + cleanHeader(input.inReplyToHeader) + "\\r\\n" : "") +
-      (input.referencesHeader ? "References: " + cleanHeader(input.referencesHeader) + "\\r\\n" : "") +
-      "MIME-Version: 1.0\\r\\n";
-    const encodePart = (value: string) => Buffer.from(value, "utf8").toString("base64").match(/.{1,76}/g)?.join("\\r\\n") ?? "";
+      "Subject: " + subjectHeader + "\r\n" +
+      (input.inReplyToHeader ? "In-Reply-To: " + cleanHeader(input.inReplyToHeader) + "\r\n" : "") +
+      (input.referencesHeader ? "References: " + cleanHeader(input.referencesHeader) + "\r\n" : "") +
+      "MIME-Version: 1.0\r\n";
+    const encodePart = (value: string) => Buffer.from(value, "utf8").toString("base64").match(/.{1,76}/g)?.join("\r\n") ?? "";
     let mimeBody: string;
     if (input.htmlBody && input.textBody) {
       const boundary = "dc-alt-" + createHash("sha256").update(input.idempotencyKey).digest("hex").slice(0, 24);
-      mimeBody = "Content-Type: multipart/alternative; boundary=\"" + boundary + "\"\\r\\n\\r\\n" +
-        "--" + boundary + "\\r\\nContent-Type: text/plain; charset=UTF-8\\r\\nContent-Transfer-Encoding: base64\\r\\n\\r\\n" +
-        encodePart(input.textBody) + "\\r\\n--" + boundary + "\\r\\nContent-Type: text/html; charset=UTF-8\\r\\nContent-Transfer-Encoding: base64\\r\\n\\r\\n" +
-        encodePart(input.htmlBody) + "\\r\\n--" + boundary + "--";
+      mimeBody = "Content-Type: multipart/alternative; boundary=\"" + boundary + "\"\r\n\r\n" +
+        "--" + boundary + "\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n" +
+        encodePart(input.textBody) + "\r\n--" + boundary + "\r\nContent-Type: text/html; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n" +
+        encodePart(input.htmlBody) + "\r\n--" + boundary + "--";
     } else if (input.htmlBody) {
-      mimeBody = "Content-Type: text/html; charset=UTF-8\\r\\nContent-Transfer-Encoding: base64\\r\\n\\r\\n" + encodePart(input.htmlBody);
+      mimeBody = "Content-Type: text/html; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n" + encodePart(input.htmlBody);
     } else {
-      mimeBody = "Content-Type: text/plain; charset=UTF-8\\r\\nContent-Transfer-Encoding: base64\\r\\n\\r\\n" + encodePart(input.textBody ?? "");
+      mimeBody = "Content-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n" + encodePart(input.textBody ?? "");
     }
     const result = await this.request<{ id: string; threadId: string }>(input.account, "/messages/send", {
       method: "POST",
