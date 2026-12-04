@@ -54,9 +54,9 @@ describe("GmailAdapter", () => {
     assert.match(raw, /Content-Type: multipart\/alternative/);
     assert.match(raw, /Content-Type: text\/plain; charset=UTF-8/);
     assert.match(raw, /Content-Type: text\/html; charset=UTF-8/);
-    assert.match(raw, /=?UTF-8\?B\?/);
-    assert.match(raw, /Plain version/);
-    assert.match(raw, /Rich version/);
+    assert.match(raw, /Subject: =\?UTF-8\?B\?/);
+    assert.ok(raw.includes(Buffer.from("Plain version").toString("base64")));
+    assert.ok(raw.includes(Buffer.from("<p>Rich version</p>").toString("base64")));
     assert.match(raw, /A \\"quoted\\" name/);
   });
 
