@@ -62,6 +62,7 @@ describe("Instagram Login messaging", () => {
           { type: "ig_reel", payload: { url: "https://scontent.cdninstagram.com/reel.mp4", title: "Reel" } },
           { type: "ephemeral", payload: { url: "https://scontent.cdninstagram.com/view-once.jpg" } },
           { type: "story", payload: { url: "https://scontent.cdninstagram.com/story.jpg" } },
+          { type: "story_mention", payload: { url: "https://scontent.cdninstagram.com/story-mention.jpg" } },
         ] } },
         { sender: { id: "17841400000000001" }, timestamp: 1_700_000_000_001, message: { mid: "mid.2", text: "Echo", is_echo: true } },
         { sender: { id: "1234567890123" }, timestamp: 1_700_000_000_002, delivery: { mids: ["mid.1"] } },
@@ -80,6 +81,7 @@ describe("Instagram Login messaging", () => {
       { type: "ig_reel", url: "https://scontent.cdninstagram.com/reel.mp4", title: "Reel" },
       { type: "ephemeral" },
       { type: "story" },
+      { type: "story_mention" },
     ]);
     assert.equal(events[1]?.unsupported, true);
   });
