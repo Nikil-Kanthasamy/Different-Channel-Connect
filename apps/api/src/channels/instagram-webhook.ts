@@ -1,0 +1,98 @@
+import express, { Router } from "express";
+import { Prisma, PrismaClient, Provider } from "@prisma/client";
+import { normalizeInstagramWebhook, verifyInstagramWebhookSignature } from "./instagram-cloud.js";
+
+export function createInstagramWebhookRouter(prisma: PrismaClient): Router {
+  const router = Router();
+  router.get("/webhooks/instagram", (request, response) => {
+    const mode = request.query["hub.mode"];
+    const token = request.query["hub.verify_token"];
+    const challenge = request.query["hub.challenge"];
+    if (mode !== "subscribe" || typeof token !== "string" || typeof challenge !== "string" ||
+      !process.env.INSTAGRAM_WEBHOOK_VERIFY_TOKEN ||
+      token.length !== process.env.INSTAGRAM_WEBHOOK_VERIFY_TOKEN.length ||
+      token !== process.env.INSTAGRAM_WEBHOOK_VERIFY_TOKEN) {
+      response.status(403).send("Webhook verification failed");
+      return;
+    }
+    response.status(200).type("text/plain").send(challenge);
+  });
+
+  router.post("/webhooks/instagram", express.raw({ type: "application/json", limit: "2mb" }), async (request, response) => {
+    const rawBody = Buffer.isBuffer(request.body) ? request.body : Buffer.from([]);
+    if (!verifyInstagramWebhookSignature(rawBody, request.header("x-hub-signature-256"), process.env.META_APP_SECRET || "")) {
+      response.status(401).json({ error: "Invalid Meta webhook signature" });
+      return;
+    }
+    let payload: unknown;
+    try { payload = JSON.parse(rawBody.toString("utf8")); }
+    catch { response.status(400).json({ error: "Invalid webhook JSON" }); return; }
+    const messages = normalizeInstagramWebhook(payload);
+    let processed = 0;
+    let duplicates = 0;
+    for (const message of messages) {
+      const account = await prisma.channelAccount.findFirst({
+        where: { provider: Provider.INSTAGRAM, externalAccountId: message.instagramUserId, status: "CONNECTED" },
+        select: { id: true },
+      });
+      if (!account) {
+        response.status(503).json({ error: "Instagram account is not connected yet" });
+        return;
+      }
+      try {
+        await prisma.providerEvent.create({
+          data: {
+            provider: Provider.INSTAGRAM,
+            externalEventId: message.externalMessageId,
+            channelAccountId: account.id,
+            eventType: "message.received",
+            payload: message as unknown as Prisma.InputJsonValue,
+          },
+        });
+        await prisma.$transaction(async (tx) => {
+          const conversation = await tx.conversation.upsert({
+            where: { channelAccountId_externalThreadId: { channelAccountId: account.id, externalThreadId: message.senderId } },
+            create: {
+              channelAccountId: account.id,
+              externalThreadId: message.senderId,
+              participantSummary: [{ externalId: message.senderId }] as Prisma.InputJsonValue,
+              lastMessageAt: message.timestamp,
+              unreadCount: 1,
+            },
+            update: { lastMessageAt: message.timestamp, unreadCount: { increment: 1 } },
+            select: { id: true },
+          });
+          await tx.message.create({
+            data: {
+              conversationId: conversation.id,
+              externalMessageId: message.externalMessageId,
+              direction: "INBOUND",
+              senderExternalId: message.senderId,
+              textBody: message.text,
+              receivedAt: message.timestamp,
+              metadata: { provider: "instagram" } as Prisma.InputJsonValue,
+            },
+          });
+          await tx.providerEvent.update({
+            where: { provider_externalEventId: { provider: Provider.INSTAGRAM, externalEventId: message.externalMessageId } },
+            data: { processedAt: new Date(), processingError: null },
+          });
+        });
+        processed += 1;
+      } catch (error) {
+        if (typeof error === "object" && error !== null && "code" in error && error.code === "P2002") {
+          duplicates += 1;
+          continue;
+        }
+        await prisma.providerEvent.updateMany({
+          where: { provider: Provider.INSTAGRAM, externalEventId: message.externalMessageId, processedAt: null },
+          data: { processingError: error instanceof Error ? error.message.slice(0, 500) : "Instagram message processing failed" },
+        }).catch(() => undefined);
+        response.status(503).json({ error: "Instagram message processing failed; retry later" });
+        return;
+      }
+    }
+    response.status(200).json({ received: true, processed, duplicates });
+  });
+  return router;
+}
