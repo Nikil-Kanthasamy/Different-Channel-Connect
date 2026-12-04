@@ -60,6 +60,32 @@ describe("GmailAdapter", () => {
     assert.match(raw, /A \\"quoted\\" name/);
   });
 
+  it("wraps Gmail attachments in multipart/mixed and preserves the message body", async () => {
+    let raw = "";
+    const adapter = new GmailAdapter(async () => "test-token", async (_input, init) => {
+      raw = Buffer.from(JSON.parse(String(init?.body)).raw, "base64url").toString("utf8");
+      return new Response(JSON.stringify({ id: "attachment-1", threadId: "thread-attachment" }), { status: 200 });
+    });
+    await adapter.sendEmail({
+      account,
+      to: [{ address: "person@example.com" }],
+      subject: "File attached",
+      textBody: "See the file",
+      attachments: [{
+        fileName: "résumé.pdf",
+        mimeType: "application/pdf",
+        contentBase64: Buffer.from("sample PDF bytes").toString("base64"),
+      }],
+      idempotencyKey: "attachment-send-1",
+    });
+    assert.match(raw, /Content-Type: multipart\/mixed; boundary=/);
+    assert.match(raw, /Content-Type: text\/plain; charset=UTF-8/);
+    assert.match(raw, /Content-Disposition: attachment;/);
+    assert.match(raw, /filename\*=UTF-8''r%C3%A9sum%C3%A9\.pdf/);
+    assert.ok(raw.includes(Buffer.from("See the file").toString("base64")));
+    assert.ok(raw.includes(Buffer.from("sample PDF bytes").toString("base64")));
+  });
+
   it("reply-all includes the original sender and other recipients without replying to the mailbox", async () => {
     let sendBody = "";
     let call = 0;
