@@ -71,7 +71,7 @@ export class WhatsAppCloudMessagingAdapter implements ProviderAdapter {
     });
     const messages: NormalizedMessage[] = (conversation?.messages ?? []).map((message) => {
       const metadata = message.metadata as {
-        media?: { url?: string; fileName?: string; mimeType?: string };
+        media?: { url?: string; mediaId?: string; fileName?: string; mimeType?: string };
       } | undefined;
       return {
       externalMessageId: message.externalMessageId,
@@ -92,9 +92,10 @@ export class WhatsAppCloudMessagingAdapter implements ProviderAdapter {
           providerFileId: attachment.providerFileId ?? undefined,
           url: "/api/v1/attachments/whatsapp/" + attachment.id,
         })),
-        ...(metadata?.media?.url ? [{
+        ...(metadata?.media && (metadata.media.url || metadata.media.mediaId) ? [{
           fileName: metadata.media.fileName ?? "whatsapp-media",
           mimeType: metadata.media.mimeType,
+          providerFileId: metadata.media.mediaId,
           url: metadata.media.url,
         }] : []),
       ],
