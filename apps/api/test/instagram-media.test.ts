@@ -1,0 +1,63 @@
+import assert from "node:assert/strict";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { describe, it } from "node:test";
+import { downloadInstagramAttachment, INSTAGRAM_MAX_MEDIA_BYTES, removeInstagramAttachment } from "../src/channels/instagram-media.js";
+
+describe("Instagram attachment storage", () => {
+  it("downloads allowlisted Meta CDN media into private opaque storage", async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), "instagram-media-"));
+    try {
+      const stored = await downloadInstagramAttachment({
+        url: "https://scontent.cdninstagram.com/photo.jpg", type: "image",
+      }, {
+        directory,
+        fetcher: async (url, init) => {
+          assert.equal(String(url), "https://scontent.cdninstagram.com/photo.jpg");
+          assert.equal(init?.redirect, "error");
+          return new Response(Buffer.from("image-bytes"), {
+            headers: { "content-type": "image/jpeg", "content-length": "11" },
+          });
+        },
+      });
+      assert.match(stored.storageKey, /^[0-9a-f-]{36}$/i);
+      assert.equal(stored.mimeType, "image/jpeg");
+      assert.equal(stored.byteSize, 11);
+      assert.deepEqual(await readFile(path.join(directory, stored.storageKey)), Buffer.from("image-bytes"));
+      await removeInstagramAttachment(stored.storageKey, directory);
+      await assert.rejects(() => readFile(path.join(directory, stored.storageKey)));
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("rejects arbitrary hosts, non-HTTPS URLs, and unsupported attachment types before fetching", async () => {
+    let calls = 0;
+    const fetcher = async () => { calls += 1; return new Response("x"); };
+    await assert.rejects(() => downloadInstagramAttachment({ url: "https://example.com/a.jpg", type: "image" }, { fetcher }), /invalid media URL/);
+    await assert.rejects(() => downloadInstagramAttachment({ url: "http://scontent.cdninstagram.com/a.jpg", type: "image" }, { fetcher }), /invalid media URL/);
+    await assert.rejects(() => downloadInstagramAttachment({ url: "https://scontent.cdninstagram.com/a.jpg", type: "ephemeral" }, { fetcher }), /not downloadable/);
+    assert.equal(calls, 0);
+  });
+
+  it("enforces the media size limit while streaming, even without a content-length header", async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), "instagram-media-limit-"));
+    try {
+      await assert.rejects(() => downloadInstagramAttachment({
+        url: "https://lookaside.fbsbx.com/large.bin", type: "file",
+      }, {
+        directory,
+        fetcher: async () => new Response(new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(new Uint8Array(INSTAGRAM_MAX_MEDIA_BYTES));
+            controller.enqueue(new Uint8Array(1));
+            controller.close();
+          },
+        }), { headers: { "content-type": "application/octet-stream" } }),
+      }), /20 MB limit/);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+});
