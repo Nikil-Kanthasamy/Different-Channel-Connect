@@ -188,6 +188,7 @@ export class GmailAdapter implements EmailProviderAdapter {
     const result = await this.request<{ id: string; threadId: string }>(input.account, "/messages/send", {
       method: "POST",
       body: JSON.stringify({ raw: encodeBase64Url(headers + messageBody), threadId: input.threadId }),
+    });
     return { externalMessageId: result.id, threadId: result.threadId };
   }
 
