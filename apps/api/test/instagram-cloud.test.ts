@@ -55,14 +55,27 @@ describe("Instagram Login messaging", () => {
       object: "instagram",
       entry: [{ id: "17841400000000001", messaging: [
         { sender: { id: "1234567890123" }, timestamp: 1_700_000_000_000, message: { mid: "mid.1", text: "Hello" } },
+        { sender: { id: "1234567890123" }, timestamp: 1_700_000_000_003, message: { mid: "mid.3", attachments: [
+          { type: "image", payload: { url: "https://scontent.cdninstagram.com/photo.jpg" } },
+          { type: "video", payload: { url: "https://scontent.cdninstagram.com/video.mp4" } },
+          { type: "ig_post", payload: { ig_post_media_id: "post.1", title: "Shared post" } },
+          { type: "story", payload: { url: "https://scontent.cdninstagram.com/story.jpg" } },
+        ] } },
         { sender: { id: "17841400000000001" }, timestamp: 1_700_000_000_001, message: { mid: "mid.2", text: "Echo", is_echo: true } },
         { sender: { id: "1234567890123" }, timestamp: 1_700_000_000_002, delivery: { mids: ["mid.1"] } },
       ] }],
     });
-    assert.equal(events.length, 1);
+    assert.equal(events.length, 2);
     assert.equal(events[0]?.instagramUserId, "17841400000000001");
     assert.equal(events[0]?.senderId, "1234567890123");
     assert.equal(events[0]?.text, "Hello");
+    assert.deepEqual(events[0]?.attachments, []);
+    assert.equal(events[1]?.text, undefined);
+    assert.deepEqual(events[1]?.attachments, [
+      { type: "image", url: "https://scontent.cdninstagram.com/photo.jpg" },
+      { type: "video", url: "https://scontent.cdninstagram.com/video.mp4" },
+      { type: "ig_post", mediaId: "post.1", title: "Shared post" },
+    ]);
   });
 
   it("verifies Meta webhook signatures over the exact raw body", () => {
