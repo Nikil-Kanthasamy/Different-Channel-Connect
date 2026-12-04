@@ -22,6 +22,33 @@ describe("GmailAdapter", () => {
     assert.deepEqual(folders[0], { id: "INBOX", name: "INBOX", unreadCount: 2, totalCount: 9 });
   });
 
+  it("collects participants across every message in a Gmail thread", async () => {
+    const adapter = new GmailAdapter(async () => "test-token", async (input) => {
+      const url = String(input);
+      if (url.includes("/threads?")) {
+        return new Response(JSON.stringify({ threads: [{ id: "thread-participants" }] }), { status: 200 });
+      }
+      return new Response(JSON.stringify({
+        messages: [
+          { internalDate: "1000", payload: { headers: [
+            { name: "Subject", value: "Group conversation" },
+            { name: "From", value: "Owner <owner@example.com>" },
+            { name: "To", value: "First <first@example.com>" },
+          ] } },
+          { internalDate: "2000", payload: { headers: [
+            { name: "From", value: "Second <second@example.com>" },
+            { name: "To", value: "Owner <owner@example.com>" },
+            { name: "Cc", value: "Observer <observer@example.com>, first@example.com" },
+          ] } },
+        ],
+      }), { status: 200 });
+    });
+    const result = await adapter.listThreads({ account, limit: 10 });
+    assert.deepEqual(result.items[0]?.participants.map((item) => item.address), [
+      "owner@example.com", "first@example.com", "second@example.com", "observer@example.com",
+    ]);
+  });
+
   it("sends a Gmail message using the messages send endpoint", async () => {
     let requestBody = "";
     const adapter = new GmailAdapter(async () => "test-token", async (input, init) => {
