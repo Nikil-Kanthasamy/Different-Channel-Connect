@@ -94,7 +94,7 @@ export function createMessagingRouter(prisma: PrismaClient, requireAuth: Request
         type: z.enum(["image", "video", "audio", "document"]),
         url: z.string().url().max(4096).refine((value) => {
           try { const parsed = new URL(value); return parsed.protocol === "https:" && !parsed.username && !parsed.password && (!parsed.port || parsed.port === "443"); } catch { return false; }
-        }, "Media URL must use HTTPS"),
+        }, "Media URL must use HTTPS").optional(),
         mediaId: z.string().regex(/^[A-Za-z0-9_-]{1,256}$/).optional(),
         fileName: z.string().max(240).optional(),
         mimeType: z.string().max(160).optional(),
