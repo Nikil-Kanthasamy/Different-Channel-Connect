@@ -6,6 +6,7 @@ import {
   normalizeWhatsAppStatuses,
   sendWhatsAppMedia,
   sendWhatsAppText,
+  uploadWhatsAppMedia,
   verifyMetaWebhookChallenge,
   verifyMetaWebhookSignature,
 } from "../src/channels/whatsapp-cloud.js";
@@ -58,6 +59,58 @@ describe("WhatsApp Cloud API primitives", () => {
       filename: "invoice.pdf",
     });
     assert.equal(result.externalMessageId, "wamid.media");
+  });
+
+  it("uploads a workspace file to Meta and returns its media ID", async () => {
+    let uploadedForm: FormData | undefined;
+    const result = await uploadWhatsAppMedia({
+      phoneNumberId: "123456789",
+      accessToken: "test-token",
+      bytes: Buffer.from("pdf-data"),
+      mimeType: "application/pdf",
+      fileName: "../invoice.pdf",
+      graphApiVersion: "v23.0",
+    }, async (url, init) => {
+      assert.equal(String(url), "https://graph.facebook.com/v23.0/123456789/media");
+      assert.equal(new Headers(init?.headers).get("Authorization"), "Bearer test-token");
+      assert.ok(init?.body instanceof FormData);
+      uploadedForm = init?.body as FormData;
+      return new Response(JSON.stringify({ id: "meta-media-123" }));
+    });
+    assert.equal(uploadedForm?.get("messaging_product"), "whatsapp");
+    assert.equal(uploadedForm?.get("type"), "application/pdf");
+    const file = uploadedForm?.get("file") as File;
+    assert.equal(file.name, "invoice.pdf");
+    assert.equal(file.type, "application/pdf");
+    assert.equal(result.mediaId, "meta-media-123");
+    assert.equal(result.byteSize, 8);
+  });
+
+  it("rejects unsupported media types and oversized workspace uploads before calling Meta", async () => {
+    let calls = 0;
+    const fetcher = async () => { calls += 1; return new Response("{}"); };
+    await assert.rejects(() => uploadWhatsAppMedia({
+      phoneNumberId: "123456789", accessToken: "token", bytes: Buffer.from("x"),
+      mimeType: "application/x-custom", fileName: "archive.bin", graphApiVersion: "v23.0",
+    }, fetcher), /does not support this media type/);
+    await assert.rejects(() => uploadWhatsAppMedia({
+      phoneNumberId: "123456789", accessToken: "token", bytes: Buffer.alloc(20 * 1024 * 1024 + 1),
+      mimeType: "application/pdf", fileName: "large.pdf", graphApiVersion: "v23.0",
+    }, fetcher), /between 1 byte and 20 MB/);
+    assert.equal(calls, 0);
+  });
+
+  it("sends a previously uploaded WhatsApp media ID without requiring a public URL", async () => {
+    let body: Record<string, unknown> = {};
+    await sendWhatsAppMedia({
+      phoneNumberId: "123456789", accessToken: "test-token", recipient: "15551234567",
+      graphApiVersion: "v23.0",
+      media: { type: "image", mediaId: "meta-media-123", caption: "Uploaded photo" },
+    }, async (_url, init) => {
+      body = JSON.parse(String(init?.body));
+      return new Response(JSON.stringify({ messages: [{ id: "wamid.uploaded" }] }));
+    });
+    assert.deepEqual(body.image, { id: "meta-media-123", caption: "Uploaded photo" });
   });
 
   it("rejects insecure or credentialed WhatsApp media URLs before calling Meta", async () => {
