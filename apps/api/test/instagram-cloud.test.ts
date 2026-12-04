@@ -100,6 +100,22 @@ describe("Instagram Login messaging", () => {
     assert.equal(events[1]?.unsupported, true);
   });
 
+  it("preserves Business Agent handoff annotations from Instagram messages", () => {
+    const events = normalizeInstagramWebhook({
+      object: "instagram",
+      entry: [{ id: "17841400000000001", messaging: [{
+        sender: { id: "1234567890123" }, timestamp: 1_700_000_000_000,
+        message: {
+          mid: "mid.handoff", admin_text: "A human agent will take over this conversation.",
+          handoff_reason: "human_requested",
+        },
+      }] }],
+    });
+    assert.equal(events.length, 1);
+    assert.equal(events[0]?.adminText, "A human agent will take over this conversation.");
+    assert.equal(events[0]?.handoffReason, "human_requested");
+  });
+
   it("verifies Meta webhook signatures over the exact raw body", () => {
     const body = Buffer.from('{"object":"instagram"}');
     assert.equal(verifyInstagramWebhookSignature(body, undefined, "secret"), false);
