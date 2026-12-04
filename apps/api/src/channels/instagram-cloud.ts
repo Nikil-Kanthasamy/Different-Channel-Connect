@@ -63,12 +63,40 @@ export async function sendInstagramText(
   return { externalMessageId: data.message_id, acceptedAt: new Date() };
 }
 
+export interface InstagramInboundAttachment {
+  type: string;
+  url?: string;
+  mediaId?: string;
+  title?: string;
+}
+
 export interface InstagramInboundMessage {
   instagramUserId: string;
   senderId: string;
   externalMessageId: string;
   timestamp: Date;
   text?: string;
+  attachments: InstagramInboundAttachment[];
+  unsupported: boolean;
+}
+
+const INSTAGRAM_ATTACHMENT_TYPES = new Set(["image", "video", "audio", "file", "ig_post", "ig_reel", "reel"]);
+
+/** Extracts supported message attachments without trusting arbitrary webhook fields as URLs. */
+function normalizeInstagramAttachments(value: unknown): InstagramInboundAttachment[] {
+  if (!Array.isArray(value)) return [];
+  const output: InstagramInboundAttachment[] = [];
+  for (const raw of value) {
+    if (typeof raw !== "object" || raw === null) continue;
+    const item = raw as { type?: unknown; payload?: { url?: unknown; ig_post_media_id?: unknown; title?: unknown } };
+    if (typeof item.type !== "string" || !INSTAGRAM_ATTACHMENT_TYPES.has(item.type)) continue;
+    const payload = item.payload;
+    const url = typeof payload?.url === "string" ? payload.url : undefined;
+    const mediaId = typeof payload?.ig_post_media_id === "string" ? payload.ig_post_media_id : undefined;
+    const title = typeof payload?.title === "string" ? payload.title.slice(0, 1000) : undefined;
+    output.push({ type: item.type, ...(url ? { url } : {}), ...(mediaId ? { mediaId } : {}), ...(title ? { title } : {}) });
+  }
+  return output;
 }
 
 /** Normalizes Instagram Login messaging webhook events; ignores delivery-only events. */
@@ -87,9 +115,12 @@ export function normalizeInstagramWebhook(payload: unknown): InstagramInboundMes
       if (typeof raw !== "object" || raw === null) continue;
       const event = raw as {
         sender?: { id?: string }; timestamp?: number;
-        message?: { mid?: string; text?: string; is_echo?: boolean };
+        message?: { mid?: string; text?: string; is_echo?: boolean; is_unsupported?: boolean; attachments?: unknown };
       };
-      if (!event.sender?.id || !event.message?.mid || !event.message.text || event.message.is_echo) continue;
+      if (!event.sender?.id || !event.message?.mid || event.message.is_echo) continue;
+      const attachments = normalizeInstagramAttachments(event.message.attachments);
+      const text = typeof event.message.text === "string" ? event.message.text : undefined;
+      if (!text && attachments.length === 0 && !event.message.is_unsupported) continue;
       const timestamp = new Date(Number(event.timestamp));
       if (Number.isNaN(timestamp.getTime())) continue;
       output.push({
@@ -97,7 +128,9 @@ export function normalizeInstagramWebhook(payload: unknown): InstagramInboundMes
         senderId: event.sender.id,
         externalMessageId: event.message.mid,
         timestamp,
-        text: event.message.text,
+        ...(text ? { text } : {}),
+        attachments,
+        unsupported: event.message.is_unsupported === true,
       });
     }
   }
