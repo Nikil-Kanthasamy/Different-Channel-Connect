@@ -81,7 +81,7 @@ export function createInstagramWebhookRouter(prisma: PrismaClient): Router {
                 provider: "instagram",
                 attachments: message.attachments,
                 unsupported: message.unsupported,
-              } as Prisma.InputJsonValue,
+              } as unknown as Prisma.InputJsonValue,
             },
           });
           await tx.providerEvent.update({
