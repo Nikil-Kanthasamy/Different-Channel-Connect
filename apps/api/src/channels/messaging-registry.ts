@@ -4,6 +4,7 @@ import type { Capability, ProviderId } from "./catalog.js";
 import { UnipileMessagingAdapter } from "./unipile-adapter.js";
 import { WhatsAppCloudMessagingAdapter } from "./whatsapp-messaging-adapter.js";
 import { TelegramBotMessagingAdapter } from "./telegram-messaging-adapter.js";
+import { InstagramMessagingAdapter } from "./instagram-messaging-adapter.js";
 
 export type MessagingAdapterFactory = (
   account: ConnectedAccount,
@@ -39,7 +40,7 @@ export function createLegacyMessagingAdapterRegistry(prisma: PrismaClient): Mess
     new UnipileMessagingAdapter(account.provider, account, capabilities);
   return createMessagingAdapterRegistry({
     whatsapp: (account, capabilities) => new WhatsAppCloudMessagingAdapter(prisma, account, capabilities),
-    instagram: legacyFactory,
+    instagram: (account, capabilities) => new InstagramMessagingAdapter(prisma, account, capabilities),
     linkedin: legacyFactory,
     telegram: (account, capabilities) => new TelegramBotMessagingAdapter(prisma, account, capabilities),
   });
