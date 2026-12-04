@@ -31,6 +31,7 @@ export function createInstagramWebhookRouter(prisma: PrismaClient): Router {
     const messages = normalizeInstagramWebhook(payload);
     let processed = 0;
     let duplicates = 0;
+
     for (const message of messages) {
       const account = await prisma.channelAccount.findFirst({
         where: { provider: Provider.INSTAGRAM, externalAccountId: message.instagramUserId, status: "CONNECTED" },
@@ -41,17 +42,21 @@ export function createInstagramWebhookRouter(prisma: PrismaClient): Router {
         return;
       }
       try {
-        await prisma.providerEvent.createMany({
-          data: [{
-            provider: Provider.INSTAGRAM,
-            externalEventId: message.externalMessageId,
-            channelAccountId: account.id,
-            eventType: "message.received",
-            payload: message as unknown as Prisma.InputJsonValue,
-          }],
-          skipDuplicates: true,
-        });
-        await prisma.$transaction(async (tx) => {
+        // Receipt, conversation, and message commit together. Meta retries therefore
+        // cannot increment unread counts twice or leave a receipt without its message.
+        const inserted = await prisma.$transaction(async (tx) => {
+          const receipt = await tx.providerEvent.createMany({
+            data: [{
+              provider: Provider.INSTAGRAM,
+              externalEventId: message.externalMessageId,
+              channelAccountId: account.id,
+              eventType: "message.received",
+              payload: message as unknown as Prisma.InputJsonValue,
+            }],
+            skipDuplicates: true,
+          });
+          if (receipt.count === 0) return false;
+
           const conversation = await tx.conversation.upsert({
             where: { channelAccountId_externalThreadId: { channelAccountId: account.id, externalThreadId: message.senderId } },
             create: {
@@ -79,17 +84,11 @@ export function createInstagramWebhookRouter(prisma: PrismaClient): Router {
             where: { provider_externalEventId: { provider: Provider.INSTAGRAM, externalEventId: message.externalMessageId } },
             data: { processedAt: new Date(), processingError: null },
           });
+          return true;
         });
-        processed += 1;
+        if (inserted) processed += 1;
+        else duplicates += 1;
       } catch (error) {
-        if (typeof error === "object" && error !== null && "code" in error && error.code === "P2002") {
-          await prisma.providerEvent.updateMany({
-            where: { provider: Provider.INSTAGRAM, externalEventId: message.externalMessageId, processedAt: null },
-            data: { processedAt: new Date(), processingError: null },
-          });
-          duplicates += 1;
-          continue;
-        }
         await prisma.providerEvent.updateMany({
           where: { provider: Provider.INSTAGRAM, externalEventId: message.externalMessageId, processedAt: null },
           data: { processingError: error instanceof Error ? error.message.slice(0, 500) : "Instagram message processing failed" },
