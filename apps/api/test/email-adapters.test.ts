@@ -225,6 +225,35 @@ describe("MicrosoftGraphAdapter", () => {
     assert.equal(result.items[0]?.lastMessageAt?.toISOString(), "2026-12-04T11:00:00.000Z");
   });
 
+  it("maps Outlook sent and received timestamps with provider fallbacks", async () => {
+    const adapter = new MicrosoftGraphAdapter(async () => "test-token", async (input) => {
+      assert.match(String(input), /sentDateTime/);
+      return new Response(JSON.stringify({
+        value: [
+          {
+            id: "outbound-1", conversationId: "conversation-1", subject: "Project",
+            sentDateTime: "2026-12-04T12:00:00Z",
+            from: { emailAddress: { address: account.address } },
+          },
+          {
+            id: "inbound-1", conversationId: "conversation-1", subject: "Project",
+            sentDateTime: "2026-12-04T12:30:00Z",
+            from: { emailAddress: { address: "sender@example.com" } },
+          },
+        ],
+      }), { status: 200 });
+    });
+    const result = await adapter.listThreadMessages({
+      account: { ...account, provider: "outlook" },
+      threadId: "conversation-1",
+      limit: 10,
+    });
+    assert.equal(result.items[0]?.sentAt?.toISOString(), "2026-12-04T12:00:00.000Z");
+    assert.equal(result.items[0]?.receivedAt, undefined);
+    assert.equal(result.items[1]?.receivedAt?.toISOString(), "2026-12-04T12:30:00.000Z");
+    assert.equal(result.items[1]?.sentAt, undefined);
+  });
+
   it("sends Outlook mail through Microsoft Graph", async () => {
     let requestBody = "";
     const adapter = new MicrosoftGraphAdapter(async () => "test-token", async (input, init) => {
