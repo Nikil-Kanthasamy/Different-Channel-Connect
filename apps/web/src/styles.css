@@ -89,3 +89,10 @@ footer { border-top: 1px solid #252d42; margin-top: 44px; padding-top: 18px; col
 .file-picker input { width: 100%; color: #cbd5e8; font: inherit; border: 1px dashed #445273; border-radius: 9px; padding: 10px; background: #0c1426; }
 .file-picker input:disabled { opacity: .45; cursor: not-allowed; }
 .file-picker span { color: #cbd5e8; overflow-wrap: anywhere; }
+
+.message-attachment { display: grid; gap: 8px; max-width: min(100%, 420px); border: 1px solid #34415e; background: #111b30; border-radius: 10px; padding: 10px; margin-top: 9px; }
+.message-attachment img, .message-attachment video { display: block; max-width: 100%; max-height: 280px; border-radius: 7px; object-fit: contain; }
+.message-attachment audio { width: 100%; max-width: 360px; }
+.attachment-details { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; color: #cbd5e8; font-size: 11px; overflow-wrap: anywhere; }
+.attachment-details small { color: #8997b0; }
+.attachment-details a { color: #aaa2ff; }
