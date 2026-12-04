@@ -86,7 +86,7 @@ export function normalizeInstagramWebhook(payload: unknown): InstagramInboundMes
         sender?: { id?: string }; timestamp?: number;
         message?: { mid?: string; text?: string; is_echo?: boolean };
       };
-      if (!event.sender?.id || !event.message?.mid || event.message.is_echo) continue;
+      if (!event.sender?.id || !event.message?.mid || !event.message.text || event.message.is_echo) continue;
       const timestamp = new Date(Number(event.timestamp));
       if (Number.isNaN(timestamp.getTime())) continue;
       output.push({
