@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
 import { describe, it } from "node:test";
 import {
   getInstagramProfile, normalizeInstagramWebhook, sendInstagramText, verifyInstagramWebhookSignature,
@@ -68,5 +69,7 @@ describe("Instagram Login messaging", () => {
     const body = Buffer.from('{"object":"instagram"}');
     assert.equal(verifyInstagramWebhookSignature(body, undefined, "secret"), false);
     assert.equal(verifyInstagramWebhookSignature(body, "sha256=" + "0".repeat(64), "secret"), false);
+    const valid = "sha256=" + createHmac("sha256", "secret").update(body).digest("hex");
+    assert.equal(verifyInstagramWebhookSignature(body, valid, "secret"), true);
   });
 });
