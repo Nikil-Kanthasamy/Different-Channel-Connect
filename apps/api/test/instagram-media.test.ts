@@ -1,9 +1,13 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import express, { type RequestHandler } from "express";
+import { createServer, type Server } from "node:http";
+import type { PrismaClient } from "@prisma/client";
 import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
-import { downloadInstagramAttachment, INSTAGRAM_MAX_MEDIA_BYTES, removeInstagramAttachment } from "../src/channels/instagram-media.js";
+import { createInstagramMediaRouter, downloadInstagramAttachment, INSTAGRAM_MAX_MEDIA_BYTES, removeInstagramAttachment } from "../src/channels/instagram-media.js";
 
 describe("Instagram attachment storage", () => {
   it("downloads allowlisted Meta CDN media into private opaque storage", async () => {
