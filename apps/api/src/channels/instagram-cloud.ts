@@ -37,8 +37,7 @@ export async function getInstagramProfile(
   const version = graphVersion(graphApiVersion);
   const url = new URL("https://graph.instagram.com/" + version + "/me");
   url.searchParams.set("fields", "user_id,username");
-  url.searchParams.set("access_token", accessToken);
-  const data = await readJson<{ user_id?: string; id?: string; username?: string }>(await fetcher(url));
+  const data = await readJson<{ user_id?: string; id?: string; username?: string }>(await fetcher(url, { headers: { Authorization: "Bearer " + accessToken } }));
   const id = data.user_id ?? data.id;
   if (!id || !/^\\d{5,32}$/.test(id)) throw new Error("Instagram profile response did not include a valid professional account ID");
   return { id, username: data.username };
