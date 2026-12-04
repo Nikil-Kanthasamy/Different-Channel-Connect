@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { ConnectedAccount } from "../channels/adapter.js";
 import type {
   EmailAddress,
@@ -130,22 +131,42 @@ export class GmailAdapter implements EmailProviderAdapter {
   }
 
   async sendEmail(input: EmailComposeInput) {
+    const cleanHeader = (value: string) => value.replace(/[\\r\\n\\x00-\\x1f\\x7f]/g, " ").trim();
     const recipients = (label: string, list: EmailAddress[] = []) =>
-      list.length ? label + ": " + list.map((x) => x.name ? '"' + x.name + '" <' + x.address + ">" : x.address).join(", ") + "\r\n" : "";
+      list.length ? label + ": " + list.map((item) => {
+        const address = cleanHeader(item.address);
+        if (!item.name) return address;
+        const name = cleanHeader(item.name).replace(/\\\\/g, "\\\\\\").replace(/"/g, '\\"');
+        return '"' + name + '" <' + address + ">";
+      }).join(", ") + "\\r\\n" : "";
+    const subject = cleanHeader(input.subject);
+    const subjectHeader = /[^\\x20-\\x7e]/.test(subject)
+      ? "=?UTF-8?B?" + Buffer.from(subject, "utf8").toString("base64") + "?="
+      : subject;
     const headers =
       recipients("To", input.to) +
       recipients("Cc", input.cc) +
       recipients("Bcc", input.bcc) +
-      "Subject: " + input.subject.replace(/[\r\n]/g, " ") + "\r\n" +
-      (input.inReplyToHeader ? "In-Reply-To: " + input.inReplyToHeader.replace(/[\r\n]/g, "") + "\r\n" : "") +
-      (input.referencesHeader ? "References: " + input.referencesHeader.replace(/[\r\n]/g, "") + "\r\n" : "") +
-      "MIME-Version: 1.0\r\n" +
-      "Content-Type: text/plain; charset=UTF-8\r\n" +
-      "Content-Transfer-Encoding: 8bit\r\n\r\n";
-    const raw = headers + (input.textBody ?? input.htmlBody ?? "");
+      "Subject: " + subjectHeader + "\\r\\n" +
+      (input.inReplyToHeader ? "In-Reply-To: " + cleanHeader(input.inReplyToHeader) + "\\r\\n" : "") +
+      (input.referencesHeader ? "References: " + cleanHeader(input.referencesHeader) + "\\r\\n" : "") +
+      "MIME-Version: 1.0\\r\\n";
+    const encodePart = (value: string) => Buffer.from(value, "utf8").toString("base64").match(/.{1,76}/g)?.join("\\r\\n") ?? "";
+    let mimeBody: string;
+    if (input.htmlBody && input.textBody) {
+      const boundary = "dc-alt-" + createHash("sha256").update(input.idempotencyKey).digest("hex").slice(0, 24);
+      mimeBody = "Content-Type: multipart/alternative; boundary=\"" + boundary + "\"\\r\\n\\r\\n" +
+        "--" + boundary + "\\r\\nContent-Type: text/plain; charset=UTF-8\\r\\nContent-Transfer-Encoding: base64\\r\\n\\r\\n" +
+        encodePart(input.textBody) + "\\r\\n--" + boundary + "\\r\\nContent-Type: text/html; charset=UTF-8\\r\\nContent-Transfer-Encoding: base64\\r\\n\\r\\n" +
+        encodePart(input.htmlBody) + "\\r\\n--" + boundary + "--";
+    } else if (input.htmlBody) {
+      mimeBody = "Content-Type: text/html; charset=UTF-8\\r\\nContent-Transfer-Encoding: base64\\r\\n\\r\\n" + encodePart(input.htmlBody);
+    } else {
+      mimeBody = "Content-Type: text/plain; charset=UTF-8\\r\\nContent-Transfer-Encoding: base64\\r\\n\\r\\n" + encodePart(input.textBody ?? "");
+    }
     const result = await this.request<{ id: string; threadId: string }>(input.account, "/messages/send", {
       method: "POST",
-      body: JSON.stringify({ raw: encodeBase64Url(raw), threadId: input.threadId }),
+      body: JSON.stringify({ raw: encodeBase64Url(headers + mimeBody), threadId: input.threadId }),
     });
     return { externalMessageId: result.id, threadId: result.threadId };
   }
