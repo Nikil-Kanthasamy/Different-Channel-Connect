@@ -40,7 +40,9 @@ export function createLegacyMessagingAdapterRegistry(prisma: PrismaClient): Mess
     new UnipileMessagingAdapter(account.provider, account, capabilities);
   return createMessagingAdapterRegistry({
     whatsapp: (account, capabilities) => new WhatsAppCloudMessagingAdapter(prisma, account, capabilities),
-    instagram: (account, capabilities) => new InstagramMessagingAdapter(prisma, account, capabilities),
+    instagram: (account, capabilities) => account.metadata?.authType === "instagram_login"
+      ? new InstagramMessagingAdapter(prisma, account, capabilities)
+      : legacyFactory(account, capabilities),
     linkedin: legacyFactory,
     telegram: (account, capabilities) => new TelegramBotMessagingAdapter(prisma, account, capabilities),
   });
