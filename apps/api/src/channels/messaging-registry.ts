@@ -9,7 +9,7 @@ import { InstagramMessagingAdapter } from "./instagram-messaging-adapter.js";
 export type MessagingAdapterFactory = (
   account: ConnectedAccount,
   capabilities: readonly Capability[],
-) => ProviderAdapter;
+) => ProviderAdapter | undefined;
 
 export interface MessagingAdapterRegistry {
   get(
@@ -43,7 +43,7 @@ export function createLegacyMessagingAdapterRegistry(prisma: PrismaClient): Mess
     instagram: (account, capabilities) => account.metadata?.authType === "instagram_login"
       ? new InstagramMessagingAdapter(prisma, account, capabilities)
       : legacyFactory(account, capabilities),
-    linkedin: (account, capabilities) => account.metadata?.authType === "linkedin_member_oauth" ? undefined as never : legacyFactory(account, capabilities),
+    linkedin: (account, capabilities) => account.metadata?.authType === "linkedin_member_oauth" ? undefined : legacyFactory(account, capabilities),
     telegram: (account, capabilities) => new TelegramBotMessagingAdapter(prisma, account, capabilities),
   });
 }
