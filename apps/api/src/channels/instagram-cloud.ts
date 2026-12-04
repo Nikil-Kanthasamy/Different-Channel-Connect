@@ -21,9 +21,12 @@ function graphVersion(value: string): string {
 async function readJson<T>(response: Response): Promise<T & { error?: { message?: string; code?: number; error_subcode?: number } }> {
   const body = await response.text();
   let data: T & { error?: { message?: string; code?: number; error_subcode?: number } };
-  try { data = (body ? JSON.parse(body) : {}) as T & { error?: { message?: string } }; }
+  try { data = (body ? JSON.parse(body) : {}) as T & { error?: { message?: string; code?: number; error_subcode?: number } }; }
   catch { throw new Error("Instagram returned an invalid JSON response"); }
-  if (!response.ok && data.error?.code === 100 && data.error.error_subcode === 2534037) {\n    throw new Error("Instagram conversation is currently controlled by Meta Business Agent. Wait until the messaging_handovers webhook reports pass_thread_control before replying; do not retry this send automatically.");\n  }\n  if (!response.ok) throw new Error("Instagram API " + response.status + ": " + (data.error?.message ?? body.slice(0, 300)));
+  if (!response.ok && data.error?.code === 100 && data.error.error_subcode === 2534037) {
+    throw new Error("Instagram conversation is currently controlled by Meta Business Agent. Wait until the messaging_handovers webhook reports pass_thread_control before replying; do not retry this send automatically.");
+  }
+  if (!response.ok) throw new Error("Instagram API " + response.status + ": " + (data.error?.message ?? body.slice(0, 300)));
   return data;
 }
 
