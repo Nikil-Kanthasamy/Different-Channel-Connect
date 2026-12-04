@@ -11,7 +11,7 @@ A multi-account communications workspace for agent-scoped messaging and email ch
 The capacity policy supports a minimum baseline of four connected accounts per provider per agent. The configured maximum is adjustable.
 
 ## Implemented in this branch
-- React workspace with registration/sign-in, agent selection, mailbox connection actions, connected-account list, email inbox, message reading, and send/reply UI.
+- React workspace with registration/sign-in, agent selection, mailbox connection actions, connected-account list, email inbox, message reading, send/reply UI, and WhatsApp file selection/upload/send from the conversation composer.
 - PostgreSQL/Prisma schema for tenants, users, sessions, agents, channel accounts, encrypted credentials, OAuth attempts, conversations, messages, attachments, sender rules, provider events, sync cursors, outbound delivery and audit records.
 - Persistent tenant-scoped authentication: scrypt password hashes, random bearer sessions, SHA-256 session-token digests, logout/revocation, and tenant-scoped agent/account endpoints.
 - Gmail and Outlook OAuth start/callback flow with authorization code + PKCE, signed expiring state, one-time persisted attempts, mailbox identity lookup, tenant/agent ownership checks, and AES-256-GCM credential encryption.
