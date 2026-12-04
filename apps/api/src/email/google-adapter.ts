@@ -111,13 +111,22 @@ export class GmailAdapter implements EmailProviderAdapter {
     if (input.cursor) params.set("pageToken", input.cursor);
     const data = await this.request<{ threads?: Array<{ id: string }>; nextPageToken?: string }>(input.account, "/threads?" + params);
     const items: EmailThread[] = await Promise.all((data.threads ?? []).map(async (thread) => {
-      const full = await this.request<GmailThread>(input.account, "/threads/" + encodeURIComponent(thread.id) + "?format=metadata&metadataHeaders=Subject&metadataHeaders=From&metadataHeaders=Date");
+      const full = await this.request<GmailThread>(input.account, "/threads/" + encodeURIComponent(thread.id) + "?format=metadata&metadataHeaders=Subject&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Cc&metadataHeaders=Date");
       const first = full.messages?.[0];
       const last = full.messages?.at(-1);
+      const participants = new Map<string, EmailAddress>();
+      for (const message of full.messages ?? []) {
+        for (const name of ["From", "To", "Cc"]) {
+          for (const participant of parseAddressList(header(message, name))) {
+            const key = participant.address.toLowerCase();
+            if (key && !participants.has(key)) participants.set(key, participant);
+          }
+        }
+      }
       return {
         externalThreadId: thread.id,
         subject: first ? header(first, "Subject") : undefined,
-        participants: first ? parseAddressList(header(first, "From")) : [],
+        participants: [...participants.values()],
         lastMessageAt: last?.internalDate ? new Date(Number(last.internalDate)) : undefined,
       };
     }));
