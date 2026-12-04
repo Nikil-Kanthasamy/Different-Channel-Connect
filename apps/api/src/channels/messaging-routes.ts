@@ -108,6 +108,10 @@ export function createMessagingRouter(prisma: PrismaClient, requireAuth: Request
       response.status(400).json({ error: "Invalid message", details: parsed.error.flatten() });
       return;
     }
+    if (context.account.provider === "INSTAGRAM" && (parsed.data.text?.length ?? 0) > 1000) {
+      response.status(400).json({ error: "Instagram message text cannot exceed 1000 characters" });
+      return;
+    }
     if (parsed.data.media && context.account.provider !== "WHATSAPP") {
       response.status(400).json({ error: "Media URL sending is currently supported for WhatsApp only" });
       return;
