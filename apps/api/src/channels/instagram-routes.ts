@@ -1,0 +1,131 @@
+import { Router, type RequestHandler } from "express";
+import { Prisma, PrismaClient, Provider } from "@prisma/client";
+import { z } from "zod";
+import { evaluateAccountCapacity } from "./capacity.js";
+import { getInstagramProfile } from "./instagram-cloud.js";
+import { decodeEncryptionKey, encryptSecret } from "../security/token-crypto.js";
+
+function sealAccessToken(token: string): Uint8Array<ArrayBuffer> {
+  const encrypted = encryptSecret(token, decodeEncryptionKey(), process.env.TOKEN_ENCRYPTION_KEY_ID || "local-v1");
+  const serialized = Buffer.from(JSON.stringify(encrypted), "utf8");
+  const output = new Uint8Array(new ArrayBuffer(serialized.length));
+  output.set(serialized);
+  return output;
+}
+
+const connectSchema = z.object({
+  accessToken: z.string().trim().min(20).max(4096),
+  displayName: z.string().trim().min(1).max(200).optional(),
+});
+
+export function createInstagramRouter(
+  prisma: PrismaClient,
+  requireAuth: RequestHandler,
+  fetcher: typeof fetch = fetch,
+): Router {
+  const router = Router();
+  router.post("/agents/:agentId/providers/instagram/connect", requireAuth, async (request, response) => {
+    const auth = request.auth;
+    if (!auth) { response.status(401).json({ error: "Authentication required" }); return; }
+    const parsed = connectSchema.safeParse(request.body);
+    if (!parsed.success) {
+      response.status(400).json({ error: "Invalid Instagram Login connection details", details: parsed.error.flatten() });
+      return;
+    }
+    const agent = await prisma.agent.findFirst({
+      where: { id: String(request.params.agentId), tenantId: auth.tenantId },
+      select: { id: true },
+    });
+    if (!agent) { response.status(404).json({ error: "Agent not found" }); return; }
+    const version = process.env.INSTAGRAM_GRAPH_API_VERSION || "";
+    let profile;
+    try {
+      profile = await getInstagramProfile(parsed.data.accessToken, version, fetcher);
+    } catch (error) {
+      response.status(400).json({ error: error instanceof Error ? error.message : "Instagram token verification failed" });
+      return;
+    }
+    const provider = Provider.INSTAGRAM;
+    const existing = await prisma.channelAccount.findUnique({
+      where: { provider_externalAccountId: { provider, externalAccountId: profile.id } },
+      select: { id: true, tenantId: true, agentId: true, status: true },
+    });
+    if (existing && (existing.tenantId !== auth.tenantId || existing.agentId !== agent.id)) {
+      response.status(409).json({ error: "This Instagram account is already connected to another agent" });
+      return;
+    }
+    try {
+      const account = await prisma.$transaction(async (tx) => {
+        if (!existing || existing.status === "DISCONNECTED") {
+          const lockKey = auth.tenantId + ":" + agent.id + ":instagram";
+          await tx.$queryRawUnsafe("SELECT pg_advisory_xact_lock(hashtext($1))", lockKey);
+          const count = await tx.channelAccount.count({
+            where: { tenantId: auth.tenantId, agentId: agent.id, provider, status: { not: "DISCONNECTED" } },
+          });
+          const maximum = Number(process.env.MAX_ACCOUNTS_PER_PROVIDER_PER_AGENT) || 10;
+          const capacity = evaluateAccountCapacity({
+            providerId: "instagram", currentCount: count, requestedCount: 1, configuredMaximum: maximum,
+          });
+          if (!capacity?.allowed) throw new Error("Instagram provider account capacity reached");
+        }
+        const saved = existing
+          ? await tx.channelAccount.update({
+              where: { id: existing.id },
+              data: {
+                status: "CONNECTED",
+                displayName: parsed.data.displayName ?? profile.username ?? profile.id,
+                metadata: { username: profile.username, authType: "instagram_login" } as Prisma.InputJsonValue,
+                capabilities: ["list_accounts", "list_conversations", "read_messages", "send_messages", "webhooks"] as Prisma.InputJsonValue,
+                connectedAt: new Date(),
+              },
+            })
+          : await tx.channelAccount.create({
+              data: {
+                tenantId: auth.tenantId, agentId: agent.id, provider,
+                externalAccountId: profile.id,
+                displayName: parsed.data.displayName ?? profile.username ?? profile.id,
+                status: "CONNECTED",
+                capabilities: ["list_accounts", "list_conversations", "read_messages", "send_messages", "webhooks"] as Prisma.InputJsonValue,
+                metadata: { username: profile.username, authType: "instagram_login" } as Prisma.InputJsonValue,
+                connectedAt: new Date(),
+              },
+            });
+        await tx.encryptedCredential.upsert({
+          where: { channelAccountId: saved.id },
+          create: {
+            channelAccountId: saved.id,
+            accessTokenCipher: sealAccessToken(parsed.data.accessToken),
+            encryptionKeyId: process.env.TOKEN_ENCRYPTION_KEY_ID || "local-v1",
+            scopes: ["instagram_business_basic", "instagram_business_manage_messages"],
+          },
+          update: {
+            accessTokenCipher: sealAccessToken(parsed.data.accessToken),
+            encryptionKeyId: process.env.TOKEN_ENCRYPTION_KEY_ID || "local-v1",
+            expiresAt: null,
+            scopes: ["instagram_business_basic", "instagram_business_manage_messages"],
+          },
+        });
+        await tx.auditLog.create({
+          data: {
+            tenantId: auth.tenantId, agentId: agent.id,
+            action: "channel_account.connected", resourceType: "channel_account",
+            resourceId: saved.id,
+            metadata: { provider: "instagram", instagramUserId: profile.id, authType: "instagram_login" } as Prisma.InputJsonValue,
+          },
+        });
+        return saved;
+      });
+      response.status(201).json({
+        account: { id: account.id, provider: "instagram", displayName: account.displayName, username: profile.username, status: account.status },
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Instagram account connection failed";
+      if (message.includes("capacity")) { response.status(409).json({ error: message }); return; }
+      if (typeof error === "object" && error !== null && "code" in error && error.code === "P2002") {
+        response.status(409).json({ error: "This Instagram account is already connected" }); return;
+      }
+      response.status(503).json({ error: "Could not save Instagram account connection" });
+    }
+  });
+  return router;
+}
