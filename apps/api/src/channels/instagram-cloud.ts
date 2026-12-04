@@ -14,7 +14,7 @@ export interface InstagramSendInput {
 }
 
 function graphVersion(value: string): string {
-  if (!/^v\\d+\\.\\d+$/.test(value)) throw new Error("INSTAGRAM_GRAPH_API_VERSION must look like vNN.N");
+  if (!/^v\d+\.\d+$/.test(value)) throw new Error("INSTAGRAM_GRAPH_API_VERSION must look like vNN.N");
   return value;
 }
 
@@ -39,7 +39,7 @@ export async function getInstagramProfile(
   url.searchParams.set("fields", "user_id,username");
   const data = await readJson<{ user_id?: string; id?: string; username?: string }>(await fetcher(url, { headers: { Authorization: "Bearer " + accessToken } }));
   const id = data.user_id ?? data.id;
-  if (!id || !/^\\d{5,32}$/.test(id)) throw new Error("Instagram profile response did not include a valid professional account ID");
+  if (!id || !/^\d{5,32}$/.test(id)) throw new Error("Instagram profile response did not include a valid professional account ID");
   return { id, username: data.username };
 }
 
@@ -49,7 +49,7 @@ export async function sendInstagramText(
   fetcher: typeof fetch = fetch,
 ): Promise<{ externalMessageId: string; acceptedAt: Date }> {
   if (!input.instagramUserId.trim() || !input.accessToken.trim()) throw new Error("Instagram account ID and access token are required");
-  if (!/^\\d{5,32}$/.test(input.recipientId)) throw new Error("Instagram recipient ID is invalid");
+  if (!/^\d{5,32}$/.test(input.recipientId)) throw new Error("Instagram recipient ID is invalid");
   if (!input.text.trim() || input.text.length > 1000) throw new Error("Instagram message text must contain between 1 and 1000 characters");
   const version = graphVersion(input.graphApiVersion);
   const response = await fetcher("https://graph.instagram.com/" + version + "/" + encodeURIComponent(input.instagramUserId) + "/messages", {
