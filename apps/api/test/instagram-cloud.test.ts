@@ -59,6 +59,8 @@ describe("Instagram Login messaging", () => {
           { type: "image", payload: { url: "https://scontent.cdninstagram.com/photo.jpg" } },
           { type: "video", payload: { url: "https://scontent.cdninstagram.com/video.mp4" } },
           { type: "ig_post", payload: { ig_post_media_id: "post.1", title: "Shared post" } },
+          { type: "ig_reel", payload: { url: "https://scontent.cdninstagram.com/reel.mp4", title: "Reel" } },
+          { type: "ephemeral", payload: { url: "https://scontent.cdninstagram.com/view-once.jpg" } },
           { type: "story", payload: { url: "https://scontent.cdninstagram.com/story.jpg" } },
         ] } },
         { sender: { id: "17841400000000001" }, timestamp: 1_700_000_000_001, message: { mid: "mid.2", text: "Echo", is_echo: true } },
@@ -75,7 +77,11 @@ describe("Instagram Login messaging", () => {
       { type: "image", url: "https://scontent.cdninstagram.com/photo.jpg" },
       { type: "video", url: "https://scontent.cdninstagram.com/video.mp4" },
       { type: "ig_post", mediaId: "post.1", title: "Shared post" },
+      { type: "ig_reel", url: "https://scontent.cdninstagram.com/reel.mp4", title: "Reel" },
+      { type: "ephemeral" },
+      { type: "story" },
     ]);
+    assert.equal(events[1]?.unsupported, true);
   });
 
   it("verifies Meta webhook signatures over the exact raw body", () => {
