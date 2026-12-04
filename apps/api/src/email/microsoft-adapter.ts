@@ -15,6 +15,7 @@ type GraphMessage = {
   body?: { contentType?: string; content?: string };
   from?: GraphAddress;
   toRecipients?: GraphAddress[];
+  ccRecipients?: GraphAddress[];
   receivedDateTime?: string;
   sentDateTime?: string;
   isRead?: boolean;
@@ -83,7 +84,7 @@ export class MicrosoftGraphAdapter implements EmailProviderAdapter {
     const folder = input.folderId ? "/me/mailFolders/" + encodeURIComponent(input.folderId) + "/messages" : "/me/messages";
     const params = new URLSearchParams({
       "$top": String(Math.min(Math.max(input.limit, 1), 100)),
-      "$select": "id,conversationId,subject,from,toRecipients,receivedDateTime,sentDateTime,isRead",
+      "$select": "id,conversationId,subject,from,toRecipients,ccRecipients,receivedDateTime,sentDateTime,isRead",
       "$orderby": "receivedDateTime desc",
     });
     if (input.query) params.set("$search", '"' + input.query.replace(/"/g, "") + '"');
@@ -104,10 +105,15 @@ export class MicrosoftGraphAdapter implements EmailProviderAdapter {
       if (!existing) grouped.set(message.conversationId, {
         externalThreadId: message.conversationId,
         subject: message.subject,
-        participants: from ? [from] : [],
+        participants: [],
         lastMessageAt: message.receivedDateTime ? new Date(message.receivedDateTime) : undefined,
       });
-      else if (from && !existing.participants.some((p) => p.address === from.address)) existing.participants.push(from);
+      const thread = grouped.get(message.conversationId)!;
+      for (const participant of [...(from ? [from] : []), ...graphAddresses(message.toRecipients), ...graphAddresses(message.ccRecipients)]) {
+        if (!thread.participants.some((item) => item.address.toLowerCase() === participant.address.toLowerCase())) {
+          thread.participants.push(participant);
+        }
+      }
     }
     return {
       items: [...grouped.values()],
