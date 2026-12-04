@@ -1,17 +1,18 @@
 import express, { Router } from "express";
 import { Prisma, PrismaClient, Provider } from "@prisma/client";
 import { normalizeInstagramWebhook, verifyInstagramWebhookSignature } from "./instagram-cloud.js";
+import { verifyMetaWebhookChallenge } from "./whatsapp-cloud.js";
 
 export function createInstagramWebhookRouter(prisma: PrismaClient): Router {
   const router = Router();
   router.get("/webhooks/instagram", (request, response) => {
-    const mode = request.query["hub.mode"];
-    const token = request.query["hub.verify_token"];
-    const challenge = request.query["hub.challenge"];
-    if (mode !== "subscribe" || typeof token !== "string" || typeof challenge !== "string" ||
-      !process.env.INSTAGRAM_WEBHOOK_VERIFY_TOKEN ||
-      token.length !== process.env.INSTAGRAM_WEBHOOK_VERIFY_TOKEN.length ||
-      token !== process.env.INSTAGRAM_WEBHOOK_VERIFY_TOKEN) {
+    const challenge = verifyMetaWebhookChallenge(
+      typeof request.query["hub.mode"] === "string" ? request.query["hub.mode"] : undefined,
+      typeof request.query["hub.verify_token"] === "string" ? request.query["hub.verify_token"] : undefined,
+      typeof request.query["hub.challenge"] === "string" ? request.query["hub.challenge"] : undefined,
+      process.env.INSTAGRAM_WEBHOOK_VERIFY_TOKEN || "",
+    );
+    if (!challenge) {
       response.status(403).send("Webhook verification failed");
       return;
     }
