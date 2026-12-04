@@ -65,6 +65,19 @@ export class InstagramMessagingAdapter implements ProviderAdapter {
     if (!input.externalThreadId) throw new Error("An Instagram recipient ID is required");
     if (input.media) throw new Error("Instagram media sending is not enabled yet");
     const channelAccountId = String(input.account.metadata?.channelAccountId ?? "");
+    const conversation = await this.prisma.conversation.findUnique({
+      where: { channelAccountId_externalThreadId: { channelAccountId, externalThreadId: input.externalThreadId } },
+      select: { messages: {
+        where: { direction: "INBOUND" },
+        orderBy: { receivedAt: "desc" },
+        take: 1,
+        select: { receivedAt: true },
+      } },
+    });
+    const lastInboundAt = conversation?.messages[0]?.receivedAt;
+    if (!lastInboundAt || Date.now() - lastInboundAt.getTime() > 24 * 60 * 60 * 1000) {
+      throw new Error("Instagram replies are limited to the 24-hour messaging window after the customer's last message");
+    }
     const credential = await this.prisma.encryptedCredential.findUnique({
       where: { channelAccountId }, select: { accessTokenCipher: true },
     });
