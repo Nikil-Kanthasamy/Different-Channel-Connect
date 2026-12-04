@@ -94,7 +94,8 @@ function normalizeInstagramAttachments(value: unknown): InstagramInboundAttachme
     const url = typeof payload?.url === "string" ? payload.url : undefined;
     const mediaId = typeof payload?.ig_post_media_id === "string" ? payload.ig_post_media_id : undefined;
     const title = typeof payload?.title === "string" ? payload.title.slice(0, 1000) : undefined;
-    output.push({ type: item.type, ...(url ? { url } : {}), ...(mediaId ? { mediaId } : {}), ...(title ? { title } : {}) });
+    const safeUrl = ["ephemeral", "story", "ig_story", "media"].includes(item.type) ? undefined : url;
+    output.push({ type: item.type, ...(safeUrl ? { url: safeUrl } : {}), ...(mediaId ? { mediaId } : {}), ...(title ? { title } : {}) });
   }
   return output;
 }
