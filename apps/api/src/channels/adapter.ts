@@ -56,7 +56,8 @@ export interface SendMessageInput {
   idempotencyKey: string;
   media?: {
     type: "image" | "video" | "audio" | "document";
-    url: string;
+    url?: string;
+    mediaId?: string;
     mimeType?: string;
     fileName?: string;
     caption?: string;
