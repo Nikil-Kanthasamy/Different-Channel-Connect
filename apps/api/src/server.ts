@@ -77,7 +77,7 @@ app.get("/api/v1/providers/readiness", (_request, response) => {
     publicCallbackBase.startsWith("https://")
   );
   const telegram = Boolean(process.env.TOKEN_ENCRYPTION_KEY && process.env.API_BASE_URL?.startsWith("https://"));
-  const instagram = Boolean(process.env.INSTAGRAM_GRAPH_API_VERSION && process.env.META_APP_SECRET && process.env.INSTAGRAM_WEBHOOK_VERIFY_TOKEN && process.env.TOKEN_ENCRYPTION_KEY);
+  const instagram = Boolean(process.env.INSTAGRAM_GRAPH_API_VERSION && process.env.META_APP_SECRET && process.env.INSTAGRAM_WEBHOOK_VERIFY_TOKEN && process.env.TOKEN_ENCRYPTION_KEY && process.env.API_BASE_URL?.startsWith("https://"));
   const whatsapp = Boolean(
     process.env.WHATSAPP_GRAPH_API_VERSION &&
     process.env.META_APP_SECRET &&
