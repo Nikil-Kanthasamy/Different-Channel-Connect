@@ -41,14 +41,15 @@ export function createInstagramWebhookRouter(prisma: PrismaClient): Router {
         return;
       }
       try {
-        await prisma.providerEvent.create({
-          data: {
+        await prisma.providerEvent.createMany({
+          data: [{
             provider: Provider.INSTAGRAM,
             externalEventId: message.externalMessageId,
             channelAccountId: account.id,
             eventType: "message.received",
             payload: message as unknown as Prisma.InputJsonValue,
-          },
+          }],
+          skipDuplicates: true,
         });
         await prisma.$transaction(async (tx) => {
           const conversation = await tx.conversation.upsert({
@@ -82,6 +83,10 @@ export function createInstagramWebhookRouter(prisma: PrismaClient): Router {
         processed += 1;
       } catch (error) {
         if (typeof error === "object" && error !== null && "code" in error && error.code === "P2002") {
+          await prisma.providerEvent.updateMany({
+            where: { provider: Provider.INSTAGRAM, externalEventId: message.externalMessageId, processedAt: null },
+            data: { processedAt: new Date(), processingError: null },
+          });
           duplicates += 1;
           continue;
         }
