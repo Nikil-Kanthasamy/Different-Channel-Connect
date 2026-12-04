@@ -199,6 +199,31 @@ describe("MicrosoftGraphAdapter", () => {
     assert.equal(folders[0]?.unreadCount, 1);
   });
 
+  it("collects Outlook thread senders, To, and Cc recipients", async () => {
+    const adapter = new MicrosoftGraphAdapter(async () => "test-token", async (input) => {
+      assert.match(String(input), /graph\.microsoft\.com\/v1\.0\/me\/messages/);
+      return new Response(JSON.stringify({
+        value: [
+          {
+            id: "outlook-1", conversationId: "conversation-1", subject: "Project",
+            from: { emailAddress: { name: "Sender", address: "sender@example.com" } },
+            toRecipients: [{ emailAddress: { address: "owner@example.com" } }],
+          },
+          {
+            id: "outlook-2", conversationId: "conversation-1", subject: "Project",
+            from: { emailAddress: { name: "Owner", address: "owner@example.com" } },
+            toRecipients: [{ emailAddress: { address: "sender@example.com" } }],
+            ccRecipients: [{ emailAddress: { name: "Observer", address: "observer@example.com" } }],
+          },
+        ],
+      }), { status: 200 });
+    });
+    const result = await adapter.listThreads({ account: { ...account, provider: "outlook" }, limit: 10 });
+    assert.deepEqual(result.items[0]?.participants.map((item) => item.address), [
+      "sender@example.com", "owner@example.com", "observer@example.com",
+    ]);
+  });
+
   it("sends Outlook mail through Microsoft Graph", async () => {
     let requestBody = "";
     const adapter = new MicrosoftGraphAdapter(async () => "test-token", async (input, init) => {
