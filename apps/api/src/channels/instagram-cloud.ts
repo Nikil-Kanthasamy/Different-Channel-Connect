@@ -74,7 +74,9 @@ export interface InstagramInboundMessage {
 /** Normalizes Instagram Login messaging webhook events; ignores delivery-only events. */
 export function normalizeInstagramWebhook(payload: unknown): InstagramInboundMessage[] {
   if (typeof payload !== "object" || payload === null) return [];
-  const entries = (payload as { entry?: unknown[] }).entry;
+  const root = payload as { object?: string; entry?: unknown[] };
+  if (root.object !== "instagram") return [];
+  const entries = root.entry;
   if (!Array.isArray(entries)) return [];
   const output: InstagramInboundMessage[] = [];
   for (const item of entries) {
