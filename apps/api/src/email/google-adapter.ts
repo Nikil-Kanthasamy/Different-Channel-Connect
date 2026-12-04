@@ -188,29 +188,6 @@ export class GmailAdapter implements EmailProviderAdapter {
     const result = await this.request<{ id: string; threadId: string }>(input.account, "/messages/send", {
       method: "POST",
       body: JSON.stringify({ raw: encodeBase64Url(headers + messageBody), threadId: input.threadId }),
-    });^_.+-]+\\/[a-z0-9!#    const result = await this.request<{ id: string; threadId: string }>(input.account, "/messages/send", {
-      method: "POST",
-      body: JSON.stringify({ raw: encodeBase64Url(headers + mimeBody), threadId: input.threadId }),
-    });^_.+-]+$/i.test(attachment.mimeType)
-          ? attachment.mimeType
-          : "application/octet-stream";
-        const safeName = attachment.fileName.replace(/[\\r\\n\\x00-\\x1f\\x7f]/g, "_").replace(/["\\\\]/g, "_");
-        const encodedName = encodeURIComponent(attachment.fileName).replace(/['()*]/g, (char) =>
-          "%" + char.charCodeAt(0).toString(16).toUpperCase());
-        return "--" + boundary + "\\r\\n" +
-          "Content-Type: " + mimeType + "; name=\\""+ safeName.replace(/[^\\x20-\\x7e]/g, "_") +"\\"\\r\\n" +
-          "Content-Transfer-Encoding: base64\\r\\n" +
-          "Content-Disposition: attachment; filename=\\""+ safeName.replace(/[^\\x20-\\x7e]/g, "_") +"\\"; filename*=UTF-8''" + encodedName + "\\r\\n\\r\\n" +
-          (attachment.contentBase64.match(/.{1,76}/g)?.join("\\r\\n") ?? "") + "\\r\\n";
-      }).join("");
-      messageBody = "Content-Type: multipart/mixed; boundary=\\""+ boundary +"\\"\\r\\n\\r\\n" +
-        "--" + boundary + "\\r\\n" + mimeBody + "\\r\\n" +
-        attachmentParts + "--" + boundary + "--";
-    }
-    const result = await this.request<{ id: string; threadId: string }>(input.account, "/messages/send", {
-      method: "POST",
-      body: JSON.stringify({ raw: encodeBase64Url(headers + messageBody), threadId: input.threadId }),
-    });
     return { externalMessageId: result.id, threadId: result.threadId };
   }
 
