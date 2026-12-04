@@ -29,7 +29,9 @@ export function createWhatsAppUploadRouter(
         return;
       }
       const mimeType = request.header("x-media-type") || "";
-      const fileName = request.header("x-file-name") || "attachment";
+      const encodedFileName = request.header("x-file-name") || "attachment";
+      let fileName = encodedFileName;
+      try { fileName = decodeURIComponent(encodedFileName); } catch { /* Preserve a raw filename from non-browser clients. */ }
       try {
         const account = await prisma.channelAccount.findFirst({
           where: {
