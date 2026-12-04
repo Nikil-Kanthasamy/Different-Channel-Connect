@@ -3,7 +3,7 @@
 A multi-account communications workspace for agent-scoped messaging and email channels.
 
 ## Provider catalog
-- WhatsApp uses the native Meta Cloud API connector; Telegram uses the native Telegram Bot API connector. Instagram and LinkedIn still use the transitional Unipile adapter.
+- WhatsApp and Instagram use native Meta APIs; Telegram uses the native Telegram Bot API connector. LinkedIn still uses the transitional Unipile adapter.
 - Gmail — Google OAuth and Gmail API.
 - Outlook / Microsoft 365 — Microsoft OAuth and Microsoft Graph.
 - Other email providers — IMAP mailboxes through Unipile Hosted Auth and its email API.
@@ -26,14 +26,14 @@ The capacity policy supports a minimum baseline of four connected accounts per p
 - Unit tests, CI, local PostgreSQL/Redis Compose setup, Redis-backed shared authentication rate limiting (with fail-closed behavior when Redis is configured but unavailable), and provider/API/architecture documentation.
 
 ## Not production-ready yet
-Live provider account tests require the user's own Google and Microsoft OAuth app credentials. Platform-owned Instagram, LinkedIn and IMAP/SMTP connectors; live provider verification; WhatsApp media download/storage; richer Telegram update support; background sync; a true cross-account unified inbox; distributed rate limiting outside authentication; generation and review of the initial migration SQL; automated migration deployment; deployment hardening; and end-to-end tests remain outstanding. The current Unipile adapter is transitional and is not the target architecture. The current inbox UI can select and view one connected email account at a time. The provider readiness endpoint checks configuration presence only; it does not verify provider connectivity.
+Live provider account tests require the user's own Google and Microsoft OAuth app credentials. Native Instagram media/reactions and token refresh, LinkedIn and IMAP/SMTP connectors; live provider verification; WhatsApp media download/storage; richer Telegram update support; background sync; a true cross-account unified inbox; distributed rate limiting outside authentication; generation and review of the initial migration SQL; automated migration deployment; deployment hardening; and end-to-end tests remain outstanding. The current Unipile adapter is transitional and is not the target architecture. The current inbox UI can select and view one connected email account at a time. The provider readiness endpoint checks configuration presence only; it does not verify provider connectivity.
 
 Do not expose this development branch publicly or connect production mailboxes until the remaining security and operational controls are reviewed.
 
 ## Local development
 1. Copy `.env.example` to `apps/api/.env` and set `DATABASE_URL`, `REDIS_URL`, `WEB_ORIGIN`, and `APP_BASE_URL`.
 2. For Google/Outlook connections, configure the matching OAuth client ID, secret and exact redirect URI, plus `OAUTH_STATE_SECRET` (at least 32 random characters), `TOKEN_ENCRYPTION_KEY` (base64-encoded 32-byte key), and optionally `TOKEN_ENCRYPTION_KEY_ID`.
-3. The current legacy social/IMAP adapter requires `UNIPILE_DSN`, `UNIPILE_ACCESS_TOKEN`, `UNIPILE_WEBHOOK_SECRET`, and a public HTTPS `UNIPILE_WEBHOOK_BASE_URL`. These settings are temporary compatibility configuration; they are not required by the planned platform-owned connectors.
+3. The current legacy LinkedIn and IMAP adapter requires `UNIPILE_DSN`, `UNIPILE_ACCESS_TOKEN`, `UNIPILE_WEBHOOK_SECRET`, and a public HTTPS `UNIPILE_WEBHOOK_BASE_URL`. For native Instagram, configure `INSTAGRAM_GRAPH_API_VERSION`, `INSTAGRAM_WEBHOOK_VERIFY_TOKEN`, `META_APP_SECRET`, `TOKEN_ENCRYPTION_KEY`, and a public HTTPS `API_BASE_URL` for `/api/v1/webhooks/instagram`. Add the Instagram `messages` webhook field in the Meta App Dashboard.
 4. Start dependencies from the repository root: `docker compose up -d`.
 5. In `apps/api`, run `npm install`, `npm run db:push` against a local development database, then `npm run dev`. For production, use the reviewed and committed Prisma migration workflow described in [database migrations](docs/DATABASE_MIGRATIONS.md); never use `db push` against production.
 6. In `apps/web`, run `npm install` and `npm run dev`.
@@ -77,3 +77,17 @@ Connect a Telegram bot using the token issued by BotFather:
 - Configure `TOKEN_ENCRYPTION_KEY` and optionally `TOKEN_ENCRYPTION_KEY_ID`.
 
 The API registers a per-bot HTTPS webhook at `/api/v1/webhooks/telegram/:botId`, validates Telegram’s `X-Telegram-Bot-Api-Secret-Token` header, persists durable update receipts, and recovers failed processing. Inbound text messages and supported channel posts are stored as conversations and messages. Supported media types (photos, documents, videos, audio, voice notes, video notes, animations and stickers) are downloaded to local storage with a 20 MB maximum per file. Authenticated attachment URLs are returned with message data. Configure `TELEGRAM_MEDIA_DIR` to a persistent volume; the default `./var/telegram-media` directory is suitable only for local development. A bot cannot initiate a private conversation with a user; the user must first start the bot. Group/channel permissions and Telegram bot platform limits also apply.
+
+
+## Native Instagram Login messaging (first-party connector)
+
+The Instagram connector uses Meta's Instagram API with Instagram Login, so a Facebook Page is not required. It supports Instagram Professional accounts (Business and Creator), not personal accounts.
+
+1. Create/configure a Meta app and add the Instagram product using Instagram Login.
+2. Request the `instagram_business_basic` and `instagram_business_manage_messages` permissions. Public multi-customer use requires the appropriate Meta app review/advanced access; development-mode access is limited to app roles and test accounts.
+3. Obtain an Instagram Login access token with those permissions. The workspace's **Connect Instagram professional account** form accepts the token and verifies the account profile before encrypting and storing it.
+4. Configure `INSTAGRAM_GRAPH_API_VERSION` (the example uses `v26.0`), `INSTAGRAM_WEBHOOK_VERIFY_TOKEN`, `META_APP_SECRET`, `TOKEN_ENCRYPTION_KEY`, and a public HTTPS `API_BASE_URL`.
+5. In the Meta App Dashboard, configure the Instagram webhook callback as `https://YOUR_API_HOST/api/v1/webhooks/instagram`, use the same verify token, and subscribe to the `messages` field. The endpoint verifies `hub.challenge` and `X-Hub-Signature-256`, then persists inbound text DMs.
+6. A customer must initiate the conversation before the app can reply. The current adapter enforces the standard 24-hour reply window. Media, reactions, token refresh, OAuth redirect onboarding, and full production app-review validation are not implemented yet.
+
+The Instagram Login API uses `graph.instagram.com` and the `instagram_business_*` permission family. Meta documents this as a separate Instagram API path from the older Facebook Login / Messenger Platform integration. Existing legacy Unipile-connected Instagram accounts continue to use the legacy adapter until reconnected through the native token form.
