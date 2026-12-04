@@ -43,6 +43,7 @@ export default function App() {
   const [body, setBody] = useState("");
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [instagramAccessToken, setInstagramAccessToken] = useState("");
+  const [linkedinAccessToken, setLinkedInAccessToken] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -195,6 +196,20 @@ export default function App() {
     finally { setBusy(false); }
   }
 
+  async function connectLinkedIn(event: FormEvent) {
+    event.preventDefault();
+    if (!token || !agentId || !linkedinAccessToken.trim()) return;
+    setBusy(true); setError("");
+    try {
+      await api("/api/v1/agents/" + agentId + "/providers/linkedin/connect", token, {
+        method: "POST", body: JSON.stringify({ accessToken: linkedinAccessToken.trim() }),
+      });
+      setLinkedInAccessToken("");
+      setNotice("LinkedIn member account connected. Native member posting is enabled; LinkedIn inbox messaging is not available through the public API.");
+    } catch (e) { setError(e instanceof Error ? e.message : "Could not connect LinkedIn"); }
+    finally { setBusy(false); }
+  }
+
   async function send(event: FormEvent) {
     event.preventDefault(); setBusy(true); setError("");
     try {
@@ -297,7 +312,7 @@ export default function App() {
           <button className="secondary-button" disabled={busy} onClick={saveSenderRules}>Save sender rules</button>
         </div>}
       </section>
-      <section className="section"><div className="section-heading"><div><p className="eyebrow">MESSAGING</p><h3>Social and chat channels</h3></div><span>{messaging.length} providers</span></div><div className="provider-grid">{messaging.map((p) => <ProviderCard key={p.id} provider={p} ready={readiness[p.id] ?? false} onConnect={() => connect(p.id)} busy={busy} />)}</div>{messaging.some((p) => p.id === "instagram") && <form className="compose-form provider-connect-form" onSubmit={connectInstagram}><h4>Connect Instagram professional account</h4><p className="muted">Paste an Instagram Login access token with instagram_business_basic and instagram_business_manage_messages permissions. The token is encrypted before storage.</p><input type="password" autoComplete="off" value={instagramAccessToken} onChange={(e) => setInstagramAccessToken(e.target.value)} placeholder="Instagram access token" required /><button className="primary-button" disabled={busy || !readiness.instagram || !instagramAccessToken.trim()}>{busy ? "Connecting…" : "Verify and connect Instagram"}</button></form>}</section>
+      <section className="section"><div className="section-heading"><div><p className="eyebrow">MESSAGING</p><h3>Social and chat channels</h3></div><span>{messaging.length} providers</span></div><div className="provider-grid">{messaging.map((p) => <ProviderCard key={p.id} provider={p} ready={readiness[p.id] ?? false} onConnect={() => connect(p.id)} busy={busy} />)}</div>{messaging.some((p) => p.id === "instagram") && <form className="compose-form provider-connect-form" onSubmit={connectInstagram}><h4>Connect Instagram professional account</h4><p className="muted">Paste an Instagram Login access token with instagram_business_basic and instagram_business_manage_messages permissions. The token is encrypted before storage.</p><input type="password" autoComplete="off" value={instagramAccessToken} onChange={(e) => setInstagramAccessToken(e.target.value)} placeholder="Instagram access token" required /><button className="primary-button" disabled={busy || !readiness.instagram || !instagramAccessToken.trim()}>{busy ? "Connecting…" : "Verify and connect Instagram"}</button></form>}{messaging.some((p) => p.id === "linkedin") && <form className="compose-form provider-connect-form" onSubmit={connectLinkedIn}><h4>Connect LinkedIn member account</h4><p className="muted">Paste an OAuth access token with openid, profile, email, and w_member_social scopes. The token is encrypted before storage. This enables member posts only, not LinkedIn inbox DMs.</p><input type="password" autoComplete="off" value={linkedinAccessToken} onChange={(e) => setLinkedInAccessToken(e.target.value)} placeholder="LinkedIn OAuth access token" required /><button className="primary-button" disabled={busy || !readiness.linkedin || !linkedinAccessToken.trim()}>{busy ? "Connecting…" : "Verify and connect LinkedIn"}</button></form>}</section>
       <section className="section"><div className="section-heading"><div><p className="eyebrow">EMAIL</p><h3>Email accounts</h3></div><span>{emailProviders.length} providers</span></div><div className="provider-grid">{emailProviders.map((p) => <ProviderCard key={p.id} provider={p} ready={readiness[p.id] ?? false} onConnect={() => connect(p.id)} busy={busy} />)}</div></section>
       {accountId && <section className="inbox-panel">
         <div className="section-heading"><div><p className="eyebrow">UNIFIED EMAIL</p><h3>Inbox · {accounts.find((a) => a.id === accountId)?.emailAddress}</h3></div><span>{threads.length} conversations</span></div>
@@ -367,9 +382,9 @@ function ProviderCard({ provider, ready, onConnect, busy }: { provider: Provider
   const available = ["gmail", "outlook", "imap_smtp", "whatsapp", "instagram", "linkedin", "telegram"].includes(provider.id);
   return <article className="provider-card">
     <div className="provider-head"><div className="provider-icon">{symbols[provider.id] || "CH"}</div><div className="provider-status"><span className={ready ? "dot ready" : "dot"} />{ready ? "Configured" : "Setup needed"}</div></div>
-    <h4>{provider.label}</h4><p className="provider-description">{provider.family === "email" ? "Read inboxes, manage threads, and send email." : "View conversations, read messages, and send replies."}</p>
+    <h4>{provider.label}</h4><p className="provider-description">{provider.id === "linkedin" ? "Connect a member profile and publish text posts. LinkedIn does not offer public inbox messaging access." : provider.family === "email" ? "Read inboxes, manage threads, and send email." : "View conversations, read messages, and send replies."}</p>
     <div className="capabilities">{provider.capabilities.filter((c) => ["read_messages", "send_messages", "search", "attachments"].includes(c)).map((c) => <span key={c}>{c.replace(/_/g, " ")}</span>)}</div>
     <div className="provider-foot"><span>Minimum supported</span><strong>{provider.minimumAccountsPerAgent} accounts / agent</strong></div>
-    {provider.id === "instagram" ? <p className="muted small">Use the secure Instagram Login token form below.</p> : available ? <button className="connect-button" disabled={!ready || busy} onClick={onConnect}>{ready ? "Connect account" : "Configure OAuth first"}</button> : <p className="muted small">Connection flow not yet available</p>}
+    {provider.id === "instagram" || provider.id === "linkedin" ? <p className="muted small">Use the native provider token form below.</p> : available ? <button className="connect-button" disabled={!ready || busy} onClick={onConnect}>{ready ? "Connect account" : "Configure OAuth first"}</button> : <p className="muted small">Connection flow not yet available</p>}
   </article>;
 }
