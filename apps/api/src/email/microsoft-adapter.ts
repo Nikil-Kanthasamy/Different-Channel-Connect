@@ -29,7 +29,6 @@ function graphAddresses(items: GraphAddress[] = []): EmailAddress[] {
 }
 function graphMessage(message: GraphMessage, ownerAddress?: string) {
   const from = graphAddresses(message.from ? [message.from] : [])[0];
-  const date = message.receivedDateTime ?? message.sentDateTime;
   const outbound = Boolean(ownerAddress && from?.address.toLowerCase() === ownerAddress.toLowerCase());
   return {
     externalMessageId: message.id,
