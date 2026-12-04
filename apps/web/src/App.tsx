@@ -370,6 +370,6 @@ function ProviderCard({ provider, ready, onConnect, busy }: { provider: Provider
     <h4>{provider.label}</h4><p className="provider-description">{provider.family === "email" ? "Read inboxes, manage threads, and send email." : "View conversations, read messages, and send replies."}</p>
     <div className="capabilities">{provider.capabilities.filter((c) => ["read_messages", "send_messages", "search", "attachments"].includes(c)).map((c) => <span key={c}>{c.replace(/_/g, " ")}</span>)}</div>
     <div className="provider-foot"><span>Minimum supported</span><strong>{provider.minimumAccountsPerAgent} accounts / agent</strong></div>
-    {available ? <button className="connect-button" disabled={!ready || busy} onClick={onConnect}>{ready ? "Connect account" : "Configure OAuth first"}</button> : <p className="muted small">Connection flow not yet available</p>}
+    {provider.id === "instagram" ? <p className="muted small">Use the secure Instagram Login token form below.</p> : available ? <button className="connect-button" disabled={!ready || busy} onClick={onConnect}>{ready ? "Connect account" : "Configure OAuth first"}</button> : <p className="muted small">Connection flow not yet available</p>}
   </article>;
 }
