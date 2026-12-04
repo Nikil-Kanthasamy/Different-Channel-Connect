@@ -42,6 +42,7 @@ The callback exchanges the code with PKCE, retrieves the mailbox identity, enfor
 - GET /agents/:agentId/channels/:accountId/conversations/:conversationId/messages?cursor=&limit=
 - `POST /agents/:agentId/channels/:accountId/conversations/:conversationId/messages` — body `{ text?, media?, idempotencyKey }`. For WhatsApp media, provide either `{ type, url, fileName?, mimeType?, caption? }` with a public HTTPS URL, or `{ type, mediaId, fileName?, mimeType?, caption? }` using a Meta media ID returned by the upload endpoint.
 - `POST /agents/:agentId/channels/:accountId/media` — authenticated WhatsApp-only binary upload. Send raw bytes with `Content-Type: application/octet-stream`, `X-Media-Type` (an allowed MIME type), and optional `X-File-Name`; response includes `{ mediaId, fileName, mimeType, byteSize }`. Maximum upload size is 20 MB. Use the returned `mediaId` in the message send request.
+- `GET /attachments/instagram/:attachmentId` — authenticated, tenant-scoped retrieval for Instagram inbound media downloaded from allowlisted Meta CDN hosts. Downloads are limited to 20 MB and stored under opaque keys; view-once/ephemeral and Story-only payload URLs are not retained.
 - POST /channels/unipile/callback/:callbackToken — Unipile Hosted Auth notification callback; not a user-facing route.
 - POST /channels/webhook/unipile — receives signed Unipile v2 events. Verify unipile-signature against the raw request body using UNIPILE_WEBHOOK_SECRET.
 
@@ -76,4 +77,4 @@ Send/reply/forward bodies include `to`, optional `cc`/`bcc`, `subject`, `textBod
 
 ## Not yet implemented
 
-Unipile webhook-to-agent automation workers, email background sync/initial IMAP sync, attachment download/storage, folder picker, production UI polish, and robust production rate limiting/monitoring remain outstanding. This API is still a development branch; review security controls and deploy migrations before public use.
+Unipile webhook-to-agent automation workers, email background sync/initial IMAP sync, email attachment handling, attachment previews in every channel UI, folder picker, production UI polish, and robust production rate limiting/monitoring remain outstanding. Instagram inbound media files are now downloaded and stored server-side, but the current message UI does not yet expose their attachment records as previews. This API is still a development branch; review security controls and deploy migrations before public use.
