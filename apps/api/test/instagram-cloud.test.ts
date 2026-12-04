@@ -1,0 +1,72 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import {
+  getInstagramProfile, normalizeInstagramWebhook, sendInstagramText, verifyInstagramWebhookSignature,
+} from "../src/channels/instagram-cloud.js";
+
+describe("Instagram Login messaging", () => {
+  it("verifies a professional account profile using bearer authentication", async () => {
+    const profile = await getInstagramProfile("instagram-token", "v23.0", async (url, init) => {
+      assert.equal(String(url), "https://graph.instagram.com/v23.0/me?fields=user_id%2Cusername");
+      assert.equal(new Headers(init?.headers).get("Authorization"), "Bearer instagram-token");
+      return new Response(JSON.stringify({ user_id: "17841400000000001", username: "brand" }));
+    });
+    assert.deepEqual(profile, { id: "17841400000000001", username: "brand" });
+  });
+
+  it("rejects an invalid Graph API version and invalid account identity", async () => {
+    await assert.rejects(() => getInstagramProfile("token", "latest", async () => new Response("{}")), /must look like/);
+    await assert.rejects(() => getInstagramProfile("token", "v23.0", async () => new Response(JSON.stringify({ username: "brand" }))), /valid professional account ID/);
+  });
+
+  it("sends a text reply through the Instagram Login Send API", async () => {
+    const result = await sendInstagramText({
+      instagramUserId: "17841400000000001", accessToken: "token", recipientId: "1234567890123",
+      text: "Thanks for reaching out", graphApiVersion: "v23.0",
+    }, async (url, init) => {
+      assert.equal(String(url), "https://graph.instagram.com/v23.0/17841400000000001/messages");
+      assert.equal(new Headers(init?.headers).get("Authorization"), "Bearer token");
+      assert.deepEqual(JSON.parse(String(init?.body)), {
+        recipient: { id: "1234567890123" }, message: { text: "Thanks for reaching out" },
+      });
+      return new Response(JSON.stringify({ recipient_id: "1234567890123", message_id: "igmid.123" }));
+    });
+    assert.equal(result.externalMessageId, "igmid.123");
+    assert.ok(result.acceptedAt instanceof Date);
+  });
+
+  it("rejects invalid recipients and messages over 1000 characters before sending", async () => {
+    let calls = 0;
+    const fetcher = async () => { calls += 1; return new Response("{}"); };
+    await assert.rejects(() => sendInstagramText({
+      instagramUserId: "17841400000000001", accessToken: "token", recipientId: "not-an-id",
+      text: "hello", graphApiVersion: "v23.0",
+    }, fetcher), /recipient ID is invalid/);
+    await assert.rejects(() => sendInstagramText({
+      instagramUserId: "17841400000000001", accessToken: "token", recipientId: "123456",
+      text: "x".repeat(1001), graphApiVersion: "v23.0",
+    }, fetcher), /between 1 and 1000/);
+    assert.equal(calls, 0);
+  });
+
+  it("normalizes inbound messages and ignores echoes and delivery events", () => {
+    const events = normalizeInstagramWebhook({
+      object: "instagram",
+      entry: [{ id: "17841400000000001", messaging: [
+        { sender: { id: "1234567890123" }, timestamp: 1_700_000_000_000, message: { mid: "mid.1", text: "Hello" } },
+        { sender: { id: "17841400000000001" }, timestamp: 1_700_000_000_001, message: { mid: "mid.2", text: "Echo", is_echo: true } },
+        { sender: { id: "1234567890123" }, timestamp: 1_700_000_000_002, delivery: { mids: ["mid.1"] } },
+      ] }],
+    });
+    assert.equal(events.length, 1);
+    assert.equal(events[0]?.instagramUserId, "17841400000000001");
+    assert.equal(events[0]?.senderId, "1234567890123");
+    assert.equal(events[0]?.text, "Hello");
+  });
+
+  it("verifies Meta webhook signatures over the exact raw body", () => {
+    const body = Buffer.from('{"object":"instagram"}');
+    assert.equal(verifyInstagramWebhookSignature(body, undefined, "secret"), false);
+    assert.equal(verifyInstagramWebhookSignature(body, "sha256=" + "0".repeat(64), "secret"), false);
+  });
+});
