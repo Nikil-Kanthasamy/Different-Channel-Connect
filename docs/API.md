@@ -77,4 +77,4 @@ Send/reply/forward bodies include `to`, optional `cc`/`bcc`, `subject`, `textBod
 
 ## Not yet implemented
 
-Unipile webhook-to-agent automation workers, email background sync/initial IMAP sync, email attachment handling, attachment previews in every channel UI, folder picker, production UI polish, and robust production rate limiting/monitoring remain outstanding. Instagram inbound media files are now downloaded and stored server-side, but the current message UI does not yet expose their attachment records as previews. This API is still a development branch; review security controls and deploy migrations before public use.
+Unipile webhook-to-agent automation workers, email background sync/initial IMAP sync, email attachment handling, attachment previews for remaining channel UIs, folder picker, production UI polish, and robust production rate limiting/monitoring remain outstanding. Instagram inbound media is downloaded from allowlisted Meta CDN hosts, stored server-side, and exposed to the authenticated message UI through tenant-scoped attachment URLs. This API is still a development branch; review security controls and deploy migrations before public use.
