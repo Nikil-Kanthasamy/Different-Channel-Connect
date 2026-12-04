@@ -273,7 +273,9 @@ app.use((error: unknown, _request: express.Request, response: express.Response, 
     return;
   }
   console.error("Unhandled API error", error);
-  response.status(500).json({ error: "Internal server error" });
+  const status = typeof error === "object" && error !== null && "status" in error && typeof error.status === "number"
+    ? error.status : 500;
+  response.status(status === 413 ? 413 : 500).json({ error: status === 413 ? "Request body exceeds the 20 MB upload limit" : "Internal server error" });
 });
 
 const server = app.listen(port, () => {
