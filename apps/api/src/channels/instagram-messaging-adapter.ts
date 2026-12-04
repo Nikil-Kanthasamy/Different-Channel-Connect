@@ -46,7 +46,7 @@ export class InstagramMessagingAdapter implements ProviderAdapter {
       select: { messages: {
         orderBy: [{ receivedAt: "asc" }, { createdAt: "asc" }],
         take: Math.min(Math.max(input.limit, 1), 100),
-        select: { externalMessageId: true, direction: true, senderExternalId: true, senderDisplayName: true, textBody: true, sentAt: true, receivedAt: true },
+        select: { externalMessageId: true, direction: true, senderExternalId: true, senderDisplayName: true, textBody: true, sentAt: true, receivedAt: true, attachments: { select: { fileName: true, mimeType: true, byteSize: true, providerFileId: true, id: true } } },
       } },
     });
     const items: NormalizedMessage[] = (conversation?.messages ?? []).map((message) => ({
@@ -57,6 +57,13 @@ export class InstagramMessagingAdapter implements ProviderAdapter {
       textBody: message.textBody ?? undefined,
       sentAt: message.sentAt ?? undefined,
       receivedAt: message.receivedAt ?? undefined,
+      attachments: message.attachments.map((attachment) => ({
+        fileName: attachment.fileName,
+        mimeType: attachment.mimeType ?? undefined,
+        byteSize: attachment.byteSize === null ? undefined : Number(attachment.byteSize),
+        providerFileId: attachment.providerFileId ?? undefined,
+        url: "/api/v1/attachments/instagram/" + attachment.id,
+      })),
     }));
     return { items };
   }
