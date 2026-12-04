@@ -68,6 +68,8 @@ export function createInstagramWebhookRouter(prisma: PrismaClient): Router {
                 externalMessageId: message.externalMessageId, timestamp: message.timestamp.toISOString(),
                 text: message.text, attachments: message.attachments.map(({ type, mediaId, title }) => ({ type, ...(mediaId ? { mediaId } : {}), ...(title ? { title } : {}) })),
                 unsupported: message.unsupported,
+                ...(message.adminText ? { adminText: message.adminText } : {}),
+                ...(message.handoffReason ? { handoffReason: message.handoffReason } : {}),
               } as unknown as Prisma.InputJsonValue,
             }],
             skipDuplicates: true,
@@ -102,6 +104,8 @@ export function createInstagramWebhookRouter(prisma: PrismaClient): Router {
                 provider: "instagram",
                 attachments: message.attachments.map(({ type, mediaId, title }) => ({ type, ...(mediaId ? { mediaId } : {}), ...(title ? { title } : {}) })),
                 unsupported: message.unsupported,
+                ...(message.adminText ? { adminText: message.adminText } : {}),
+                ...(message.handoffReason ? { handoffReason: message.handoffReason } : {}),
               } as unknown as Prisma.InputJsonValue,
             },
           });
