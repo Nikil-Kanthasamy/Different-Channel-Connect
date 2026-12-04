@@ -35,14 +35,14 @@ The callback exchanges the code with PKCE, retrieves the mailbox identity, enfor
 
 ## Messaging endpoints
 
-- `POST /agents/:agentId/providers/whatsapp/connect` — connect a WhatsApp Cloud API phone number using `{ phoneNumberId, accessToken, businessAccountId?, displayName? }`; the access token is encrypted at rest.\n- `POST /agents/:agentId/providers/:providerId/connect` — transitional Unipile Hosted Auth flow for instagram, linkedin, telegram, or imap_smtp. The callback token is random and stored only as a hash.
+- `POST /agents/:agentId/providers/whatsapp/connect` — connect a WhatsApp Cloud API phone number using `{ phoneNumberId, accessToken, businessAccountId?, displayName? }`; the access token is encrypted at rest.\n- `POST /agents/:agentId/providers/instagram/connect` — connect an Instagram professional account with `{ accessToken }` from Instagram Login. Requires `instagram_business_basic` and `instagram_business_manage_messages`; token is encrypted at rest.\n- `POST /agents/:agentId/providers/:providerId/connect` — transitional Unipile Hosted Auth flow for linkedin, telegram, or imap_smtp. The callback token is random and stored only as a hash.
 - GET /agents/:agentId/channels/:accountId/conversations?cursor=&limit=
 - GET /agents/:agentId/channels/:accountId/conversations/:conversationId/messages?cursor=&limit=
 - `POST /agents/:agentId/channels/:accountId/conversations/:conversationId/messages` — body `{ text?, media?, idempotencyKey }`. For WhatsApp media, provide either `{ type, url, fileName?, mimeType?, caption? }` with a public HTTPS URL, or `{ type, mediaId, fileName?, mimeType?, caption? }` using a Meta media ID returned by the upload endpoint.\n- `POST /agents/:agentId/channels/:accountId/media` — authenticated WhatsApp-only binary upload. Send raw bytes with `Content-Type: application/octet-stream`, `X-Media-Type` (an allowed MIME type), and optional `X-File-Name`; response includes `{ mediaId, fileName, mimeType, byteSize }`. Maximum upload size is 20 MB. Use the returned `mediaId` in the message send request.
 - POST /channels/unipile/callback/:callbackToken — Unipile Hosted Auth notification callback; not a user-facing route.
 - POST /channels/webhook/unipile — receives signed Unipile v2 events. Verify unipile-signature against the raw request body using UNIPILE_WEBHOOK_SECRET.
 
-WhatsApp messaging and media uploads use Meta WhatsApp Cloud API directly. Telegram uses its native Bot API. Instagram and LinkedIn still use the transitional Unipile v2 adapter; the IMAP email adapter also uses Unipile v2 email endpoints. Unipile webhook endpoints must be registered in the Unipile dashboard for the providers that still use it.
+WhatsApp and Instagram messaging use Meta APIs directly. Telegram uses its native Bot API. LinkedIn still uses the transitional Unipile v2 adapter; the IMAP email adapter also uses Unipile v2 email endpoints. Instagram webhook verification and ingestion are available at `GET/POST /webhooks/instagram`; configure the `messages` field and callback URL in the Meta App Dashboard. Set `INSTAGRAM_WEBHOOK_VERIFY_TOKEN`, `META_APP_SECRET`, and `INSTAGRAM_GRAPH_API_VERSION`. Instagram replies are restricted to the standard 24-hour window after a customer message. Unipile webhook endpoints must be registered in the Unipile dashboard for the providers that still use it.
 
 
 
