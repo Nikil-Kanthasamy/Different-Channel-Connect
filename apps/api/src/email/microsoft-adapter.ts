@@ -102,11 +102,12 @@ export class MicrosoftGraphAdapter implements EmailProviderAdapter {
     for (const message of page.value ?? []) {
       const existing = grouped.get(message.conversationId);
       const from = graphAddresses(message.from ? [message.from] : [])[0];
+      const messageDate = message.receivedDateTime ?? message.sentDateTime;
       if (!existing) grouped.set(message.conversationId, {
         externalThreadId: message.conversationId,
         subject: message.subject,
         participants: [],
-        lastMessageAt: (message.receivedDateTime ?? message.sentDateTime) ? new Date(message.receivedDateTime ?? message.sentDateTime!) : undefined,
+        lastMessageAt: messageDate ? new Date(messageDate) : undefined,
       });
       const thread = grouped.get(message.conversationId)!;
       for (const participant of [...(from ? [from] : []), ...graphAddresses(message.toRecipients), ...graphAddresses(message.ccRecipients)]) {
