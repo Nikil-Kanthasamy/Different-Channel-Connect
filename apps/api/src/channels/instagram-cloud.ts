@@ -94,7 +94,7 @@ function normalizeInstagramAttachments(value: unknown): InstagramInboundAttachme
     const url = typeof payload?.url === "string" ? payload.url : undefined;
     const mediaId = typeof payload?.ig_post_media_id === "string" ? payload.ig_post_media_id : undefined;
     const title = typeof payload?.title === "string" ? payload.title.slice(0, 1000) : undefined;
-    const safeUrl = ["ephemeral", "story", "ig_story", "media"].includes(item.type) ? undefined : url;
+    const safeUrl = ["ephemeral", "story", "ig_story", "story_mention", "media"].includes(item.type) ? undefined : url;
     output.push({ type: item.type, ...(safeUrl ? { url: safeUrl } : {}), ...(mediaId ? { mediaId } : {}), ...(title ? { title } : {}) });
   }
   return output;
@@ -131,7 +131,7 @@ export function normalizeInstagramWebhook(payload: unknown): InstagramInboundMes
         timestamp,
         ...(text ? { text } : {}),
         attachments,
-        unsupported: event.message.is_unsupported === true || attachments.some((item) => ["ephemeral", "story", "ig_story", "media"].includes(item.type)),
+        unsupported: event.message.is_unsupported === true || attachments.some((item) => ["ephemeral", "story", "ig_story", "story_mention", "media"].includes(item.type)),
       });
     }
   }
