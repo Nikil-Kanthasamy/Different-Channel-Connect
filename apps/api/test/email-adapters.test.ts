@@ -205,12 +205,12 @@ describe("MicrosoftGraphAdapter", () => {
       return new Response(JSON.stringify({
         value: [
           {
-            id: "outlook-1", conversationId: "conversation-1", subject: "Project",
+            id: "outlook-1", conversationId: "conversation-1", subject: "Project", receivedDateTime: "2026-12-03T10:00:00Z",
             from: { emailAddress: { name: "Sender", address: "sender@example.com" } },
             toRecipients: [{ emailAddress: { address: "owner@example.com" } }],
           },
           {
-            id: "outlook-2", conversationId: "conversation-1", subject: "Project",
+            id: "outlook-2", conversationId: "conversation-1", subject: "Project", sentDateTime: "2026-12-04T11:00:00Z",
             from: { emailAddress: { name: "Owner", address: "owner@example.com" } },
             toRecipients: [{ emailAddress: { address: "sender@example.com" } }],
             ccRecipients: [{ emailAddress: { name: "Observer", address: "observer@example.com" } }],
@@ -222,6 +222,7 @@ describe("MicrosoftGraphAdapter", () => {
     assert.deepEqual(result.items[0]?.participants.map((item) => item.address), [
       "sender@example.com", "owner@example.com", "observer@example.com",
     ]);
+    assert.equal(result.items[0]?.lastMessageAt?.toISOString(), "2026-12-04T11:00:00.000Z");
   });
 
   it("sends Outlook mail through Microsoft Graph", async () => {
