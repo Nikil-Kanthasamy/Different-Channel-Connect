@@ -165,7 +165,36 @@ export class GmailAdapter implements EmailProviderAdapter {
     });
   }
   async replyAll(input: EmailComposeInput & { inReplyTo: string }) {
-    return this.reply(input);
+    const original = await this.request<GmailMessage>(input.account, "/messages/" + encodeURIComponent(input.inReplyTo) + "?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Cc&metadataHeaders=Message-ID&metadataHeaders=References&metadataHeaders=Subject");
+    const owner = input.account.address?.toLowerCase();
+    const sender = parseAddressList(header(original, "From"));
+    const originalTo = parseAddressList(header(original, "To"));
+    const originalCc = parseAddressList(header(original, "Cc"));
+    const isOwnMessage = Boolean(owner && sender.some((item) => item.address.toLowerCase() === owner));
+    const unique = (items: EmailAddress[]) => {
+      const seen = new Set<string>();
+      return items.filter((item) => {
+        const key = item.address.toLowerCase();
+        if ((owner && key === owner) || seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      });
+    };
+    const to = unique(isOwnMessage ? [...originalTo, ...originalCc] : [...sender]);
+    const cc = unique(isOwnMessage ? [] : [...originalTo, ...originalCc])
+      .filter((item) => !to.some((recipient) => recipient.address.toLowerCase() === item.address.toLowerCase()));
+    const messageId = header(original, "Message-ID");
+    const referencesHeader = [header(original, "References"), messageId].filter(Boolean).join(" ");
+    const originalSubject = header(original, "Subject") ?? "";
+    return this.sendEmail({
+      ...input,
+      to: to.length ? to : input.to,
+      cc,
+      subject: input.subject || (originalSubject.startsWith("Re:") ? originalSubject : "Re: " + originalSubject),
+      threadId: input.threadId ?? original.threadId,
+      inReplyToHeader: messageId,
+      referencesHeader: referencesHeader || undefined,
+    });
   }
   async forward(input: EmailComposeInput & { forwardedMessageId: string }) {
     const original = await this.request<GmailMessage>(input.account, "/messages/" + encodeURIComponent(input.forwardedMessageId) + "?format=full");
