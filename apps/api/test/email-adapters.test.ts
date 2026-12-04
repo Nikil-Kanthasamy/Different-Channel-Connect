@@ -1,0 +1,275 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import type { ConnectedAccount } from "../src/channels/adapter.js";
+import { GmailAdapter } from "../src/email/google-adapter.js";
+import { MicrosoftGraphAdapter } from "../src/email/microsoft-adapter.js";
+
+const account: ConnectedAccount = {
+  provider: "gmail",
+  externalAccountId: "account-1",
+  capabilities: ["list_conversations", "read_messages", "send_messages"],
+};
+
+describe("GmailAdapter", () => {
+  it("lists labels as email folders", async () => {
+    const adapter = new GmailAdapter(async () => "test-token", async (input) => {
+      assert.match(String(input), /gmail\.googleapis\.com/);
+      return new Response(JSON.stringify({
+        labels: [{ id: "INBOX", name: "INBOX", messagesUnread: 2, messagesTotal: 9 }],
+      }), { status: 200 });
+    });
+    const folders = await adapter.listFolders(account);
+    assert.deepEqual(folders[0], { id: "INBOX", name: "INBOX", unreadCount: 2, totalCount: 9 });
+  });
+
+  it("collects participants across every message in a Gmail thread", async () => {
+    const adapter = new GmailAdapter(async () => "test-token", async (input) => {
+      const url = String(input);
+      if (url.includes("/threads?")) {
+        return new Response(JSON.stringify({ threads: [{ id: "thread-participants" }] }), { status: 200 });
+      }
+      return new Response(JSON.stringify({
+        messages: [
+          { internalDate: "1000", payload: { headers: [
+            { name: "Subject", value: "Group conversation" },
+            { name: "From", value: "Owner <owner@example.com>" },
+            { name: "To", value: "First <first@example.com>" },
+          ] } },
+          { internalDate: "2000", payload: { headers: [
+            { name: "From", value: "Second <second@example.com>" },
+            { name: "To", value: "Owner <owner@example.com>" },
+            { name: "Cc", value: "Observer <observer@example.com>, first@example.com" },
+          ] } },
+        ],
+      }), { status: 200 });
+    });
+    const result = await adapter.listThreads({ account, limit: 10 });
+    assert.deepEqual(result.items[0]?.participants.map((item) => item.address), [
+      "owner@example.com", "first@example.com", "second@example.com", "observer@example.com",
+    ]);
+  });
+
+  it("sends a Gmail message using the messages send endpoint", async () => {
+    let requestBody = "";
+    const adapter = new GmailAdapter(async () => "test-token", async (input, init) => {
+      assert.match(String(input), /\/messages\/send$/);
+      requestBody = String(init?.body ?? "");
+      return new Response(JSON.stringify({ id: "sent-1", threadId: "thread-1" }), { status: 200 });
+    });
+    const result = await adapter.sendEmail({
+      account, to: [{ address: "person@example.com" }], subject: "Hello",
+      textBody: "Test message", idempotencyKey: "send-1",
+    });
+    assert.equal(result.externalMessageId, "sent-1");
+    assert.ok(JSON.parse(requestBody).raw);
+  });
+
+  it("sends HTML and plain text as multipart alternatives", async () => {
+    let raw = "";
+    const adapter = new GmailAdapter(async () => "test-token", async (_input, init) => {
+      raw = Buffer.from(JSON.parse(String(init?.body)).raw, "base64url").toString("utf8");
+      return new Response(JSON.stringify({ id: "html-1", threadId: "thread-html" }), { status: 200 });
+    });
+    await adapter.sendEmail({
+      account,
+      to: [{ address: "person@example.com", name: 'A "quoted" name' }],
+      subject: "Café update",
+      textBody: "Plain version",
+      htmlBody: "<p>Rich version</p>",
+      idempotencyKey: "html-send-1",
+    });
+    assert.match(raw, /Content-Type: multipart\/alternative/);
+    assert.match(raw, /Content-Type: text\/plain; charset=UTF-8/);
+    assert.match(raw, /Content-Type: text\/html; charset=UTF-8/);
+    assert.match(raw, /Subject: =\?UTF-8\?B\?/);
+    assert.ok(raw.includes(Buffer.from("Plain version").toString("base64")));
+    assert.ok(raw.includes(Buffer.from("<p>Rich version</p>").toString("base64")));
+    assert.match(raw, /A \\"quoted\\" name/);
+  });
+
+  it("wraps Gmail attachments in multipart/mixed and preserves the message body", async () => {
+    let raw = "";
+    const adapter = new GmailAdapter(async () => "test-token", async (_input, init) => {
+      raw = Buffer.from(JSON.parse(String(init?.body)).raw, "base64url").toString("utf8");
+      return new Response(JSON.stringify({ id: "attachment-1", threadId: "thread-attachment" }), { status: 200 });
+    });
+    await adapter.sendEmail({
+      account,
+      to: [{ address: "person@example.com" }],
+      subject: "File attached",
+      textBody: "See the file",
+      attachments: [{
+        fileName: "résumé.pdf",
+        mimeType: "application/pdf",
+        contentBase64: Buffer.from("sample PDF bytes").toString("base64"),
+      }],
+      idempotencyKey: "attachment-send-1",
+    });
+    assert.match(raw, /Content-Type: multipart\/mixed; boundary=/);
+    assert.match(raw, /Content-Type: text\/plain; charset=UTF-8/);
+    assert.match(raw, /Content-Disposition: attachment;/);
+    assert.match(raw, /filename\*=UTF-8''r%C3%A9sum%C3%A9\.pdf/);
+    assert.ok(raw.includes(Buffer.from("See the file").toString("base64")));
+    assert.ok(raw.includes(Buffer.from("sample PDF bytes").toString("base64")));
+  });
+
+  it("reply-all includes the original sender and other recipients without replying to the mailbox", async () => {
+    let sendBody = "";
+    let call = 0;
+    const adapter = new GmailAdapter(async () => "test-token", async (_input, init) => {
+      call += 1;
+      if (call === 1) {
+        return new Response(JSON.stringify({
+          id: "original-2",
+          threadId: "thread-2",
+          payload: { headers: [
+            { name: "From", value: '"Sender" <sender@example.com>' },
+            { name: "To", value: "Mailbox <me@example.com>, teammate@example.com" },
+            { name: "Cc", value: "observer@example.com" },
+            { name: "Message-ID", value: "<original2@example.com>" },
+            { name: "Subject", value: "Team update" },
+          ] },
+        }), { status: 200 });
+      }
+      sendBody = String(init?.body ?? "");
+      return new Response(JSON.stringify({ id: "reply-all-1", threadId: "thread-2" }), { status: 200 });
+    });
+    const result = await adapter.replyAll({
+      account: { ...account, address: "me@example.com" },
+      to: [{ address: "sender@example.com" }],
+      subject: "Re: Team update",
+      textBody: "Thanks",
+      inReplyTo: "original-2",
+      threadId: "thread-2",
+      idempotencyKey: "reply-all-1",
+    });
+    const raw = Buffer.from(JSON.parse(sendBody).raw, "base64url").toString("utf8");
+    assert.equal(result.threadId, "thread-2");
+    assert.match(raw, /To: "Sender" <sender@example\.com>/);
+    assert.match(raw, /Cc: teammate@example\.com, observer@example\.com/);
+    assert.doesNotMatch(raw, /me@example\.com/);
+    assert.match(raw, /In-Reply-To: <original2@example\.com>/);
+  });
+
+  it("threads Gmail replies with RFC message headers", async () => {
+    let sendBody = "";
+    let call = 0;
+    const adapter = new GmailAdapter(async () => "test-token", async (_input, init) => {
+      call += 1;
+      if (call === 1) {
+        return new Response(JSON.stringify({
+          id: "original-1",
+          threadId: "thread-1",
+          payload: { headers: [
+            { name: "Message-ID", value: "<original@example.com>" },
+            { name: "References", value: "<older@example.com>" },
+            { name: "Subject", value: "Question" },
+          ] },
+        }), { status: 200 });
+      }
+      sendBody = String(init?.body ?? "");
+      return new Response(JSON.stringify({ id: "reply-1", threadId: "thread-1" }), { status: 200 });
+    });
+    const result = await adapter.reply({
+      account,
+      to: [{ address: "person@example.com" }],
+      subject: "Re: Question",
+      textBody: "A reply",
+      inReplyTo: "original-1",
+      threadId: "thread-1",
+      idempotencyKey: "reply-1",
+    });
+    const raw = Buffer.from(JSON.parse(sendBody).raw, "base64url").toString("utf8");
+    assert.equal(result.threadId, "thread-1");
+    assert.match(raw, /In-Reply-To: <original@example\.com>/);
+    assert.match(raw, /References: <older@example\.com> <original@example\.com>/);
+  });
+});
+
+describe("MicrosoftGraphAdapter", () => {
+  it("lists Outlook folders", async () => {
+    const adapter = new MicrosoftGraphAdapter(async () => "test-token", async (input) => {
+      assert.match(String(input), /graph\.microsoft\.com\/v1\.0\/me\/mailFolders/);
+      return new Response(JSON.stringify({
+        value: [{ id: "inbox-id", displayName: "Inbox", unreadItemCount: 1, totalItemCount: 4 }],
+      }), { status: 200 });
+    });
+    const folders = await adapter.listFolders({ ...account, provider: "outlook" });
+    assert.equal(folders[0]?.name, "Inbox");
+    assert.equal(folders[0]?.unreadCount, 1);
+  });
+
+  it("collects Outlook thread senders, To, and Cc recipients", async () => {
+    const adapter = new MicrosoftGraphAdapter(async () => "test-token", async (input) => {
+      assert.match(String(input), /graph\.microsoft\.com\/v1\.0\/me\/messages/);
+      return new Response(JSON.stringify({
+        value: [
+          {
+            id: "outlook-1", conversationId: "conversation-1", subject: "Project", receivedDateTime: "2026-12-03T10:00:00Z",
+            from: { emailAddress: { name: "Sender", address: "sender@example.com" } },
+            toRecipients: [{ emailAddress: { address: "owner@example.com" } }],
+          },
+          {
+            id: "outlook-2", conversationId: "conversation-1", subject: "Project", sentDateTime: "2026-12-04T11:00:00Z",
+            from: { emailAddress: { name: "Owner", address: "owner@example.com" } },
+            toRecipients: [{ emailAddress: { address: "sender@example.com" } }],
+            ccRecipients: [{ emailAddress: { name: "Observer", address: "observer@example.com" } }],
+          },
+        ],
+      }), { status: 200 });
+    });
+    const result = await adapter.listThreads({ account: { ...account, provider: "outlook" }, limit: 10 });
+    assert.deepEqual(result.items[0]?.participants.map((item) => item.address), [
+      "sender@example.com", "owner@example.com", "observer@example.com",
+    ]);
+    assert.equal(result.items[0]?.lastMessageAt?.toISOString(), "2026-12-04T11:00:00.000Z");
+  });
+
+  it("maps Outlook sent and received timestamps with provider fallbacks", async () => {
+    const adapter = new MicrosoftGraphAdapter(async () => "test-token", async (input) => {
+      assert.match(String(input), /sentDateTime/);
+      return new Response(JSON.stringify({
+        value: [
+          {
+            id: "outbound-1", conversationId: "conversation-1", subject: "Project",
+            sentDateTime: "2026-12-04T12:00:00Z",
+            from: { emailAddress: { address: account.address } },
+          },
+          {
+            id: "inbound-1", conversationId: "conversation-1", subject: "Project",
+            sentDateTime: "2026-12-04T12:30:00Z",
+            from: { emailAddress: { address: "sender@example.com" } },
+          },
+        ],
+      }), { status: 200 });
+    });
+    const result = await adapter.listThreadMessages({
+      account: { ...account, provider: "outlook" },
+      threadId: "conversation-1",
+      limit: 10,
+    });
+    assert.equal(result.items[0]?.sentAt?.toISOString(), "2026-12-04T12:00:00.000Z");
+    assert.equal(result.items[0]?.receivedAt, undefined);
+    assert.equal(result.items[1]?.receivedAt?.toISOString(), "2026-12-04T12:30:00.000Z");
+    assert.equal(result.items[1]?.sentAt, undefined);
+  });
+
+  it("sends Outlook mail through Microsoft Graph", async () => {
+    let requestBody = "";
+    const adapter = new MicrosoftGraphAdapter(async () => "test-token", async (input, init) => {
+      assert.match(String(input), /\/me\/sendMail$/);
+      assert.equal(init?.method, "POST");
+      requestBody = String(init?.body ?? "");
+      return new Response(null, { status: 202 });
+    });
+    const result = await adapter.sendEmail({
+      account: { ...account, provider: "outlook" },
+      to: [{ address: "person@example.com" }],
+      subject: "Hello",
+      textBody: "Test message",
+      idempotencyKey: "send-2",
+    });
+    assert.equal(result.externalMessageId, "accepted-send-2");
+    assert.equal(JSON.parse(requestBody).message.subject, "Hello");
+  });
+});
