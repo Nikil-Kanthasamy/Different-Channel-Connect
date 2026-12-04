@@ -42,7 +42,7 @@ export function createMessagingRouter(prisma: PrismaClient, requireAuth: Request
       displayName: account.displayName ?? undefined,
       address: account.emailAddress ?? undefined,
       capabilities: definition.capabilities,
-      metadata: { channelAccountId: account.id },
+      metadata: { channelAccountId: account.id, ...(typeof account.metadata === "object" && account.metadata !== null && !Array.isArray(account.metadata) ? account.metadata as Record<string, unknown> : {}) },
     };
     const adapter = adapters.get(providerId, connected, definition.capabilities);
     if (!adapter) {
