@@ -43,7 +43,7 @@ export function createLegacyMessagingAdapterRegistry(prisma: PrismaClient): Mess
     instagram: (account, capabilities) => account.metadata?.authType === "instagram_login"
       ? new InstagramMessagingAdapter(prisma, account, capabilities)
       : legacyFactory(account, capabilities),
-    linkedin: legacyFactory,
+    linkedin: (account, capabilities) => account.metadata?.authType === "linkedin_member_oauth" ? undefined as never : legacyFactory(account, capabilities),
     telegram: (account, capabilities) => new TelegramBotMessagingAdapter(prisma, account, capabilities),
   });
 }
