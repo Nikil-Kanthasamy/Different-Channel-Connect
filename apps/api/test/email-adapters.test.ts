@@ -244,7 +244,7 @@ describe("MicrosoftGraphAdapter", () => {
       }), { status: 200 });
     });
     const result = await adapter.listThreadMessages({
-      account: { ...account, provider: "outlook" },
+      account: { ...account, provider: "outlook", address: "owner@example.com" },
       threadId: "conversation-1",
       limit: 10,
     });
