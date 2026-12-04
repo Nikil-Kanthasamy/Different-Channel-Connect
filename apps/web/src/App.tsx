@@ -44,6 +44,7 @@ export default function App() {
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [instagramAccessToken, setInstagramAccessToken] = useState("");
   const [linkedinAccessToken, setLinkedInAccessToken] = useState("");
+  const [linkedinPostText, setLinkedInPostText] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -210,6 +211,20 @@ export default function App() {
     finally { setBusy(false); }
   }
 
+  async function publishLinkedInPost(event: FormEvent) {
+    event.preventDefault();
+    if (!token || !agentId || !accountId || !linkedinPostText.trim()) return;
+    setBusy(true); setError("");
+    try {
+      const result = await api<{ postId: string }>("/api/v1/agents/" + agentId + "/channels/" + accountId + "/linkedin/posts", token, {
+        method: "POST", body: JSON.stringify({ text: linkedinPostText.trim() }),
+      });
+      setLinkedInPostText("");
+      setNotice("LinkedIn post published: " + result.postId);
+    } catch (e) { setError(e instanceof Error ? e.message : "Could not publish LinkedIn post"); }
+    finally { setBusy(false); }
+  }
+
   async function send(event: FormEvent) {
     event.preventDefault(); setBusy(true); setError("");
     try {
@@ -315,7 +330,7 @@ export default function App() {
       <section className="section"><div className="section-heading"><div><p className="eyebrow">MESSAGING</p><h3>Social and chat channels</h3></div><span>{messaging.length} providers</span></div><div className="provider-grid">{messaging.map((p) => <ProviderCard key={p.id} provider={p} ready={readiness[p.id] ?? false} onConnect={() => connect(p.id)} busy={busy} />)}</div>{messaging.some((p) => p.id === "instagram") && <form className="compose-form provider-connect-form" onSubmit={connectInstagram}><h4>Connect Instagram professional account</h4><p className="muted">Paste an Instagram Login access token with instagram_business_basic and instagram_business_manage_messages permissions. The token is encrypted before storage.</p><input type="password" autoComplete="off" value={instagramAccessToken} onChange={(e) => setInstagramAccessToken(e.target.value)} placeholder="Instagram access token" required /><button className="primary-button" disabled={busy || !readiness.instagram || !instagramAccessToken.trim()}>{busy ? "Connecting…" : "Verify and connect Instagram"}</button></form>}{messaging.some((p) => p.id === "linkedin") && <form className="compose-form provider-connect-form" onSubmit={connectLinkedIn}><h4>Connect LinkedIn member account</h4><p className="muted">Paste an OAuth access token with openid, profile, email, and w_member_social scopes. The token is encrypted before storage. This enables member posts only, not LinkedIn inbox DMs.</p><input type="password" autoComplete="off" value={linkedinAccessToken} onChange={(e) => setLinkedInAccessToken(e.target.value)} placeholder="LinkedIn OAuth access token" required /><button className="primary-button" disabled={busy || !readiness.linkedin || !linkedinAccessToken.trim()}>{busy ? "Connecting…" : "Verify and connect LinkedIn"}</button></form>}</section>
       <section className="section"><div className="section-heading"><div><p className="eyebrow">EMAIL</p><h3>Email accounts</h3></div><span>{emailProviders.length} providers</span></div><div className="provider-grid">{emailProviders.map((p) => <ProviderCard key={p.id} provider={p} ready={readiness[p.id] ?? false} onConnect={() => connect(p.id)} busy={busy} />)}</div></section>
       {accountId && <section className="inbox-panel">
-        <div className="section-heading"><div><p className="eyebrow">UNIFIED EMAIL</p><h3>Inbox · {accounts.find((a) => a.id === accountId)?.emailAddress}</h3></div><span>{threads.length} conversations</span></div>
+        <div className="section-heading"><div><p className="eyebrow">UNIFIED EMAIL</p><h3>Inbox · {accounts.find((a) => a.id === accountId)?.emailAddress}</h3></div><span>{threads.length} conversations</span></div>{accounts.find((a) => a.id === accountId)?.provider === "LINKEDIN" && <form className="compose-form" onSubmit={publishLinkedInPost}><h4>Publish a LinkedIn member post</h4><p className="muted">Text-only post to the connected member profile. This does not send DMs.</p><textarea rows={4} maxLength={3000} value={linkedinPostText} onChange={(e) => setLinkedInPostText(e.target.value)} placeholder="Write a public LinkedIn post…" required /><button className="primary-button" disabled={busy || !linkedinPostText.trim()}>{busy ? "Publishing…" : "Publish post"}</button></form>}
         {folders.length > 0 && <label className="folder-picker">Folder<select value={folderId} onChange={(e) => { setFolderId(e.target.value); setThreadId(""); }} >{folders.map((folder) => <option key={folder.id} value={folder.id}>{folder.name}</option>)}</select></label>}
         <div className="inbox-layout">
           <div className="thread-list">{threads.map((t) => <button key={t.externalThreadId} className={"thread-item " + (threadId === t.externalThreadId ? "active" : "")} onClick={() => setThreadId(t.externalThreadId)}><strong>{t.subject || "(No subject)"}</strong><span>{t.participants?.map((p) => p.name || p.displayName || p.address || p.externalId).join(", ")}</span>{t.lastMessageAt && <small>{new Date(t.lastMessageAt).toLocaleString()}</small>}</button>)}{!threads.length && <p className="muted">No conversations in this mailbox.</p>}</div>
