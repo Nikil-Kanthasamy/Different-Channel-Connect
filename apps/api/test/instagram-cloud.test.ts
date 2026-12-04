@@ -36,6 +36,20 @@ describe("Instagram Login messaging", () => {
     assert.ok(result.acceptedAt instanceof Date);
   });
 
+  it("surfaces Meta Business Agent thread ownership errors without retrying", async () => {
+    let calls = 0;
+    await assert.rejects(() => sendInstagramText({
+      instagramUserId: "17841400000000001", accessToken: "token", recipientId: "1234567890123",
+      text: "Hello", graphApiVersion: "v23.0",
+    }, async () => {
+      calls += 1;
+      return new Response(JSON.stringify({ error: {
+        message: "This app does not own the conversation", code: 100, error_subcode: 2534037,
+      } }), { status: 400 });
+    }), /currently controlled by Meta Business Agent.*pass_thread_control/);
+    assert.equal(calls, 1);
+  });
+
   it("rejects invalid recipients and messages over 1000 characters before sending", async () => {
     let calls = 0;
     const fetcher = async () => { calls += 1; return new Response("{}"); };
