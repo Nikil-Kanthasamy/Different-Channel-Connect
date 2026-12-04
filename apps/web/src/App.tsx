@@ -5,7 +5,7 @@ type Account = { id: string; provider: string; externalAccountId: string; emailA
 type Folder = { id: string; name: string };
 type Agent = { id: string; name: string };
 type Thread = { externalThreadId: string; subject?: string; participants?: Array<{ name?: string; address?: string; displayName?: string; externalId?: string }>; lastMessageAt?: string };
-type Message = { externalMessageId: string; direction: string; sender?: { externalId?: string; displayName?: string; address?: string }; subject?: string; textBody?: string; htmlBody?: string; sentAt?: string };
+type Message = { externalMessageId: string; direction: string; sender?: { externalId?: string; displayName?: string; address?: string }; subject?: string; textBody?: string; htmlBody?: string; sentAt?: string; attachments?: Array<{ fileName: string; mimeType?: string; byteSize?: number; providerFileId?: string; url?: string }> };
 const API = import.meta.env.VITE_API_BASE_URL ?? "http://localhost:4101";
 
 async function api<T>(path: string, token?: string, init: RequestInit = {}): Promise<T> {
@@ -299,6 +299,52 @@ export default function App() {
     {!providers.length && <div className="notice">Loading provider configuration…</div>}
     <footer><p>Readiness checks configuration only. Live provider authentication requires your OAuth app credentials and callback configuration.</p><p>Early implementation: social channels, background sync, attachments and production hardening remain in progress.</p></footer>
   </main>;
+}
+
+
+function AttachmentPreview({ attachment, token }: {
+  attachment: NonNullable<Message["attachments"]>[number];
+  token: string;
+}) {
+  const [source, setSource] = useState("");
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    if (!attachment.url) return;
+    let live = true;
+    let objectUrl = "";
+    if (/^https:\/\//i.test(attachment.url)) {
+      setSource(attachment.url);
+      return () => undefined;
+    }
+    fetch(API + attachment.url, { headers: { Authorization: "Bearer " + token } })
+      .then(async (response) => {
+        if (!response.ok) throw new Error("Attachment could not be loaded");
+        return response.blob();
+      })
+      .then((blob) => {
+        if (!live) return;
+        objectUrl = URL.createObjectURL(blob);
+        setSource(objectUrl);
+      })
+      .catch(() => live && setFailed(true));
+    return () => {
+      live = false;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [attachment.url, token]);
+  const mime = attachment.mimeType ?? "";
+  return <div className="message-attachment">
+    {mime.startsWith("image/") && source && <img src={source} alt={attachment.fileName} />}
+    {mime.startsWith("video/") && source && <video src={source} controls />}
+    {mime.startsWith("audio/") && source && <audio src={source} controls />}
+    <div className="attachment-details">
+      <span>{attachment.fileName}</span>
+      {attachment.byteSize !== undefined && <small>{(attachment.byteSize / (1024 * 1024)).toFixed(2)} MB</small>}
+      {source && !mime.startsWith("image/") && !mime.startsWith("video/") && !mime.startsWith("audio/") && <a href={source} download={attachment.fileName}>Download file</a>}
+      {failed && <small>Attachment unavailable</small>}
+      {!attachment.url && attachment.providerFileId && <small>Stored with WhatsApp</small>}
+    </div>
+  </div>;
 }
 
 function ProviderCard({ provider, ready, onConnect, busy }: { provider: Provider; ready: boolean; onConnect: () => void; busy: boolean }) {
