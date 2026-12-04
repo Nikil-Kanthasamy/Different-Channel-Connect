@@ -41,6 +41,7 @@ export default function App() {
   const [to, setTo] = useState("");
   const [subject, setSubject] = useState("");
   const [body, setBody] = useState("");
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -182,11 +183,47 @@ export default function App() {
   async function send(event: FormEvent) {
     event.preventDefault(); setBusy(true); setError("");
     try {
-      const isSocial = ["WHATSAPP", "INSTAGRAM", "LINKEDIN", "TELEGRAM"].includes(accounts.find((a) => a.id === accountId)?.provider ?? "");
+      const provider = accounts.find((a) => a.id === accountId)?.provider ?? "";
+      const isSocial = ["WHATSAPP", "INSTAGRAM", "LINKEDIN", "TELEGRAM"].includes(provider);
       if (isSocial) {
+        let payload: Record<string, unknown>;
+        if (selectedFile) {
+          if (provider !== "WHATSAPP") throw new Error("Workspace file uploads are currently supported for WhatsApp only.");
+          if (selectedFile.size === 0 || selectedFile.size > 20 * 1024 * 1024) throw new Error("Choose a file between 1 byte and 20 MB.");
+          const extension = selectedFile.name.split(".").pop()?.toLowerCase() ?? "";
+          const mimeType = selectedFile.type || ({
+            jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", mp4: "video/mp4", "3gp": "video/3gpp",
+            aac: "audio/aac", amr: "audio/amr", mp3: "audio/mpeg", m4a: "audio/mp4", ogg: "audio/ogg",
+            pdf: "application/pdf", txt: "text/plain", doc: "application/msword", xls: "application/vnd.ms-excel",
+            ppt: "application/vnd.ms-powerpoint", docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+          } as Record<string, string>)[extension] ?? "";
+          if (!mimeType) throw new Error("This file type is not supported by WhatsApp.");
+          const mediaType = mimeType.startsWith("image/") ? "image" : mimeType.startsWith("video/") ? "video" : mimeType.startsWith("audio/") ? "audio" : "document";
+          const uploadResponse = await fetch(API + "/api/v1/agents/" + agentId + "/channels/" + accountId + "/media", {
+            method: "POST",
+            headers: {
+              Authorization: "Bearer " + token,
+              "Content-Type": "application/octet-stream",
+              "X-Media-Type": mimeType,
+              "X-File-Name": encodeURIComponent(selectedFile.name),
+            },
+            body: selectedFile,
+          });
+          const uploadResult = await uploadResponse.json().catch(() => ({})) as { mediaId?: string; error?: string };
+          if (!uploadResponse.ok || !uploadResult.mediaId) throw new Error(uploadResult.error ?? "WhatsApp media upload failed.");
+          payload = {
+            media: { type: mediaType, mediaId: uploadResult.mediaId, fileName: selectedFile.name, mimeType, ...(body.trim() ? { caption: body.trim() } : {}) },
+            idempotencyKey: crypto.randomUUID(),
+          };
+        } else {
+          if (!body.trim()) throw new Error("Write a message or choose a file.");
+          payload = { text: body.trim(), idempotencyKey: crypto.randomUUID() };
+        }
         await api("/api/v1/agents/" + agentId + "/channels/" + accountId + "/conversations/" + encodeURIComponent(threadId) + "/messages", token, {
           method: "POST",
-          body: JSON.stringify({ text: body, idempotencyKey: crypto.randomUUID() }),
+          body: JSON.stringify(payload),
         });
       } else {
         const isReply = messages.length > 0;
@@ -200,7 +237,7 @@ export default function App() {
           method: "POST", body: JSON.stringify(payload),
         });
       }
-      setNotice("Email submitted to provider."); setTo(""); setSubject(""); setBody("");
+      setNotice(selectedFile ? "WhatsApp media submitted to provider." : "Message submitted to provider."); setTo(""); setSubject(""); setBody(""); setSelectedFile(null);
     } catch (e) { setError(e instanceof Error ? e.message : "Could not send email"); }
     finally { setBusy(false); }
   }
@@ -254,7 +291,7 @@ export default function App() {
           <div className="thread-list">{threads.map((t) => <button key={t.externalThreadId} className={"thread-item " + (threadId === t.externalThreadId ? "active" : "")} onClick={() => setThreadId(t.externalThreadId)}><strong>{t.subject || "(No subject)"}</strong><span>{t.participants?.map((p) => p.name || p.displayName || p.address || p.externalId).join(", ")}</span>{t.lastMessageAt && <small>{new Date(t.lastMessageAt).toLocaleString()}</small>}</button>)}{!threads.length && <p className="muted">No conversations in this mailbox.</p>}</div>
           <div className="message-view">
             {messages.map((m) => <article key={m.externalMessageId} className={"message-card " + m.direction.toLowerCase()}><div className="message-meta"><strong>{m.sender?.displayName || m.sender?.address || m.sender?.externalId || m.direction}</strong><span>{m.sentAt ? new Date(m.sentAt).toLocaleString() : ""}</span></div>{m.subject && <h4>{m.subject}</h4>}<p>{m.textBody || m.htmlBody?.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim() || "(No text body)"}</p></article>)}
-            {threadId && <form className="compose-form" onSubmit={send}><h4>Send a message</h4>{!["WHATSAPP", "INSTAGRAM", "LINKEDIN", "TELEGRAM"].includes(accounts.find((a) => a.id === accountId)?.provider ?? "") && <><input value={to} onChange={(e) => setTo(e.target.value)} placeholder="Recipient email (comma-separated)" required /><input value={subject} onChange={(e) => setSubject(e.target.value)} placeholder="Subject" required /></>}<textarea value={body} onChange={(e) => setBody(e.target.value)} placeholder="Write your message…" rows={4} required /><button className="primary-button" disabled={busy}>{busy ? "Sending…" : "Send email"}</button></form>}
+            {threadId && <form className="compose-form" onSubmit={send}><h4>Send a message</h4>{!["WHATSAPP", "INSTAGRAM", "LINKEDIN", "TELEGRAM"].includes(accounts.find((a) => a.id === accountId)?.provider ?? "") && <><input value={to} onChange={(e) => setTo(e.target.value)} placeholder="Recipient email (comma-separated)" required /><input value={subject} onChange={(e) => setSubject(e.target.value)} placeholder="Subject" required /></>}<textarea value={body} onChange={(e) => setBody(e.target.value)} placeholder={selectedFile ? "Optional media caption…" : "Write your message…"} rows={4} required={!selectedFile} /><label className="file-picker">Attach a WhatsApp file<input type="file" accept=".jpg,.jpeg,.png,.mp4,.3gp,.aac,.amr,.mp3,.m4a,.ogg,.pdf,.txt,.doc,.xls,.ppt,.docx,.xlsx,.pptx" disabled={busy || accounts.find((a) => a.id === accountId)?.provider !== "WHATSAPP"} onChange={(e) => setSelectedFile(e.target.files?.[0] ?? null)} />{selectedFile && <span>{selectedFile.name} · {(selectedFile.size / (1024 * 1024)).toFixed(2)} MB <button type="button" className="link-button" onClick={() => setSelectedFile(null)}>Remove</button></span>}</label><button className="primary-button" disabled={busy || (!body.trim() && !selectedFile)}>{busy ? "Sending…" : selectedFile ? "Upload and send file" : "Send message"}</button></form>}
           </div>
         </div>
       </section>}
