@@ -233,7 +233,7 @@ describe("MicrosoftGraphAdapter", () => {
           {
             id: "outbound-1", conversationId: "conversation-1", subject: "Project",
             sentDateTime: "2026-12-04T12:00:00Z",
-            from: { emailAddress: { address: account.address } },
+            from: { emailAddress: { address: "owner@example.com" } },
           },
           {
             id: "inbound-1", conversationId: "conversation-1", subject: "Project",
