@@ -93,12 +93,13 @@ export function createMessagingRouter(prisma: PrismaClient, requireAuth: Request
       media: z.object({
         type: z.enum(["image", "video", "audio", "document"]),
         url: z.string().url().max(4096).refine((value) => {
-          try { return new URL(value).protocol === "https:"; } catch { return false; }
+          try { const parsed = new URL(value); return parsed.protocol === "https:" && !parsed.username && !parsed.password && (!parsed.port || parsed.port === "443"); } catch { return false; }
         }, "Media URL must use HTTPS"),
+        mediaId: z.string().regex(/^[A-Za-z0-9_-]{1,256}$/).optional(),
         fileName: z.string().max(240).optional(),
         mimeType: z.string().max(160).optional(),
         caption: z.string().max(1024).optional(),
-      }).optional(),
+      }).refine((media) => Boolean(media.url) !== Boolean(media.mediaId), "Provide exactly one media URL or uploaded media ID").optional(),
       idempotencyKey: z.string().min(8).max(128),
     }).refine((value) => Boolean(value.text?.trim() || value.media), {
       message: "Provide text or a media attachment",
@@ -210,7 +211,8 @@ export function createMessagingRouter(prisma: PrismaClient, requireAuth: Request
           metadata: parsed.data.media ? {
             media: {
               type: parsed.data.media.type,
-              url: parsed.data.media.url,
+              ...(parsed.data.media.url ? { url: parsed.data.media.url } : {}),
+              ...(parsed.data.media.mediaId ? { mediaId: parsed.data.media.mediaId } : {}),
               ...(parsed.data.media.fileName ? { fileName: parsed.data.media.fileName } : {}),
               ...(parsed.data.media.mimeType ? { mimeType: parsed.data.media.mimeType } : {}),
             },
@@ -223,6 +225,7 @@ export function createMessagingRouter(prisma: PrismaClient, requireAuth: Request
             media: {
               type: parsed.data.media.type,
               url: parsed.data.media.url,
+              mediaId: parsed.data.media.mediaId,
               fileName: parsed.data.media.fileName,
               mimeType: parsed.data.media.mimeType,
             },
