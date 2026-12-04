@@ -37,6 +37,44 @@ describe("GmailAdapter", () => {
     assert.ok(JSON.parse(requestBody).raw);
   });
 
+  it("reply-all includes the original sender and other recipients without replying to the mailbox", async () => {
+    let sendBody = "";
+    let call = 0;
+    const adapter = new GmailAdapter(async () => "test-token", async (_input, init) => {
+      call += 1;
+      if (call === 1) {
+        return new Response(JSON.stringify({
+          id: "original-2",
+          threadId: "thread-2",
+          payload: { headers: [
+            { name: "From", value: '"Sender" <sender@example.com>' },
+            { name: "To", value: "Mailbox <me@example.com>, teammate@example.com" },
+            { name: "Cc", value: "observer@example.com" },
+            { name: "Message-ID", value: "<original2@example.com>" },
+            { name: "Subject", value: "Team update" },
+          ] },
+        }), { status: 200 });
+      }
+      sendBody = String(init?.body ?? "");
+      return new Response(JSON.stringify({ id: "reply-all-1", threadId: "thread-2" }), { status: 200 });
+    });
+    const result = await adapter.replyAll({
+      account: { ...account, address: "me@example.com" },
+      to: [{ address: "sender@example.com" }],
+      subject: "Re: Team update",
+      textBody: "Thanks",
+      inReplyTo: "original-2",
+      threadId: "thread-2",
+      idempotencyKey: "reply-all-1",
+    });
+    const raw = Buffer.from(JSON.parse(sendBody).raw, "base64url").toString("utf8");
+    assert.equal(result.threadId, "thread-2");
+    assert.match(raw, /To: "Sender" <sender@example\.com>/);
+    assert.match(raw, /Cc: teammate@example\.com, observer@example\.com/);
+    assert.doesNotMatch(raw, /me@example\.com/);
+    assert.match(raw, /In-Reply-To: <original2@example\.com>/);
+  });
+
   it("threads Gmail replies with RFC message headers", async () => {
     let sendBody = "";
     let call = 0;
