@@ -81,6 +81,8 @@ export interface InstagramInboundMessage {
   text?: string;
   attachments: InstagramInboundAttachment[];
   unsupported: boolean;
+  adminText?: string;
+  handoffReason?: string;
 }
 
 const INSTAGRAM_ATTACHMENT_TYPES = new Set(["image", "video", "audio", "file", "ig_post", "ig_reel", "reel", "story_mention", "ephemeral", "media", "story", "ig_story", "share"]);
@@ -119,12 +121,14 @@ export function normalizeInstagramWebhook(payload: unknown): InstagramInboundMes
       if (typeof raw !== "object" || raw === null) continue;
       const event = raw as {
         sender?: { id?: string }; timestamp?: number;
-        message?: { mid?: string; text?: string; is_echo?: boolean; is_unsupported?: boolean; attachments?: unknown };
+        message?: { mid?: string; text?: string; admin_text?: string; handoff_reason?: string; is_echo?: boolean; is_unsupported?: boolean; attachments?: unknown };
       };
       if (!event.sender?.id || !event.message?.mid || event.message.is_echo) continue;
       const attachments = normalizeInstagramAttachments(event.message.attachments);
       const text = typeof event.message.text === "string" ? event.message.text : undefined;
-      if (!text && attachments.length === 0 && !event.message.is_unsupported) continue;
+      const adminText = typeof event.message.admin_text === "string" ? event.message.admin_text.slice(0, 2000) : undefined;
+      const handoffReason = typeof event.message.handoff_reason === "string" ? event.message.handoff_reason.slice(0, 80) : undefined;
+      if (!text && !adminText && attachments.length === 0 && !event.message.is_unsupported) continue;
       const timestamp = new Date(Number(event.timestamp));
       if (Number.isNaN(timestamp.getTime())) continue;
       output.push({
@@ -135,6 +139,8 @@ export function normalizeInstagramWebhook(payload: unknown): InstagramInboundMes
         ...(text ? { text } : {}),
         attachments,
         unsupported: event.message.is_unsupported === true || attachments.some((item) => ["ephemeral", "story", "ig_story", "story_mention", "media"].includes(item.type)),
+        ...(adminText ? { adminText } : {}),
+        ...(handoffReason ? { handoffReason } : {}),
       });
     }
   }
