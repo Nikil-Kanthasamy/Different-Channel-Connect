@@ -42,11 +42,11 @@ export function createInstagramWebhookRouter(prisma: PrismaClient): Router {
         response.status(503).json({ error: "Instagram account is not connected yet" });
         return;
       }
-      const storedMedia = [] as Awaited<ReturnType<typeof downloadInstagramAttachment>>[];
+      const storedMedia: Array<{ media: Awaited<ReturnType<typeof downloadInstagramAttachment>>; providerFileId?: string }> = [];
       try {
         for (const attachment of message.attachments) {
           if (attachment.url && ["image", "video", "audio", "file", "ig_reel", "reel", "story_mention"].includes(attachment.type)) {
-            storedMedia.push(await downloadInstagramAttachment({ url: attachment.url, type: attachment.type, title: attachment.title }));
+            storedMedia.push({ media: await downloadInstagramAttachment({ url: attachment.url, type: attachment.type, title: attachment.title }), providerFileId: attachment.mediaId });
           }
         }
         // Receipt, conversation, and message commit together. Meta retries therefore
@@ -89,9 +89,9 @@ export function createInstagramWebhookRouter(prisma: PrismaClient): Router {
               senderExternalId: message.senderId,
               textBody: message.text,
               receivedAt: message.timestamp,
-              attachments: { create: storedMedia.map((media, index) => ({
+              attachments: { create: storedMedia.map(({ media, providerFileId }) => ({
                 fileName: media.fileName, mimeType: media.mimeType, byteSize: BigInt(media.byteSize),
-                providerFileId: message.attachments[index]?.mediaId, storageKey: media.storageKey,
+                providerFileId, storageKey: media.storageKey,
               })) },
               metadata: {
                 provider: "instagram",
@@ -109,10 +109,10 @@ export function createInstagramWebhookRouter(prisma: PrismaClient): Router {
         if (inserted) processed += 1;
         else {
           duplicates += 1;
-          await Promise.all(storedMedia.map((media) => removeInstagramAttachment(media.storageKey)));
+          await Promise.all(storedMedia.map(({ media }) => removeInstagramAttachment(media.storageKey)));
         }
       } catch (error) {
-        await Promise.all(storedMedia.map((media) => removeInstagramAttachment(media.storageKey).catch(() => undefined)));
+        await Promise.all(storedMedia.map(({ media }) => removeInstagramAttachment(media.storageKey).catch(() => undefined)));
         await prisma.providerEvent.updateMany({
           where: { provider: Provider.INSTAGRAM, externalEventId: message.externalMessageId, processedAt: null },
           data: { processingError: error instanceof Error ? error.message.slice(0, 500) : "Instagram message processing failed" },
