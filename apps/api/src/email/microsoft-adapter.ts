@@ -39,8 +39,12 @@ function graphMessage(message: GraphMessage, ownerAddress?: string) {
     subject: message.subject,
     textBody: message.body?.contentType?.toLowerCase() === "text" ? message.body.content : undefined,
     htmlBody: message.body?.contentType?.toLowerCase() === "html" ? message.body.content : undefined,
-    sentAt: outbound && date ? new Date(date) : undefined,
-    receivedAt: !outbound && message.receivedDateTime ? new Date(message.receivedDateTime) : undefined,
+    sentAt: outbound && (message.sentDateTime ?? message.receivedDateTime)
+      ? new Date(message.sentDateTime ?? message.receivedDateTime!)
+      : undefined,
+    receivedAt: !outbound && (message.receivedDateTime ?? message.sentDateTime)
+      ? new Date(message.receivedDateTime ?? message.sentDateTime!)
+      : undefined,
     metadata: { isRead: message.isRead, hasAttachments: message.hasAttachments, internetMessageId: message.internetMessageId },
   };
 }
