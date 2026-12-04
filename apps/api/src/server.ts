@@ -14,6 +14,7 @@ import { createEmailInboxRouter } from "./email/inbox-routes.js";
 import { createUnipileRouter } from "./channels/unipile-routes.js";
 import { createMessagingRouter } from "./channels/messaging-routes.js";
 import { createWhatsAppRouter } from "./channels/whatsapp-routes.js";
+import { createInstagramRouter } from "./channels/instagram-routes.js";
 import { createTelegramRouter } from "./channels/telegram-routes.js";
 import { createTelegramWebhookRouter, startTelegramWebhookRecoveryWorker } from "./channels/telegram-webhook.js";
 import { createTelegramMediaRouter } from "./channels/telegram-media.js";
@@ -74,14 +75,14 @@ app.get("/api/v1/providers/readiness", (_request, response) => {
     publicCallbackBase.startsWith("https://")
   );
   const telegram = Boolean(process.env.TOKEN_ENCRYPTION_KEY && process.env.API_BASE_URL?.startsWith("https://"));
-  const whatsapp = Boolean(
+  const instagram = Boolean(process.env.INSTAGRAM_GRAPH_API_VERSION && process.env.META_APP_SECRET);\n  const whatsapp = Boolean(
     process.env.WHATSAPP_GRAPH_API_VERSION &&
     process.env.META_APP_SECRET &&
     process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN
   );
   response.json({
     providers: {
-      whatsapp, instagram: unipile, linkedin: unipile, telegram,
+      whatsapp, instagram, linkedin: unipile, telegram,
       gmail: email.gmail, outlook: email.outlook, imap_smtp: unipile,
     },
     note: "Readiness indicates configuration presence only; it does not verify credentials or provider connectivity.",
@@ -174,6 +175,7 @@ app.use("/api/v1", createTelegramMediaRouter(prisma, requireAuth));
 app.use("/api/v1", createWhatsAppMediaRouter(prisma, requireAuth));
 app.use("/api/v1", createUnipileRouter(prisma, requireAuth));
 app.use("/api/v1", createWhatsAppRouter(prisma, requireAuth));
+app.use("/api/v1", createInstagramRouter(prisma, requireAuth));
 app.use("/api/v1", createTelegramRouter(prisma, requireAuth));
 app.use("/api/v1", createMessagingRouter(prisma, requireAuth, createLegacyMessagingAdapterRegistry(prisma)));
 app.use("/api/v1", createSenderRuleRouter(prisma, requireAuth));
