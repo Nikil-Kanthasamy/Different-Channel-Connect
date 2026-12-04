@@ -15,6 +15,7 @@ import { createUnipileRouter } from "./channels/unipile-routes.js";
 import { createMessagingRouter } from "./channels/messaging-routes.js";
 import { createWhatsAppRouter } from "./channels/whatsapp-routes.js";
 import { createInstagramRouter } from "./channels/instagram-routes.js";
+import { createInstagramWebhookRouter } from "./channels/instagram-webhook.js";
 import { createTelegramRouter } from "./channels/telegram-routes.js";
 import { createTelegramWebhookRouter, startTelegramWebhookRecoveryWorker } from "./channels/telegram-webhook.js";
 import { createTelegramMediaRouter } from "./channels/telegram-media.js";
@@ -46,6 +47,7 @@ app.post("/api/v1/channels/webhook/unipile", express.raw({ type: "application/js
   }
 });
 app.use("/api/v1", createWhatsAppWebhookRouter(prisma));
+app.use("/api/v1", createInstagramWebhookRouter(prisma));
 app.use("/api/v1", createTelegramWebhookRouter(prisma));
 app.use(express.json({ limit: "1mb" }));
 
@@ -75,7 +77,7 @@ app.get("/api/v1/providers/readiness", (_request, response) => {
     publicCallbackBase.startsWith("https://")
   );
   const telegram = Boolean(process.env.TOKEN_ENCRYPTION_KEY && process.env.API_BASE_URL?.startsWith("https://"));
-  const instagram = Boolean(process.env.INSTAGRAM_GRAPH_API_VERSION && process.env.META_APP_SECRET);\n  const whatsapp = Boolean(
+  const instagram = Boolean(process.env.INSTAGRAM_GRAPH_API_VERSION && process.env.META_APP_SECRET && process.env.INSTAGRAM_WEBHOOK_VERIFY_TOKEN);\n  const whatsapp = Boolean(
     process.env.WHATSAPP_GRAPH_API_VERSION &&
     process.env.META_APP_SECRET &&
     process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN
