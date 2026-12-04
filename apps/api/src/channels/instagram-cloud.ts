@@ -80,7 +80,7 @@ export interface InstagramInboundMessage {
   unsupported: boolean;
 }
 
-const INSTAGRAM_ATTACHMENT_TYPES = new Set(["image", "video", "audio", "file", "ig_post", "ig_reel", "reel"]);
+const INSTAGRAM_ATTACHMENT_TYPES = new Set(["image", "video", "audio", "file", "ig_post", "ig_reel", "reel", "story_mention", "ephemeral", "media", "story", "ig_story", "share"]);
 
 /** Extracts supported message attachments without trusting arbitrary webhook fields as URLs. */
 function normalizeInstagramAttachments(value: unknown): InstagramInboundAttachment[] {
@@ -130,7 +130,7 @@ export function normalizeInstagramWebhook(payload: unknown): InstagramInboundMes
         timestamp,
         ...(text ? { text } : {}),
         attachments,
-        unsupported: event.message.is_unsupported === true,
+        unsupported: event.message.is_unsupported === true || attachments.some((item) => ["ephemeral", "story", "ig_story", "media"].includes(item.type)),
       });
     }
   }
