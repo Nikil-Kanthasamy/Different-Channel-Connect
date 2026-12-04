@@ -42,6 +42,7 @@ export default function App() {
   const [subject, setSubject] = useState("");
   const [body, setBody] = useState("");
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [instagramAccessToken, setInstagramAccessToken] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -180,6 +181,20 @@ export default function App() {
     } catch (e) { setError(e instanceof Error ? e.message : "Could not connect account"); setBusy(false); }
   }
 
+  async function connectInstagram(event: FormEvent) {
+    event.preventDefault();
+    if (!token || !agentId || !instagramAccessToken.trim()) return;
+    setBusy(true); setError("");
+    try {
+      await api("/api/v1/agents/" + agentId + "/providers/instagram/connect", token, {
+        method: "POST", body: JSON.stringify({ accessToken: instagramAccessToken.trim() }),
+      });
+      setInstagramAccessToken("");
+      setNotice("Instagram professional account connected.");
+    } catch (e) { setError(e instanceof Error ? e.message : "Could not connect Instagram"); }
+    finally { setBusy(false); }
+  }
+
   async function send(event: FormEvent) {
     event.preventDefault(); setBusy(true); setError("");
     try {
@@ -282,7 +297,7 @@ export default function App() {
           <button className="secondary-button" disabled={busy} onClick={saveSenderRules}>Save sender rules</button>
         </div>}
       </section>
-      <section className="section"><div className="section-heading"><div><p className="eyebrow">MESSAGING</p><h3>Social and chat channels</h3></div><span>{messaging.length} providers</span></div><div className="provider-grid">{messaging.map((p) => <ProviderCard key={p.id} provider={p} ready={readiness[p.id] ?? false} onConnect={() => connect(p.id)} busy={busy} />)}</div></section>
+      <section className="section"><div className="section-heading"><div><p className="eyebrow">MESSAGING</p><h3>Social and chat channels</h3></div><span>{messaging.length} providers</span></div><div className="provider-grid">{messaging.map((p) => <ProviderCard key={p.id} provider={p} ready={readiness[p.id] ?? false} onConnect={() => connect(p.id)} busy={busy} />)}</div>{messaging.some((p) => p.id === "instagram") && <form className="compose-form provider-connect-form" onSubmit={connectInstagram}><h4>Connect Instagram professional account</h4><p className="muted">Paste an Instagram Login access token with instagram_business_basic and instagram_business_manage_messages permissions. The token is encrypted before storage.</p><input type="password" autoComplete="off" value={instagramAccessToken} onChange={(e) => setInstagramAccessToken(e.target.value)} placeholder="Instagram access token" required /><button className="primary-button" disabled={busy || !readiness.instagram || !instagramAccessToken.trim()}>{busy ? "Connecting…" : "Verify and connect Instagram"}</button></form>}</section>
       <section className="section"><div className="section-heading"><div><p className="eyebrow">EMAIL</p><h3>Email accounts</h3></div><span>{emailProviders.length} providers</span></div><div className="provider-grid">{emailProviders.map((p) => <ProviderCard key={p.id} provider={p} ready={readiness[p.id] ?? false} onConnect={() => connect(p.id)} busy={busy} />)}</div></section>
       {accountId && <section className="inbox-panel">
         <div className="section-heading"><div><p className="eyebrow">UNIFIED EMAIL</p><h3>Inbox · {accounts.find((a) => a.id === accountId)?.emailAddress}</h3></div><span>{threads.length} conversations</span></div>
