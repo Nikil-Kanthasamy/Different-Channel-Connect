@@ -42,10 +42,15 @@ export function createInstagramWebhookRouter(prisma: PrismaClient): Router {
         response.status(503).json({ error: "Instagram account is not connected yet" });
         return;
       }
+      const existingReceipt = await prisma.providerEvent.findUnique({
+        where: { provider_externalEventId: { provider: Provider.INSTAGRAM, externalEventId: message.externalMessageId } },
+        select: { id: true },
+      });
+      if (existingReceipt) { duplicates += 1; continue; }
       const storedMedia: Array<{ media: Awaited<ReturnType<typeof downloadInstagramAttachment>>; providerFileId?: string }> = [];
       try {
         for (const attachment of message.attachments) {
-          if (attachment.url && ["image", "video", "audio", "file", "ig_reel", "reel", "story_mention"].includes(attachment.type)) {
+          if (attachment.url && ["image", "video", "audio", "file", "ig_reel", "reel"].includes(attachment.type)) {
             storedMedia.push({ media: await downloadInstagramAttachment({ url: attachment.url, type: attachment.type, title: attachment.title }), providerFileId: attachment.mediaId });
           }
         }
