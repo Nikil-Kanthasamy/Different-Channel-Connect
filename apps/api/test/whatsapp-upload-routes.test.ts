@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import express, { type RequestHandler } from "express";
 import { createServer, type Server } from "node:http";
 import type { PrismaClient } from "@prisma/client";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 import { createWhatsAppUploadRouter } from "../src/channels/whatsapp-upload-routes.js";
 
 describe("WhatsApp workspace upload route", () => {
