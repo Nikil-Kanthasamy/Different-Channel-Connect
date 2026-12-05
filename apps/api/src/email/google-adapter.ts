@@ -336,10 +336,34 @@ export class GmailAdapter implements EmailProviderAdapter {
       "",
       findBody(original.payload, "text/plain") ?? original.snippet ?? "",
     ].join("\n");
+    const forwardedAttachments: NonNullable<EmailComposeInput["attachments"]> = [];
+    for (const attachment of collectAttachments(original.payload)) {
+      if (!attachment.providerFileId) continue;
+      const downloaded = await this.getAttachment({
+        account: input.account,
+        messageId: input.forwardedMessageId,
+        attachmentId: attachment.providerFileId,
+      });
+      if (downloaded.byteSize > 3 * 1024 * 1024) {
+        throw new Error("Forwarded attachments exceed the email attachment limits");
+      }
+      forwardedAttachments.push({
+        fileName: attachment.fileName,
+        mimeType: attachment.mimeType ?? "application/octet-stream",
+        contentBase64: downloaded.contentBase64,
+      });
+    }
+    const combinedAttachments = [...(input.attachments ?? []), ...forwardedAttachments];
+    const attachmentSizes = combinedAttachments.map((item) => Buffer.from(item.contentBase64, "base64").byteLength);
+    if (combinedAttachments.length > 10 || attachmentSizes.some((size) => size > 3 * 1024 * 1024) ||
+      attachmentSizes.reduce((sum, size) => sum + size, 0) > 9 * 1024 * 1024) {
+      throw new Error("Forwarded attachments exceed the email attachment limits");
+    }
     return this.sendEmail({
       ...input,
       subject: input.subject || (originalSubject.startsWith("Fwd:") ? originalSubject : "Fwd: " + originalSubject),
       textBody: forwardedBody,
+      attachments: combinedAttachments,
     });
   }
 
