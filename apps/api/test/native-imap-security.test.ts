@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { assertPublicMailHost, isPrivateMailAddress } from "../src/email/native-imap-security.js";
+import { resolvePublicMailHost, isPrivateMailAddress } from "../src/email/native-imap-security.js";
 
 describe("native IMAP/SMTP host validation", () => {
   it("blocks loopback, private, link-local and reserved IPv4 ranges", () => {
@@ -34,8 +34,8 @@ describe("native IMAP/SMTP host validation", () => {
   });
 
   it("rejects literal IP addresses and local hostnames before connecting", async () => {
-    await assert.rejects(assertPublicMailHost("127.0.0.1"), /public DNS hostname/);
-    await assert.rejects(assertPublicMailHost("localhost"), /Private mail server hostnames/);
-    await assert.rejects(assertPublicMailHost("mail.local"), /Private mail server hostnames/);
+    await assert.rejects(resolvePublicMailHost("127.0.0.1"), /public DNS hostname/);
+    await assert.rejects(resolvePublicMailHost("localhost"), /Private mail server hostnames/);
+    await assert.rejects(resolvePublicMailHost("mail.local"), /Private mail server hostnames/);
   });
 });
