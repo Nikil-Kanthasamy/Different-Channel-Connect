@@ -3,7 +3,7 @@ import { Router, type RequestHandler } from "express";
 import { Prisma, PrismaClient, Provider } from "@prisma/client";
 import { z } from "zod";
 import { evaluateAccountCapacity } from "./capacity.js";
-import { buildLinkedInAuthorizationUrl, createLinkedInMemberPost, exchangeLinkedInCode, getLinkedInOAuthConfig, getLinkedInProfile, LinkedInApiError } from "./linkedin-cloud.js";
+import { buildLinkedInAuthorizationUrl, createLinkedInMemberPost, exchangeLinkedInCode, getLinkedInOAuthConfig, getLinkedInProfile, LinkedInApiError, refreshLinkedInToken } from "./linkedin-cloud.js";
 import { createOAuthState, verifyOAuthState } from "../email/oauth.js";
 import { decodeEncryptionKey, decryptSecret, encryptSecret } from "../security/token-crypto.js";
 
@@ -298,15 +298,50 @@ export function createLinkedInRouter(
       include: { credential: true },
     });
     if (!account) { response.status(404).json({ error: "Connected LinkedIn account not found" }); return; }
-    if (account.credential?.expiresAt && account.credential.expiresAt.getTime() <= Date.now()) {
+    let accessToken: string;
+    try {
+      const expiresAt = account.credential?.expiresAt?.getTime() ?? 0;
+      if (!expiresAt || expiresAt > Date.now() + 60_000) {
+        accessToken = unseal(account.credential?.accessTokenCipher ?? null);
+      } else {
+        accessToken = await prisma.$transaction(async (tx) => {
+          await tx.$queryRawUnsafe("SELECT pg_advisory_xact_lock(hashtext($1))", "linkedin-refresh:" + account.id);
+          const latest = await tx.encryptedCredential.findUnique({
+            where: { channelAccountId: account.id },
+          });
+          const latestExpiry = latest?.expiresAt?.getTime() ?? 0;
+          if (latestExpiry > Date.now() + 60_000) return unseal(latest?.accessTokenCipher ?? null);
+          if (!latest?.refreshTokenCipher) throw new Error("LinkedIn refresh token is unavailable");
+          const tokens = await refreshLinkedInToken({
+            refreshToken: unseal(latest.refreshTokenCipher),
+            fetcher,
+          });
+          await tx.encryptedCredential.update({
+            where: { channelAccountId: account.id },
+            data: {
+              accessTokenCipher: seal(tokens.access_token),
+              refreshTokenCipher: tokens.refresh_token ? seal(tokens.refresh_token) : latest.refreshTokenCipher,
+              encryptionKeyId: process.env.TOKEN_ENCRYPTION_KEY_ID || "local-v1",
+              expiresAt: tokens.expires_in ? new Date(Date.now() + tokens.expires_in * 1000) : null,
+              scopes: tokens.scope ? tokens.scope.split(" ").filter(Boolean) : latest.scopes,
+            },
+          });
+          return tokens.access_token;
+        });
+      }
+    } catch (error) {
+      if (error instanceof LinkedInApiError && error.status >= 429) {
+        response.status(error.status === 429 ? 429 : 502).json({ error: error.message });
+        return;
+      }
       await prisma.channelAccount.update({ where: { id: account.id }, data: { status: "RECONNECT_REQUIRED" } });
-      response.status(409).json({ error: "LinkedIn access token expired. Reconnect the member account to continue publishing." });
+      response.status(409).json({ error: "LinkedIn access token expired or could not be refreshed. Reconnect the member account to continue publishing." });
       return;
     }
     const version = process.env.LINKEDIN_API_VERSION || "";
     try {
       const result = await createLinkedInMemberPost({
-        accessToken: unseal(account.credential?.accessTokenCipher ?? null),
+        accessToken,
         memberId: account.externalAccountId,
         text: parsed.data.text,
         version,
