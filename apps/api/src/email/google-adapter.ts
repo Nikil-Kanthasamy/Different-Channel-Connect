@@ -136,6 +136,63 @@ export class GmailAdapter implements EmailProviderAdapter {
     }));
   }
 
+  /**
+   * Returns Gmail history changes since a stored history ID.
+   * Persist nextPageToken until exhausted, then store historyId for the next round.
+   */
+  async syncHistory(input: {
+    account: ConnectedAccount;
+    startHistoryId: string;
+    pageToken?: string;
+    maxResults?: number;
+  }): Promise<{
+    addedMessageIds: string[];
+    changedMessageIds: string[];
+    deletedMessageIds: string[];
+    nextPageToken?: string;
+    historyId?: string;
+  }> {
+    if (input.account.provider !== "gmail") throw new Error("Gmail history sync requires a Gmail account");
+    if (!/^\\d{1,30}$/.test(input.startHistoryId)) throw new Error("Invalid Gmail start history ID");
+    if (input.pageToken && input.pageToken.length > 2048) throw new Error("Invalid Gmail history page token");
+    const params = new URLSearchParams({
+      startHistoryId: input.startHistoryId,
+      maxResults: String(Math.min(Math.max(input.maxResults ?? 100, 1), 500)),
+    });
+    if (input.pageToken) params.set("pageToken", input.pageToken);
+    const result = await this.request<{
+      history?: Array<{
+        messagesAdded?: Array<{ message?: { id?: string } }>;
+        messagesDeleted?: Array<{ message?: { id?: string } }>;
+        labelsAdded?: Array<{ message?: { id?: string } }>;
+        labelsRemoved?: Array<{ message?: { id?: string } }>;
+        messages?: Array<{ id?: string }>;
+      }>;
+      nextPageToken?: string;
+      historyId?: string;
+    }>(input.account, "/history?" + params);
+    const added = new Set<string>();
+    const deleted = new Set<string>();
+    const changed = new Set<string>();
+    for (const entry of result.history ?? []) {
+      for (const item of entry.messagesAdded ?? []) if (item.message?.id) added.add(item.message.id);
+      for (const item of entry.messagesDeleted ?? []) if (item.message?.id) deleted.add(item.message.id);
+      for (const item of [...(entry.labelsAdded ?? []), ...(entry.labelsRemoved ?? [])]) {
+        if (item.message?.id) changed.add(item.message.id);
+      }
+      for (const item of entry.messages ?? []) if (item.id) changed.add(item.id);
+    }
+    for (const id of added) changed.delete(id);
+    for (const id of deleted) changed.delete(id);
+    return {
+      addedMessageIds: [...added],
+      changedMessageIds: [...changed],
+      deletedMessageIds: [...deleted],
+      nextPageToken: result.nextPageToken,
+      historyId: result.historyId,
+    };
+  }
+
   async listThreads(input: { account: ConnectedAccount; folderId?: string; query?: string; cursor?: string; limit: number }) {
     const params = new URLSearchParams({ maxResults: String(Math.min(Math.max(input.limit, 1), 100)) });
     if (input.folderId) params.set("labelIds", input.folderId);
