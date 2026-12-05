@@ -1,6 +1,18 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { isGmailHistoryMessageNotFound, isOutlookDeltaCursorExpired, parseEmailSyncProgress } from "../src/email/sync-worker.js";
+import { buildSyncedAttachmentId, isGmailHistoryMessageNotFound, isOutlookDeltaCursorExpired, parseEmailSyncProgress } from "../src/email/sync-worker.js";
+
+describe("email sync attachment identifiers", () => {
+  it("keeps duplicate filenames distinct and provider IDs stable", () => {
+    const first = buildSyncedAttachmentId("message-1", { fileName: "report.pdf" }, 0);
+    const second = buildSyncedAttachmentId("message-1", { fileName: "report.pdf" }, 1);
+    assert.notEqual(first, second);
+    assert.equal(
+      buildSyncedAttachmentId("message-1", { fileName: "renamed.pdf", providerFileId: "provider-file-1" }, 0),
+      buildSyncedAttachmentId("message-1", { fileName: "renamed-again.pdf", providerFileId: "provider-file-1" }, 3),
+    );
+  });
+});
 
 describe("email sync checkpoint parsing", () => {
   it("recognizes Gmail history and hydration 404 races only", () => {
