@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { createLinkedInMemberPost, getLinkedInProfile } from "../src/channels/linkedin-cloud.js";
+import { createLinkedInMemberPost, getLinkedInProfile, LinkedInApiError } from "../src/channels/linkedin-cloud.js";
 
 describe("LinkedIn native member posting", () => {
   it("verifies a member profile through OpenID Connect", async () => {
@@ -43,9 +43,14 @@ describe("LinkedIn native member posting", () => {
     assert.equal(calls, 0);
   });
 
-  it("surfaces LinkedIn API errors", async () => {
+  it("preserves the HTTP status for auth and permission failures", async () => {
     await assert.rejects(() => createLinkedInMemberPost({
       accessToken: "token", memberId: "abc123", text: "post", version: "202612",
-    }, async () => new Response(JSON.stringify({ message: "Not enough permissions" }), { status: 403 })), /Not enough permissions/);
+    }, async () => new Response(JSON.stringify({ message: "Invalid token" }), { status: 401 })),
+    (error: unknown) => error instanceof LinkedInApiError && error.status === 401 && /Invalid token/.test(error.message));
+    await assert.rejects(() => createLinkedInMemberPost({
+      accessToken: "token", memberId: "abc123", text: "post", version: "202612",
+    }, async () => new Response(JSON.stringify({ message: "Not enough permissions" }), { status: 403 })),
+    (error: unknown) => error instanceof LinkedInApiError && error.status === 403 && /Not enough permissions/.test(error.message));
   });
 });
