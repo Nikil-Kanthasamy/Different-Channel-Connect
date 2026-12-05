@@ -131,6 +131,7 @@ export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWor
   let stopped = false;
   let running = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  const retryState = new Map<string, { attempts: number; retryAt: number }>();
 
   async function syncAccount(account: {
     id: string;
@@ -142,6 +143,7 @@ export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWor
     lastSyncAt: Date | null;
   }) {
     if (!["GMAIL", "OUTLOOK", "IMAP_SMTP"].includes(account.provider)) return;
+    if ((retryState.get(account.id)?.retryAt ?? 0) > Date.now()) return;
     if (account.lastSyncAt && Date.now() - account.lastSyncAt.getTime() < accountIntervalMs) return;
     const providerId = account.provider.toLowerCase();
     const definition = getProvider(providerId);
@@ -240,6 +242,11 @@ export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWor
               where: { id: account.id, status: "CONNECTED" },
               data: { status: "RECONNECT_REQUIRED" },
             }).catch(() => undefined);
+          } else {
+            const previous = retryState.get(account.id);
+            const attempts = Math.min((previous?.attempts ?? 0) + 1, 10);
+            const delayMs = Math.min(60_000 * (2 ** (attempts - 1)), 30 * 60_000);
+            retryState.set(account.id, { attempts, retryAt: Date.now() + delayMs });
           }
           console.error("Email background sync failed", { accountId: account.id, error });
         }
