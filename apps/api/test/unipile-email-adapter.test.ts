@@ -78,6 +78,41 @@ describe("UnipileEmailAdapter", () => {
     );
   });
 
+  it("preserves original attachments when forwarding an Unipile email", async () => {
+    process.env.UNIPILE_DSN = "api.unipile.com";
+    process.env.UNIPILE_ACCESS_TOKEN = "test-key";
+    let sentBody: Record<string, unknown> = {};
+    const adapter = new UnipileEmailAdapter(async (input, init) => {
+      const url = String(input);
+      if (url.endsWith("/emails/original-1")) {
+        return new Response(JSON.stringify({
+          id: "original-1",
+          subject: "Original",
+          body_plain: "Original body",
+          attachments: [{ id: "file-1", name: "notes.txt", mime: "text/plain", size: 11 }],
+        }), { status: 200 });
+      }
+      if (url.endsWith("/emails/original-1/attachments/file-1")) {
+        return new Response(Buffer.from("sample file"), { status: 200 });
+      }
+      assert.equal(url, "https://api.unipile.com/v2/acc_imap/emails/send");
+      sentBody = JSON.parse(String(init?.body));
+      return new Response(JSON.stringify({ id: "forwarded-1" }), { status: 200 });
+    });
+    const result = await adapter.forward({
+      account,
+      to: [{ address: "recipient@example.com" }],
+      subject: "Fwd: Original",
+      textBody: "Please see attached",
+      idempotencyKey: "forward-1",
+      forwardedMessageId: "original-1",
+    });
+    assert.equal(result.externalMessageId, "forwarded-1");
+    const attachments = sentBody.attachments as Array<{ filename: string; content: string }>;
+    assert.equal(attachments[0]?.filename, "notes.txt");
+    assert.equal(Buffer.from(attachments[0]!.content, "base64").toString(), "sample file");
+  });
+
   it("sends an IMAP email through Unipile with provider idempotency", async () => {
     process.env.UNIPILE_DSN = "api.unipile.com";
     process.env.UNIPILE_ACCESS_TOKEN = "test-key";
