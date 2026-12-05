@@ -272,7 +272,9 @@ export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWor
           update: { cursor: JSON.stringify(progress) },
         });
       }
-      await prisma.channelAccount.update({ where: { id: account.id }, data: { lastSyncAt: new Date() } });
+      if (!Object.values(progress.folders).some((state) => state.nextCursor)) {
+        await prisma.channelAccount.update({ where: { id: account.id }, data: { lastSyncAt: new Date() } });
+      }
       retryState.delete(account.id);
       return;
     }
