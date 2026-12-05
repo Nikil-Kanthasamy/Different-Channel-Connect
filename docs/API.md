@@ -102,7 +102,7 @@ The background worker now calls the Outlook adapter's `syncFolderDelta` once per
 
 ### Gmail incremental history synchronization
 
-The background worker now establishes a Gmail history baseline after the initial folder index, then uses `syncHistory` for incremental changes. It persists `startHistoryId` and any `nextPageToken`, hydrates added/changed message IDs through Gmail message lookup, and removes deleted IDs from the local account store. If Gmail returns HTTP 404 because the history checkpoint has expired, the worker discards that checkpoint and rebuilds the mailbox snapshot before establishing a new baseline.
+The background worker captures a Gmail history baseline before the initial folder index, then uses `syncHistory` for incremental changes so messages arriving during the full scan are replayed. It persists `startHistoryId` and any `nextPageToken`, hydrates added/changed message IDs through Gmail message lookup, and removes deleted IDs from the local account store. If Gmail returns HTTP 404 because the history checkpoint has expired, the worker discards that checkpoint and rebuilds the mailbox snapshot before establishing a new baseline.
 
 
 ### Background email synchronization
