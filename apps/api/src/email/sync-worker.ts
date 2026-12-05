@@ -96,11 +96,12 @@ async function persistThreadPage(
         },
         select: { id: true },
       });
-      for (const attachment of message.attachments ?? []) {
+      for (const [attachmentIndex, attachment] of (message.attachments ?? []).entries()) {
+        const attachmentKey = attachment.providerFileId ?? (attachment.fileName + ":" + attachmentIndex);
         await prisma.messageAttachment.upsert({
-          where: { id: "sync:" + saved.id + ":" + (attachment.providerFileId ?? attachment.fileName).slice(0, 180) },
+          where: { id: "sync:" + saved.id + ":" + attachmentKey.slice(0, 180) },
           create: {
-            id: "sync:" + saved.id + ":" + (attachment.providerFileId ?? attachment.fileName).slice(0, 180),
+            id: "sync:" + saved.id + ":" + attachmentKey.slice(0, 180),
             messageId: saved.id,
             fileName: attachment.fileName,
             mimeType: attachment.mimeType,
@@ -192,8 +193,9 @@ async function persistNormalizedMessage(
     },
     select: { id: true },
   });
-  for (const attachment of message.attachments ?? []) {
-    const attachmentId = "sync:" + saved.id + ":" + (attachment.providerFileId ?? attachment.fileName).slice(0, 180);
+  for (const [attachmentIndex, attachment] of (message.attachments ?? []).entries()) {
+    const attachmentKey = attachment.providerFileId ?? (attachment.fileName + ":" + attachmentIndex);
+    const attachmentId = "sync:" + saved.id + ":" + attachmentKey.slice(0, 180);
     await prisma.messageAttachment.upsert({
       where: { id: attachmentId },
       create: {
