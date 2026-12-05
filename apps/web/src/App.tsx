@@ -313,7 +313,14 @@ export default function App() {
         </div>}
       </section>
       <section className="section"><div className="section-heading"><div><p className="eyebrow">MESSAGING</p><h3>Social and chat channels</h3></div><span>{messaging.length} providers</span></div><div className="provider-grid">{messaging.map((p) => <ProviderCard key={p.id} provider={p} ready={readiness[p.id] ?? false} onConnect={() => connect(p.id)} busy={busy} />)}</div>{messaging.some((p) => p.id === "instagram") && <form className="compose-form provider-connect-form" onSubmit={connectInstagram}><h4>Connect Instagram professional account</h4><p className="muted">Paste an Instagram Login access token with instagram_business_basic and instagram_business_manage_messages permissions. The token is encrypted before storage.</p><input type="password" autoComplete="off" value={instagramAccessToken} onChange={(e) => setInstagramAccessToken(e.target.value)} placeholder="Instagram access token" required /><button className="primary-button" disabled={busy || !readiness.instagram || !instagramAccessToken.trim()}>{busy ? "Connecting…" : "Verify and connect Instagram"}</button></form>}{messaging.some((p) => p.id === "linkedin") && <p className="muted small">LinkedIn connects through its secure OAuth consent screen. This enables member posts only; inbox DMs are not available through the public API.</p>}</section>
-      <section className="section"><div className="section-heading"><div><p className="eyebrow">EMAIL</p><h3>Email accounts</h3></div><span>{emailProviders.length} providers</span></div><div className="provider-grid">{emailProviders.map((p) => <ProviderCard key={p.id} provider={p} ready={readiness[p.id] ?? false} onConnect={() => connect(p.id)} busy={busy} />)}</div></section>
+      <section className="section"><div className="section-heading"><div><p className="eyebrow">EMAIL</p><h3>Email accounts</h3></div><span>{emailProviders.length} providers</span></div><div className="provider-grid">{emailProviders.map((p) => <ProviderCard key={p.id} provider={p} ready={p.id === "imap_smtp" ? (readiness.imap_smtp_unipile ?? false) : (readiness[p.id] ?? false)} onConnect={() => connect(p.id)} busy={busy} />)}</div>
+        {emailProviders.some((p) => p.id === "imap_smtp") && <NativeImapConnectForm
+          agentId={agentId}
+          token={token}
+          ready={readiness.imap_smtp_native ?? false}
+          onConnected={() => setNotice("Native IMAP/SMTP mailbox connected.")}
+        />}
+      </section>
       {accountId && <section className="inbox-panel">
         <div className="section-heading"><div><p className="eyebrow">UNIFIED EMAIL</p><h3>Inbox · {accounts.find((a) => a.id === accountId)?.emailAddress}</h3></div><span>{threads.length} conversations</span></div>{accounts.find((a) => a.id === accountId)?.provider === "LINKEDIN" && <form className="compose-form" onSubmit={publishLinkedInPost}><h4>Publish a LinkedIn member post</h4><p className="muted">Text-only post to the connected member profile. This does not send DMs.</p>{accounts.find((a) => a.id === accountId)?.status === "RECONNECT_REQUIRED" && <div className="notice warning" role="status"><p>LinkedIn authorization needs renewal. Reconnect your member account to publish again.</p><button type="button" className="connect-button" disabled={busy || !readiness.linkedin} onClick={() => connect("linkedin")}>Reconnect LinkedIn</button></div>}<textarea rows={4} maxLength={3000} value={linkedinPostText} onChange={(e) => setLinkedInPostText(e.target.value)} placeholder="Write a public LinkedIn post…" required /><button className="primary-button" disabled={busy || !linkedinPostText.trim() || accounts.find((a) => a.id === accountId)?.status === "RECONNECT_REQUIRED"}>{busy ? "Publishing…" : "Publish post"}</button></form>}
         {folders.length > 0 && <label className="folder-picker">Folder<select value={folderId} onChange={(e) => { setFolderId(e.target.value); setThreadId(""); }} >{folders.map((folder) => <option key={folder.id} value={folder.id}>{folder.name}</option>)}</select></label>}
@@ -331,6 +338,78 @@ export default function App() {
   </main>;
 }
 
+
+function NativeImapConnectForm({
+  agentId, token, ready, onConnected,
+}: {
+  agentId: string;
+  token: string;
+  ready: boolean;
+  onConnected: () => void;
+}) {
+  const [emailAddress, setEmailAddress] = useState("");
+  const [displayName, setDisplayName] = useState("");
+  const [imapHost, setImapHost] = useState("");
+  const [imapPort, setImapPort] = useState<993 | 143>(993);
+  const [imapUsername, setImapUsername] = useState("");
+  const [imapPassword, setImapPassword] = useState("");
+  const [smtpHost, setSmtpHost] = useState("");
+  const [smtpPort, setSmtpPort] = useState<465 | 587>(587);
+  const [smtpUsername, setSmtpUsername] = useState("");
+  const [smtpPassword, setSmtpPassword] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setError("");
+    try {
+      await api("/api/v1/agents/" + agentId + "/providers/imap_smtp/connect-native", token, {
+        method: "POST",
+        body: JSON.stringify({
+          emailAddress,
+          displayName,
+          imap: { host: imapHost, port: imapPort, secure: imapPort === 993, username: imapUsername, password: imapPassword },
+          smtp: { host: smtpHost, port: smtpPort, secure: smtpPort === 465, username: smtpUsername, password: smtpPassword },
+        }),
+      });
+      setImapPassword("");
+      setSmtpPassword("");
+      onConnected();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not connect mailbox");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <form className="compose-form provider-connect-form" onSubmit={submit}>
+    <h4>Connect a mailbox directly (no Unipile)</h4>
+    <p className="muted">Use your mail provider's IMAP and SMTP server settings. Credentials are encrypted before storage; both connections are verified before the mailbox is added.</p>
+    {error && <div className="notice error">{error}</div>}
+    <label>Email address<input type="email" required value={emailAddress} onChange={(e) => setEmailAddress(e.target.value)} placeholder="you@example.com" /></label>
+    <label>Display name<input value={displayName} onChange={(e) => setDisplayName(e.target.value)} placeholder="Optional mailbox name" /></label>
+    <div className="native-mail-grid">
+      <div>
+        <h5>IMAP incoming mail</h5>
+        <label>IMAP host<input required value={imapHost} onChange={(e) => setImapHost(e.target.value)} placeholder="imap.example.com" /></label>
+        <label>Port<select value={imapPort} onChange={(e) => setImapPort(Number(e.target.value) as 993 | 143)}><option value={993}>993 · TLS</option><option value={143}>143 · STARTTLS</option></select></label>
+        <label>Username<input required autoComplete="username" value={imapUsername} onChange={(e) => setImapUsername(e.target.value)} /></label>
+        <label>Password / app password<input required type="password" autoComplete="new-password" value={imapPassword} onChange={(e) => setImapPassword(e.target.value)} /></label>
+      </div>
+      <div>
+        <h5>SMTP outgoing mail</h5>
+        <label>SMTP host<input required value={smtpHost} onChange={(e) => setSmtpHost(e.target.value)} placeholder="smtp.example.com" /></label>
+        <label>Port<select value={smtpPort} onChange={(e) => setSmtpPort(Number(e.target.value) as 465 | 587)}><option value={465}>465 · TLS</option><option value={587}>587 · STARTTLS</option></select></label>
+        <label>Username<input required autoComplete="username" value={smtpUsername} onChange={(e) => setSmtpUsername(e.target.value)} /></label>
+        <label>Password / app password<input required type="password" autoComplete="new-password" value={smtpPassword} onChange={(e) => setSmtpPassword(e.target.value)} /></label>
+      </div>
+    </div>
+    <button className="primary-button" disabled={!ready || busy || !agentId}>{busy ? "Verifying mail servers…" : "Verify and connect mailbox"}</button>
+    {!ready && <small className="muted">Set TOKEN_ENCRYPTION_KEY on the API to enable encrypted native mailbox credentials.</small>}
+  </form>;
+}
 
 function AttachmentPreview({ attachment, token }: {
   attachment: NonNullable<Message["attachments"]>[number];
@@ -385,6 +464,6 @@ function ProviderCard({ provider, ready, onConnect, busy }: { provider: Provider
     <h4>{provider.label}</h4><p className="provider-description">{provider.id === "linkedin" ? "Connect a member profile and publish text posts. LinkedIn does not offer public inbox messaging access." : provider.family === "email" ? "Read inboxes, manage threads, and send email." : "View conversations, read messages, and send replies."}</p>
     <div className="capabilities">{provider.capabilities.filter((c) => ["read_messages", "send_messages", "search", "attachments"].includes(c)).map((c) => <span key={c}>{c.replace(/_/g, " ")}</span>)}</div>
     <div className="provider-foot"><span>Minimum supported</span><strong>{provider.minimumAccountsPerAgent} accounts / agent</strong></div>
-    {provider.id === "instagram" || provider.id === "linkedin" ? <p className="muted small">{provider.id === "linkedin" ? "Connect securely through LinkedIn OAuth." : "Use the native provider token form below."}</p> : available ? <button className="connect-button" disabled={!ready || busy} onClick={onConnect}>{ready ? "Connect account" : "Configure OAuth first"}</button> : <p className="muted small">Connection flow not yet available</p>}
+    {provider.id === "instagram" || provider.id === "linkedin" ? <p className="muted small">{provider.id === "linkedin" ? "Connect securely through LinkedIn OAuth." : "Use the native provider token form below."}</p> : provider.id === "imap_smtp" ? <p className="muted small">Use the direct IMAP/SMTP form below. Legacy Unipile accounts remain supported.</p> : available ? <button className="connect-button" disabled={!ready || busy} onClick={onConnect}>{ready ? "Connect account" : "Configure OAuth first"}</button> : <p className="muted small">Connection flow not yet available</p>}
   </article>;
 }
