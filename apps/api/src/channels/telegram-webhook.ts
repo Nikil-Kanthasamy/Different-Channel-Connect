@@ -240,7 +240,7 @@ export async function recoverUnprocessedTelegramWebhooks(
 export function startTelegramWebhookRecoveryWorker(
   prisma: PrismaClient,
   options: RecoveryOptions = {},
-): () => void {
+): () => Promise<void> {
   const interval = Math.max(options.pollIntervalMs ?? 30_000, 5_000);
   let stopped = false;
   let polling = false;
