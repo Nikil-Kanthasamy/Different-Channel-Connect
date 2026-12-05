@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { extractNativeAttachment, formatForwardedText, parseImapCursor, parseNativeEmailSource, selectImapUidPage } from "../src/email/native-imap-smtp-adapter.js";
+import { extractNativeAttachment, formatForwardedText, parseImapCursor, parseNativeEmailSource, parseNativeImapUidCheckpoint, selectImapUidPage, serializeNativeImapUidCheckpoint } from "../src/email/native-imap-smtp-adapter.js";
 
 describe("native IMAP MIME parsing", () => {
   it("extracts message headers, text and base64 attachment metadata", async () => {
@@ -95,5 +95,23 @@ describe("native IMAP UID page selection", () => {
 
   it("handles empty IMAP searches", () => {
     assert.deepEqual(selectImapUidPage(false, 20), { selected: [], nextCursor: undefined, highestUid: undefined });
+  });
+});
+
+describe("native IMAP UIDVALIDITY checkpoints", () => {
+  it("round-trips UIDVALIDITY and UID together", () => {
+    const encoded = serializeNativeImapUidCheckpoint({ uidValidity: "987654", uid: "1200" });
+    assert.deepEqual(parseNativeImapUidCheckpoint(encoded), { uidValidity: "987654", uid: "1200" });
+  });
+
+  it("accepts legacy numeric UID checkpoints during upgrade", () => {
+    assert.deepEqual(parseNativeImapUidCheckpoint("42"), { uid: "42" });
+    assert.deepEqual(parseNativeImapUidCheckpoint("0"), { uid: "0" });
+  });
+
+  it("rejects malformed or out-of-range UID checkpoints", () => {
+    for (const value of ["-1", "4294967296", "{bad", JSON.stringify({ uid: "x", uidValidity: "1" })]) {
+      assert.throws(() => parseNativeImapUidCheckpoint(value), /Invalid IMAP UID checkpoint/);
+    }
   });
 });
