@@ -79,7 +79,7 @@ export class NativeImapSmtpAdapter implements EmailProviderAdapter {
       }, { uid: true });
       const output: Array<{ uid: number; parsed: ParsedEmail; flags: Set<string>; date?: Date }> = [];
       for (const item of metadata) {
-        if (item.size && item.size > 5 * 1024 * 1024) continue;
+        if (typeof item.size !== "number" || item.size > 5 * 1024 * 1024) continue;
         const full = await client.fetchOne(item.uid, { uid: true, source: true }, { uid: true });
         if (!full || typeof full !== "object") continue;
         if (!full.source) continue;
@@ -201,7 +201,9 @@ export class NativeImapSmtpAdapter implements EmailProviderAdapter {
       try {
         const metadata = await client.fetchOne(uid, { size: true }, { uid: true });
         if (!metadata || typeof metadata !== "object") throw new Error("IMAP message was not found");
-        if ((metadata.size ?? 0) > 15 * 1024 * 1024) throw new Error("IMAP message exceeds the 15 MiB parsing limit");
+        if (typeof metadata.size !== "number" || metadata.size > 15 * 1024 * 1024) {
+          throw new Error("IMAP message size is unavailable or exceeds the 15 MiB parsing limit");
+        }
         const full = await client.fetchOne(uid, { source: true }, { uid: true });
         if (!full || typeof full !== "object") throw new Error("IMAP message was not found");
         if (!full.source) throw new Error("IMAP message source is unavailable");
