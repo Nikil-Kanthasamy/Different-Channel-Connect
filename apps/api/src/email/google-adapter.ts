@@ -156,11 +156,37 @@ export class GmailAdapter implements EmailProviderAdapter {
   }
 
   async getAttachment(input: { account: ConnectedAccount; messageId: string; attachmentId: string }) {
-    const result = await this.request<{ data?: string; size?: number }>(
-      input.account,
-      "/messages/" + encodeURIComponent(input.messageId) +
+    const token = await this.accessToken(input.account);
+    const response = await this.fetcher(
+      "https://gmail.googleapis.com/gmail/v1/users/me/messages/" + encodeURIComponent(input.messageId) +
         "/attachments/" + encodeURIComponent(input.attachmentId),
+      { headers: { Authorization: "Bearer " + token, Accept: "application/json" } },
     );
+    if (!response.ok) {
+      const detail = (await response.text()).slice(0, 500);
+      throw new Error("Gmail API " + response.status + ": " + detail);
+    }
+    if (!response.body) throw new Error("Gmail returned an empty attachment response");
+    const reader = response.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let responseBytes = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        responseBytes += value.byteLength;
+        if (responseBytes > 14 * 1024 * 1024) {
+          await reader.cancel();
+          throw new Error("Gmail attachment exceeds the 10 MiB retrieval limit");
+        }
+        chunks.push(value);
+      }
+    } finally {
+      reader.releaseLock();
+    }
+    const result = JSON.parse(Buffer.concat(chunks.map((chunk) => Buffer.from(chunk))).toString("utf8")) as {
+      data?: string; size?: number;
+    };
     const encoded = result.data ?? "";
     const maxBytes = 10 * 1024 * 1024;
     if ((result.size ?? 0) > maxBytes || encoded.length > Math.ceil(maxBytes / 3) * 4 + 4) {
