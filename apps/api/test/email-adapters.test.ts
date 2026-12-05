@@ -114,6 +114,7 @@ describe("GmailAdapter", () => {
       messageId: "message-1",
       attachmentId: "attachment-1",
     });
+    assert.equal(result.contentBase64, expected.toString("base64"));
     assert.equal(Buffer.from(result.contentBase64, "base64").toString(), "sample attachment");
     assert.equal(result.byteSize, expected.byteLength);
   });
