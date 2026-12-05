@@ -96,3 +96,7 @@ footer { border-top: 1px solid #252d42; margin-top: 44px; padding-top: 18px; col
 .attachment-details { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; color: #cbd5e8; font-size: 11px; overflow-wrap: anywhere; }
 .attachment-details small { color: #8997b0; }
 .attachment-details a { color: #aaa2ff; }
+
+.notice.warning { border-color: #8a6a35; color: #f2d49b; background: #2a2114; }
+.notice.warning p { margin: 0; line-height: 1.5; }
+.notice.warning .connect-button { max-width: 220px; }
