@@ -74,10 +74,13 @@ export function startUnipileWebhookRecoveryWorker(
 ): () => void {
   const pollIntervalMs = Math.max(options.pollIntervalMs ?? 30_000, 5_000);
   let stopped = false;
+  let polling = false;
+  let resolveIdle: (() => void) | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   const poll = async () => {
     if (stopped) return;
+    polling = true;
     try {
       const recover = async () => {
         const result = await recoverUnprocessedUnipileWebhooks(prisma, options);
@@ -91,6 +94,9 @@ export function startUnipileWebhookRecoveryWorker(
     } catch (error) {
       console.error("Unipile webhook recovery worker failed", error);
     } finally {
+      polling = false;
+      resolveIdle?.();
+      resolveIdle = undefined;
       if (!stopped) {
         timer = setTimeout(() => void poll(), pollIntervalMs);
         timer.unref?.();
@@ -99,8 +105,9 @@ export function startUnipileWebhookRecoveryWorker(
   };
 
   void poll();
-  return () => {
+  return async () => {
     stopped = true;
     if (timer) clearTimeout(timer);
+    if (polling) await new Promise<void>((resolve) => { resolveIdle = resolve; });
   };
 }
