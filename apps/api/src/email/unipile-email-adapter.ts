@@ -212,7 +212,26 @@ export class UnipileEmailAdapter implements EmailProviderAdapter {
   }
 
   async replyAll(input: EmailComposeInput & { inReplyTo: string }) {
-    return this.reply(input);
+    const original = await this.request<UnipileEmail>(
+      "/v2/" + encodeURIComponent(input.account.externalAccountId) + "/emails/" + encodeURIComponent(input.inReplyTo),
+    );
+    const sender = addresses(original.from_attendee ? [original.from_attendee] : []);
+    const originalRecipients = addresses([...(original.to_attendees ?? []), ...(original.cc_attendees ?? [])]);
+    const owner = input.account.address?.toLowerCase();
+    const unique = (items: EmailAddress[], excluded: Set<string> = new Set()) => {
+      const seen = new Set(excluded);
+      return items.filter((item) => {
+        const key = item.address.toLowerCase();
+        if (!key || (owner && key === owner) || seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      });
+    };
+    const to = unique([...input.to, ...sender]);
+    const toAddresses = new Set(to.map((item) => item.address.toLowerCase()));
+    const cc = unique([...(input.cc ?? []), ...originalRecipients], toAddresses);
+    const messageId = header(original, "Message-ID") ?? input.inReplyTo;
+    return this.send({ ...input, to, cc }, messageId);
   }
 
   async forward(input: EmailComposeInput & { forwardedMessageId: string }) {
