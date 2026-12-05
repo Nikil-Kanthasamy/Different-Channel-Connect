@@ -414,6 +414,7 @@ export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWor
         syncFolderSinceUid(input: { account: ConnectedAccount; folderId: string; afterUid: string; limit: number }): Promise<{
           items: Array<import("../channels/adapter.js").NormalizedMessage>;
           nextCursor?: string;
+          hasMore: boolean;
         }>;
       };
       let allFoldersComplete = true;
@@ -430,12 +431,11 @@ export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWor
           for (const message of page.items) {
             await persistNormalizedMessage(prisma, account.id, message, folder.id);
           }
-          if (page.nextCursor) {
-            progress.folders[folder.id] = { ...folderProgress, uidNextCursor: page.nextCursor };
+          if (page.hasMore) {
+            progress.folders[folder.id] = { ...folderProgress, uidNextCursor: page.nextCursor ?? checkpoint };
             allFoldersComplete = false;
           } else {
-            progress.folders[folder.id] = { uidCursor: checkpoint };
-            delete progress.folders[folder.id].uidNextCursor;
+            progress.folders[folder.id] = { uidCursor: page.nextCursor ?? checkpoint };
           }
         } else {
           const baseline = folderProgress.uidBaseline ?? await imapAdapter.getFolderUidCheckpoint({
