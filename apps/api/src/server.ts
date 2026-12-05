@@ -317,13 +317,14 @@ let shutdownPromise: Promise<void> | undefined;
 function shutdown(): Promise<void> {
   if (!shutdownPromise) {
     shutdownPromise = (async () => {
+      const serverClosed = new Promise<void>((resolve) => server.close(() => resolve()));
       await Promise.all([
         stopWebhookRecovery(),
         stopWhatsAppWebhookRecovery(),
         stopTelegramWebhookRecovery(),
         stopEmailSync(),
       ]);
-      await new Promise<void>((resolve) => server.close(() => resolve()));
+      await serverClosed;
       await prisma.$disconnect();
       if (redis) await redis.quit().catch(() => redis.disconnect());
     })();
