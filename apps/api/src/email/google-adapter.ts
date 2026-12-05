@@ -208,7 +208,8 @@ export class GmailAdapter implements EmailProviderAdapter {
     if ((result.size ?? 0) > maxBytes || encoded.length > Math.ceil(maxBytes / 3) * 4 + 4) {
       throw new Error("Gmail attachment exceeds the 10 MiB retrieval limit");
     }
-    const contentBase64 = encoded.replace(/-/g, "+").replace(/_/g, "/");
+    const standardBase64 = encoded.replace(/-/g, "+").replace(/_/g, "/").replace(/=+$/, "");
+    const contentBase64 = standardBase64 + "=".repeat((4 - standardBase64.length % 4) % 4);
     const byteSize = Buffer.from(contentBase64, "base64").byteLength;
     if (byteSize > maxBytes) {
       throw new Error("Gmail attachment exceeds the 10 MiB retrieval limit");
