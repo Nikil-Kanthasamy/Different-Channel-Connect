@@ -8,7 +8,7 @@ import type { EmailProviderAdapter, EmailThread } from "./types.js";
 type FolderProgress = { nextCursor?: string };
 type AccountProgress = { folders: Record<string, FolderProgress> };
 
-function parseProgress(value: string | null | undefined): AccountProgress {
+export function parseEmailSyncProgress(value: string | null | undefined): AccountProgress {
   if (!value) return { folders: {} };
   try {
     const parsed = JSON.parse(value) as AccountProgress;
@@ -167,7 +167,7 @@ export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWor
     if (!adapter) return;
     const folders = await adapter.listFolders(connected);
     const cursorRow = await prisma.syncCursor.findUnique({ where: { channelAccountId: account.id } });
-    const progress = parseProgress(cursorRow?.cursor);
+    const progress = parseEmailSyncProgress(cursorRow?.cursor);
     let allFoldersComplete = true;
     for (const folder of folders) {
       const folderProgress = progress.folders[folder.id] ?? {};
