@@ -75,6 +75,24 @@ export interface RedisEvalClient {
   eval(script: string, numberOfKeys: number, ...args: Array<string | number>): Promise<unknown>;
 }
 
+export function createApiRateLimit(options?: { windowMs?: number; maxRequests?: number }): RequestHandler {
+  const windowMs = options?.windowMs ?? 60_000;
+  const maxRequests = options?.maxRequests ?? 300;
+  const limiter = new FixedWindowRateLimiter(windowMs, maxRequests);
+  return (request, response, next) => {
+    const key = request.socket.remoteAddress ?? "unknown";
+    const decision = limiter.consume(key);
+    response.setHeader("RateLimit-Limit", String(maxRequests));
+    response.setHeader("RateLimit-Remaining", String(decision.remaining));
+    if (!decision.allowed) {
+      response.setHeader("Retry-After", String(decision.retryAfterSeconds));
+      response.status(429).json({ error: "API request rate limit exceeded. Please retry later." });
+      return;
+    }
+    next();
+  };
+}
+
 const REDIS_FIXED_WINDOW_SCRIPT = `
 local count = redis.call("INCR", KEYS[1])
 if count == 1 then
@@ -83,6 +101,37 @@ end
 local ttl = redis.call("PTTL", KEYS[1])
 return {count, ttl}
 `;
+
+export function createRedisApiRateLimit(
+  redis: RedisEvalClient,
+  options?: { windowMs?: number; maxRequests?: number; keyPrefix?: string },
+): RequestHandler {
+  const windowMs = options?.windowMs ?? 60_000;
+  const maxRequests = options?.maxRequests ?? 300;
+  const prefix = options?.keyPrefix ?? "dcc:rate-limit:api:";
+  if (!Number.isSafeInteger(windowMs) || windowMs < 1) throw new Error("windowMs must be a positive integer");
+  if (!Number.isSafeInteger(maxRequests) || maxRequests < 1) throw new Error("maxRequests must be a positive integer");
+  return async (request, response, next) => {
+    const address = request.socket.remoteAddress ?? "unknown";
+    try {
+      const result = await redis.eval(REDIS_FIXED_WINDOW_SCRIPT, 1, prefix + address, windowMs);
+      if (!Array.isArray(result) || result.length < 2) throw new Error("Unexpected Redis rate-limit response");
+      const count = Number(result[0]);
+      const ttl = Number(result[1]);
+      if (!Number.isFinite(count) || !Number.isFinite(ttl)) throw new Error("Invalid Redis rate-limit response");
+      response.setHeader("RateLimit-Limit", String(maxRequests));
+      response.setHeader("RateLimit-Remaining", String(Math.max(0, maxRequests - count)));
+      if (count > maxRequests) {
+        response.setHeader("Retry-After", String(Math.max(1, Math.ceil(Math.max(0, ttl) / 1000))));
+        response.status(429).json({ error: "API request rate limit exceeded. Please retry later." });
+        return;
+      }
+      next();
+    } catch {
+      response.status(503).json({ error: "API request protection is temporarily unavailable" });
+    }
+  };
+}
 
 export function createRedisAuthRateLimit(
   redis: RedisEvalClient,
