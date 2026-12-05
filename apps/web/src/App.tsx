@@ -354,7 +354,7 @@ function NativeImapConnectForm({
   agentId: string;
   token: string;
   ready: boolean;
-  onConnected: () => void;
+  onConnected: (accountId: string) => void;
 }) {
   const [emailAddress, setEmailAddress] = useState("");
   const [displayName, setDisplayName] = useState("");
