@@ -52,6 +52,8 @@ app.post("/api/v1/channels/webhook/unipile", express.raw({ type: "application/js
 app.use("/api/v1", createWhatsAppWebhookRouter(prisma));
 app.use("/api/v1", createInstagramWebhookRouter(prisma));
 app.use("/api/v1", createTelegramWebhookRouter(prisma));
+// Email compose requests may include bounded base64 attachments; keep the larger parser scoped to mailbox routes.
+app.use("/api/v1/agents/:agentId/email/accounts/:accountId", express.json({ limit: "14mb" }));
 app.use(express.json({ limit: "1mb" }));
 
 app.get("/health", async (_request, response) => {
