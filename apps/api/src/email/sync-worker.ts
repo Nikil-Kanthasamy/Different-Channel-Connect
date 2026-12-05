@@ -583,8 +583,16 @@ export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWor
     if (stopped || running) return;
     running = true;
     try {
+      const now = Date.now();
+      const retryBlockedAccountIds = [...retryState.entries()]
+        .filter(([, state]) => state.retryAt > now)
+        .map(([accountId]) => accountId);
       const accounts = await prisma.channelAccount.findMany({
-        where: { status: "CONNECTED", provider: { in: ["GMAIL", "OUTLOOK", "IMAP_SMTP"] } },
+        where: {
+          status: "CONNECTED",
+          provider: { in: ["GMAIL", "OUTLOOK", "IMAP_SMTP"] },
+          id: { notIn: retryBlockedAccountIds },
+        },
         select: {
           id: true, provider: true, externalAccountId: true, displayName: true,
           emailAddress: true, metadata: true, lastSyncAt: true,
