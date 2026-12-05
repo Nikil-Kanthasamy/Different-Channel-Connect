@@ -232,12 +232,15 @@ export class NativeImapSmtpAdapter implements EmailProviderAdapter {
     return this.withImap(input.account, async (client) => {
       const lock = await client.getMailboxLock(input.folderId);
       try {
+        const status = await client.status(input.folderId, { uidValidity: true });
+        if (!status) throw new Error("IMAP UIDVALIDITY status request failed");
+        const uidValidity = String(status.uidValidity ?? "");
         const result = await client.search({ all: true }, { uid: true, returnOptions: ["MAX"] });
         if (result === false || result === undefined) throw new Error("IMAP UID checkpoint search failed");
         if (Array.isArray(result)) {
-          return serializeNativeImapUidCheckpoint({ uidValidity: String(client.mailbox.uidValidity ?? ""), uid: String(result.reduce((maximum, uid) => Math.max(maximum, uid), 0)) });
+          return serializeNativeImapUidCheckpoint({ uidValidity: uidValidity, uid: String(result.reduce((maximum, uid) => Math.max(maximum, uid), 0)) });
         }
-        return serializeNativeImapUidCheckpoint({ uidValidity: String(client.mailbox.uidValidity ?? ""), uid: String(result.max ?? 0) });
+        return serializeNativeImapUidCheckpoint({ uidValidity: uidValidity, uid: String(result.max ?? 0) });
       } finally {
         lock.release();
       }
@@ -254,7 +257,9 @@ export class NativeImapSmtpAdapter implements EmailProviderAdapter {
     const afterUid = Number(checkpoint.uid);
     if (!Number.isSafeInteger(afterUid) || afterUid > 0xffff_ffff) throw new Error("Invalid IMAP UID checkpoint");
     return this.withImap(input.account, async (client) => {
-      const currentUidValidity = String(client.mailbox.uidValidity ?? "");
+      const status = await client.status(input.folderId, { uidValidity: true });
+      if (!status) throw new Error("IMAP UIDVALIDITY status request failed");
+      const currentUidValidity = String(status.uidValidity ?? "");
       if (checkpoint.uidValidity && currentUidValidity && checkpoint.uidValidity !== currentUidValidity) {
         return { items: [], nextCursor: input.afterUid, hasMore: false, resetRequired: true };
       }
