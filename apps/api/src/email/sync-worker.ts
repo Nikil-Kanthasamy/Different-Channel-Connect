@@ -9,6 +9,15 @@ import { runWithRedisLease, type RedisLeaseClient } from "./distributed-lease.js
 type FolderProgress = { nextCursor?: string; deltaCursor?: string; uidCursor?: string; uidBaseline?: string; uidNextCursor?: string };
 type AccountProgress = { folders: Record<string, FolderProgress>; gmailHistoryId?: string; gmailInitialHistoryId?: string; gmailPageToken?: string; gmailTargetHistoryId?: string };
 
+export function buildSyncedAttachmentId(
+  messageId: string,
+  attachment: { providerFileId?: string; fileName: string },
+  index: number,
+): string {
+  const key = attachment.providerFileId ?? (attachment.fileName + ":" + index);
+  return "sync:" + messageId + ":" + key.slice(0, 180);
+}
+
 export function isGmailHistoryMessageNotFound(error: unknown): boolean {
   return /^Gmail API 404:/.test(error instanceof Error ? error.message : String(error));
 }
@@ -97,11 +106,11 @@ async function persistThreadPage(
         select: { id: true },
       });
       for (const [attachmentIndex, attachment] of (message.attachments ?? []).entries()) {
-        const attachmentKey = attachment.providerFileId ?? (attachment.fileName + ":" + attachmentIndex);
+        const attachmentId = buildSyncedAttachmentId(saved.id, attachment, attachmentIndex);
         await prisma.messageAttachment.upsert({
-          where: { id: "sync:" + saved.id + ":" + attachmentKey.slice(0, 180) },
+          where: { id: attachmentId },
           create: {
-            id: "sync:" + saved.id + ":" + attachmentKey.slice(0, 180),
+            id: attachmentId,
             messageId: saved.id,
             fileName: attachment.fileName,
             mimeType: attachment.mimeType,
@@ -194,8 +203,7 @@ async function persistNormalizedMessage(
     select: { id: true },
   });
   for (const [attachmentIndex, attachment] of (message.attachments ?? []).entries()) {
-    const attachmentKey = attachment.providerFileId ?? (attachment.fileName + ":" + attachmentIndex);
-    const attachmentId = "sync:" + saved.id + ":" + attachmentKey.slice(0, 180);
+    const attachmentId = buildSyncedAttachmentId(saved.id, attachment, attachmentIndex);
     await prisma.messageAttachment.upsert({
       where: { id: attachmentId },
       create: {
