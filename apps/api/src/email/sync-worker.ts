@@ -241,7 +241,7 @@ export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWor
     if ((retryState.get(account.id)?.retryAt ?? 0) > Date.now()) return;
     const cursorRow = await prisma.syncCursor.findUnique({ where: { channelAccountId: account.id } });
     const progress = parseEmailSyncProgress(cursorRow?.cursor);
-    const hasPendingPage = Boolean(progress.gmailPageToken) || Object.values(progress.folders).some((state) => Boolean(state.nextCursor || state.uidNextCursor));
+    const hasPendingPage = Boolean(progress.gmailPageToken) || Object.values(progress.folders).some((state) => Boolean(state.nextCursor || state.uidNextCursor || state.uidBaseline));
     if (!hasPendingPage && account.lastSyncAt && Date.now() - account.lastSyncAt.getTime() < accountIntervalMs) return;
     const providerId = account.provider.toLowerCase();
     const definition = getProvider(providerId);
@@ -415,6 +415,7 @@ export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWor
           items: Array<import("../channels/adapter.js").NormalizedMessage>;
           nextCursor?: string;
           hasMore: boolean;
+          resetRequired?: boolean;
         }>;
       };
       let allFoldersComplete = true;
@@ -428,6 +429,30 @@ export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWor
             afterUid: checkpoint,
             limit: pageSize,
           });
+          if (page.resetRequired) {
+            // UIDVALIDITY changed: UID references in every folder may now be stale.
+            // Clear this account's indexed mailbox snapshot and establish fresh
+            // baselines before rebuilding, rather than associating old UIDs with
+            // new messages.
+            await prisma.conversation.deleteMany({ where: { channelAccountId: account.id } });
+            progress.folders = {};
+            for (const currentFolder of folders) {
+              progress.folders[currentFolder.id] = {
+                uidBaseline: await imapAdapter.getFolderUidCheckpoint({
+                  account: connected,
+                  folderId: currentFolder.id,
+                }),
+              };
+            }
+            await prisma.syncCursor.upsert({
+              where: { channelAccountId: account.id },
+              create: { channelAccountId: account.id, cursor: JSON.stringify(progress) },
+              update: { cursor: JSON.stringify(progress) },
+            });
+            await prisma.channelAccount.update({ where: { id: account.id }, data: { lastSyncAt: null } });
+            retryState.delete(account.id);
+            return;
+          }
           for (const message of page.items) {
             await persistNormalizedMessage(prisma, account.id, message, folder.id);
           }
