@@ -6,7 +6,7 @@ import { resolveEmailAccessToken, resolveNativeImapSmtpCredentials } from "./tok
 import type { EmailProviderAdapter, EmailThread } from "./types.js";
 import { runWithRedisLease, type RedisLeaseClient } from "./distributed-lease.js";
 
-type FolderProgress = { nextCursor?: string; deltaCursor?: string };
+type FolderProgress = { nextCursor?: string; deltaCursor?: string; uidCursor?: string; uidBaseline?: string; uidNextCursor?: string };
 type AccountProgress = { folders: Record<string, FolderProgress>; gmailHistoryId?: string; gmailInitialHistoryId?: string; gmailPageToken?: string; gmailTargetHistoryId?: string };
 
 export function isGmailHistoryMessageNotFound(error: unknown): boolean {
@@ -241,7 +241,7 @@ export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWor
     if ((retryState.get(account.id)?.retryAt ?? 0) > Date.now()) return;
     const cursorRow = await prisma.syncCursor.findUnique({ where: { channelAccountId: account.id } });
     const progress = parseEmailSyncProgress(cursorRow?.cursor);
-    const hasPendingPage = Boolean(progress.gmailPageToken) || Object.values(progress.folders).some((state) => Boolean(state.nextCursor));
+    const hasPendingPage = Boolean(progress.gmailPageToken) || Object.values(progress.folders).some((state) => Boolean(state.nextCursor || state.uidNextCursor));
     if (!hasPendingPage && account.lastSyncAt && Date.now() - account.lastSyncAt.getTime() < accountIntervalMs) return;
     const providerId = account.provider.toLowerCase();
     const definition = getProvider(providerId);
@@ -408,6 +408,67 @@ export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWor
       retryState.delete(account.id);
       return;
     }
+    if (account.provider === "IMAP_SMTP" && "syncFolderSinceUid" in adapter && "getFolderUidCheckpoint" in adapter) {
+      const imapAdapter = adapter as EmailProviderAdapter & {
+        getFolderUidCheckpoint(input: { account: ConnectedAccount; folderId: string }): Promise<string>;
+        syncFolderSinceUid(input: { account: ConnectedAccount; folderId: string; afterUid: string; limit: number }): Promise<{
+          items: Array<import("../channels/adapter.js").NormalizedMessage>;
+          nextCursor?: string;
+        }>;
+      };
+      let allFoldersComplete = true;
+      for (const folder of folders) {
+        const folderProgress = progress.folders[folder.id] ?? {};
+        if (folderProgress.uidCursor !== undefined || folderProgress.uidNextCursor !== undefined) {
+          const checkpoint = folderProgress.uidNextCursor ?? folderProgress.uidCursor!;
+          const page = await imapAdapter.syncFolderSinceUid({
+            account: connected,
+            folderId: folder.id,
+            afterUid: checkpoint,
+            limit: pageSize,
+          });
+          for (const message of page.items) {
+            await persistNormalizedMessage(prisma, account.id, message, folder.id);
+          }
+          if (page.nextCursor) {
+            progress.folders[folder.id] = { ...folderProgress, uidNextCursor: page.nextCursor };
+            allFoldersComplete = false;
+          } else {
+            progress.folders[folder.id] = { uidCursor: checkpoint };
+            delete progress.folders[folder.id].uidNextCursor;
+          }
+        } else {
+          const baseline = folderProgress.uidBaseline ?? await imapAdapter.getFolderUidCheckpoint({
+            account: connected,
+            folderId: folder.id,
+          });
+          const page = await adapter.listThreads({
+            account: connected,
+            folderId: folder.id,
+            cursor: folderProgress.nextCursor,
+            limit: pageSize,
+          });
+          await persistThreadPage(prisma, account.id, connected, adapter, page.items);
+          if (page.nextCursor) {
+            progress.folders[folder.id] = { nextCursor: page.nextCursor, uidBaseline: baseline };
+            allFoldersComplete = false;
+          } else {
+            progress.folders[folder.id] = { uidCursor: baseline };
+          }
+        }
+        await prisma.syncCursor.upsert({
+          where: { channelAccountId: account.id },
+          create: { channelAccountId: account.id, cursor: JSON.stringify(progress) },
+          update: { cursor: JSON.stringify(progress) },
+        });
+      }
+      if (allFoldersComplete) {
+        await prisma.channelAccount.update({ where: { id: account.id }, data: { lastSyncAt: new Date() } });
+      }
+      retryState.delete(account.id);
+      return;
+    }
+
     let allFoldersComplete = true;
     for (const folder of folders) {
       const folderProgress = progress.folders[folder.id] ?? {};
