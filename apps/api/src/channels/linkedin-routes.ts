@@ -327,7 +327,7 @@ export function createLinkedInRouter(
             },
           });
           return tokens.access_token;
-        });
+        }, { timeout: 20_000, maxWait: 5_000 });
       }
     } catch (error) {
       if (error instanceof LinkedInApiError && ![400, 401, 403].includes(error.status)) {
