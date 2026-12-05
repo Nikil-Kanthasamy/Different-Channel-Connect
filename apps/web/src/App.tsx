@@ -5,7 +5,7 @@ type Account = { id: string; provider: string; externalAccountId: string; emailA
 type Folder = { id: string; name: string };
 type Agent = { id: string; name: string };
 type Thread = { externalThreadId: string; subject?: string; participants?: Array<{ name?: string; address?: string; displayName?: string; externalId?: string }>; lastMessageAt?: string };
-type Message = { externalMessageId: string; direction: string; sender?: { externalId?: string; displayName?: string; address?: string }; subject?: string; textBody?: string; htmlBody?: string; sentAt?: string; attachments?: Array<{ fileName: string; mimeType?: string; byteSize?: number; providerFileId?: string; url?: string }> };
+type Message = { externalMessageId: string; direction: string; receivedAt?: string; sender?: { externalId?: string; displayName?: string; address?: string }; subject?: string; textBody?: string; htmlBody?: string; sentAt?: string; attachments?: Array<{ fileName: string; mimeType?: string; byteSize?: number; providerFileId?: string; url?: string }> };
 const API = import.meta.env.VITE_API_BASE_URL ?? "http://localhost:4101";
 
 async function fileToBase64(file: File): Promise<string> {
