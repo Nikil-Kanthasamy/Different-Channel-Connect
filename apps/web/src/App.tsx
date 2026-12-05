@@ -327,7 +327,15 @@ export default function App() {
         <div className="inbox-layout">
           <div className="thread-list">{threads.map((t) => <button key={t.externalThreadId} className={"thread-item " + (threadId === t.externalThreadId ? "active" : "")} onClick={() => setThreadId(t.externalThreadId)}><strong>{t.subject || "(No subject)"}</strong><span>{t.participants?.map((p) => p.name || p.displayName || p.address || p.externalId).join(", ")}</span>{t.lastMessageAt && <small>{new Date(t.lastMessageAt).toLocaleString()}</small>}</button>)}{!threads.length && <p className="muted">No conversations in this mailbox.</p>}</div>
           <div className="message-view">
-            {messages.map((m) => <article key={m.externalMessageId} className={"message-card " + m.direction.toLowerCase()}><div className="message-meta"><strong>{m.sender?.displayName || m.sender?.address || m.sender?.externalId || m.direction}</strong><span>{m.sentAt ? new Date(m.sentAt).toLocaleString() : ""}</span></div>{m.subject && <h4>{m.subject}</h4>}<p>{m.textBody || m.htmlBody?.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim() || (m.attachments?.length ? "" : "(No text body)")}</p>{m.attachments?.map((attachment, index) => <AttachmentPreview key={m.externalMessageId + "-" + index} attachment={attachment} token={token} />)}</article>)}
+            {messages.map((m) => <article key={m.externalMessageId} className={"message-card " + m.direction.toLowerCase()}><div className="message-meta"><strong>{m.sender?.displayName || m.sender?.address || m.sender?.externalId || m.direction}</strong><span>{m.sentAt ? new Date(m.sentAt).toLocaleString() : ""}</span></div>{m.subject && <h4>{m.subject}</h4>}<p>{m.textBody || m.htmlBody?.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim() || (m.attachments?.length ? "" : "(No text body)")}</p>{m.attachments?.map((attachment, index) => <AttachmentPreview
+              key={m.externalMessageId + "-" + index}
+              attachment={attachment}
+              token={token}
+              agentId={agentId}
+              accountId={accountId}
+              messageId={m.externalMessageId}
+              isEmail={!["WHATSAPP", "INSTAGRAM", "LINKEDIN", "TELEGRAM"].includes(accounts.find((a) => a.id === accountId)?.provider ?? "")}
+            />)}</article>)}
             {threadId && <form className="compose-form" onSubmit={send}><h4>Send a message</h4>{!["WHATSAPP", "INSTAGRAM", "LINKEDIN", "TELEGRAM"].includes(accounts.find((a) => a.id === accountId)?.provider ?? "") && <><input value={to} onChange={(e) => setTo(e.target.value)} placeholder="Recipient email (comma-separated)" required /><input value={subject} onChange={(e) => setSubject(e.target.value)} placeholder="Subject" required /></>}<textarea value={body} onChange={(e) => setBody(e.target.value)} placeholder={selectedFile ? "Optional media caption…" : "Write your message…"} rows={4} required={!selectedFile} /><label className="file-picker">Attach a WhatsApp file<input type="file" accept=".jpg,.jpeg,.png,.mp4,.3gp,.aac,.amr,.mp3,.m4a,.ogg,.pdf,.txt,.doc,.xls,.ppt,.docx,.xlsx,.pptx" disabled={busy || accounts.find((a) => a.id === accountId)?.provider !== "WHATSAPP"} onChange={(e) => setSelectedFile(e.target.files?.[0] ?? null)} />{selectedFile && <span>{selectedFile.name} · {(selectedFile.size / (1024 * 1024)).toFixed(2)} MB <button type="button" className="link-button" onClick={() => setSelectedFile(null)}>Remove</button></span>}</label><button className="primary-button" disabled={busy || (!body.trim() && !selectedFile)}>{busy ? "Sending…" : selectedFile ? "Upload and send file" : accounts.find((a) => a.id === accountId)?.provider === "WHATSAPP" ? "Send message" : "Send email"}</button></form>}
           </div>
         </div>
@@ -411,36 +419,52 @@ function NativeImapConnectForm({
   </form>;
 }
 
-function AttachmentPreview({ attachment, token }: {
+function AttachmentPreview({ attachment, token, agentId, accountId, messageId, isEmail }: {
   attachment: NonNullable<Message["attachments"]>[number];
   token: string;
+  agentId: string;
+  accountId: string;
+  messageId: string;
+  isEmail: boolean;
 }) {
   const [source, setSource] = useState("");
   const [failed, setFailed] = useState(false);
   useEffect(() => {
-    if (!attachment.url) return;
     let live = true;
     let objectUrl = "";
-    if (/^https:\/\//i.test(attachment.url)) {
+    if (attachment.url && /^https:\/\//i.test(attachment.url)) {
       setSource(attachment.url);
       return () => undefined;
     }
-    fetch(API + attachment.url, { headers: { Authorization: "Bearer " + token } })
-      .then(async (response) => {
-        if (!response.ok) throw new Error("Attachment could not be loaded");
-        return response.blob();
-      })
-      .then((blob) => {
-        if (!live) return;
-        objectUrl = URL.createObjectURL(blob);
-        setSource(objectUrl);
-      })
-      .catch(() => live && setFailed(true));
+    const download = attachment.url
+      ? fetch(API + attachment.url, { headers: { Authorization: "Bearer " + token } }).then(async (response) => {
+          if (!response.ok) throw new Error("Attachment could not be loaded");
+          return response.blob();
+        })
+      : isEmail && attachment.providerFileId
+        ? fetch(
+            API + "/api/v1/agents/" + agentId + "/email/accounts/" + accountId +
+              "/messages/" + encodeURIComponent(messageId) + "/attachments/" + encodeURIComponent(attachment.providerFileId),
+            { headers: { Authorization: "Bearer " + token } },
+          ).then(async (response) => {
+            if (!response.ok) throw new Error("Attachment could not be loaded");
+            const result = await response.json() as { contentBase64: string };
+            const binary = atob(result.contentBase64);
+            const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0));
+            return new Blob([bytes], { type: attachment.mimeType || "application/octet-stream" });
+          })
+        : undefined;
+    if (!download) return () => undefined;
+    download.then((blob) => {
+      if (!live) return;
+      objectUrl = URL.createObjectURL(blob);
+      setSource(objectUrl);
+    }).catch(() => live && setFailed(true));
     return () => {
       live = false;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [attachment.url, token]);
+  }, [attachment.url, attachment.providerFileId, attachment.mimeType, token, agentId, accountId, messageId, isEmail]);
   const mime = attachment.mimeType ?? "";
   return <div className="message-attachment">
     {mime.startsWith("image/") && source && <img src={source} alt={attachment.fileName} />}
@@ -451,7 +475,7 @@ function AttachmentPreview({ attachment, token }: {
       {attachment.byteSize !== undefined && <small>{(attachment.byteSize / (1024 * 1024)).toFixed(2)} MB</small>}
       {source && !mime.startsWith("image/") && !mime.startsWith("video/") && !mime.startsWith("audio/") && <a href={source} download={attachment.fileName}>Download file</a>}
       {failed && <small>Attachment unavailable</small>}
-      {!attachment.url && attachment.providerFileId && <small>Stored with WhatsApp</small>}
+      {!attachment.url && attachment.providerFileId && !isEmail && <small>Stored with provider</small>}
     </div>
   </div>;
 }
