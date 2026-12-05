@@ -3,9 +3,69 @@ export interface LinkedInProfile {
   name?: string;
   email?: string;
 }
+export interface LinkedInOAuthConfig {
+  clientId: string;
+  clientSecret: string;
+  redirectUri: string;
+}
+export interface LinkedInTokenResponse {
+  access_token: string;
+  refresh_token?: string;
+  expires_in?: number;
+  refresh_token_expires_in?: number;
+  scope?: string;
+  token_type?: string;
+}
+
+export function getLinkedInOAuthConfig(env: NodeJS.ProcessEnv = process.env): LinkedInOAuthConfig | undefined {
+  const { LINKEDIN_CLIENT_ID, LINKEDIN_CLIENT_SECRET, LINKEDIN_REDIRECT_URI } = env;
+  if (!LINKEDIN_CLIENT_ID || !LINKEDIN_CLIENT_SECRET || !LINKEDIN_REDIRECT_URI) return undefined;
+  return { clientId: LINKEDIN_CLIENT_ID, clientSecret: LINKEDIN_CLIENT_SECRET, redirectUri: LINKEDIN_REDIRECT_URI };
+}
+
+export function buildLinkedInAuthorizationUrl(input: {
+  state: string;
+  env?: NodeJS.ProcessEnv;
+}): string {
+  const config = getLinkedInOAuthConfig(input.env);
+  if (!config) throw new Error("LinkedIn OAuth is not configured");
+  const params = new URLSearchParams({
+    response_type: "code",
+    client_id: config.clientId,
+    redirect_uri: config.redirectUri,
+    state: input.state,
+    scope: "openid profile email w_member_social",
+  });
+  return "https://www.linkedin.com/oauth/v2/authorization?" + params;
+}
+
+export async function exchangeLinkedInCode(input: {
+  code: string;
+  env?: NodeJS.ProcessEnv;
+  fetcher?: typeof fetch;
+}): Promise<LinkedInTokenResponse> {
+  const config = getLinkedInOAuthConfig(input.env);
+  if (!config) throw new Error("LinkedIn OAuth is not configured");
+  const response = await (input.fetcher ?? fetch)("https://www.linkedin.com/oauth/v2/accessToken", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      grant_type: "authorization_code",
+      code: input.code,
+      client_id: config.clientId,
+      client_secret: config.clientSecret,
+      redirect_uri: config.redirectUri,
+    }),
+    redirect: "error",
+  });
+  const data = await response.json() as LinkedInTokenResponse & { error?: string; error_description?: string };
+  if (!response.ok) throw new Error("LinkedIn token exchange failed: " + (data.error_description ?? data.error ?? response.status));
+  if (!data.access_token) throw new Error("LinkedIn did not return an access token");
+  return data;
+}
 
 function apiVersion(value: string): string {
-  if (!/^\d{6}$/.test(value)) throw new Error("LINKEDIN_API_VERSION must use YYYYMM format");
+  if (!/^\\d{6}$/.test(value)) throw new Error("LINKEDIN_API_VERSION must use YYYYMM format");
   return value;
 }
 
