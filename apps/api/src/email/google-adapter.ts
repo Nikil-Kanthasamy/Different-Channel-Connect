@@ -163,10 +163,11 @@ export class GmailAdapter implements EmailProviderAdapter {
     );
     const contentBase64 = (result.data ?? "").replace(/-/g, "+").replace(/_/g, "/");
     const byteSize = Buffer.from(contentBase64, "base64").byteLength;
-    if (byteSize > 10 * 1024 * 1024) {
+    const reportedSize = result.size ?? byteSize;
+    if (Math.max(byteSize, reportedSize) > 10 * 1024 * 1024) {
       throw new Error("Gmail attachment exceeds the 10 MiB retrieval limit");
     }
-    return { contentBase64, byteSize: result.size ?? byteSize };
+    return { contentBase64, byteSize };
   }
 
   async sendEmail(input: EmailComposeInput) {
