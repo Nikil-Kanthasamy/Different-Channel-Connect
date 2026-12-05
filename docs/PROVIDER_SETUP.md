@@ -16,7 +16,7 @@ The capacity policy supports a minimum baseline of four connected accounts per p
 - Persistent tenant-scoped authentication: scrypt password hashes, random bearer sessions, SHA-256 session-token digests, logout/revocation, and tenant-scoped agent/account endpoints.
 - Gmail and Outlook OAuth start/callback flow with authorization code + PKCE, signed expiring state, one-time persisted attempts, mailbox identity lookup, tenant/agent ownership checks, and AES-256-GCM credential encryption.
 - Encrypted token refresh resolver for Google and Microsoft OAuth.
-- Gmail API and Microsoft Graph adapters for folders, conversation listing, message reading, sending, replying, reply-all, forwarding, mark-read and archive.
+- Gmail API and Microsoft Graph adapters for folders, conversation listing, message reading, sending, replying, reply-all, forwarding, mark-read and archive. Both native adapters support file attachments on new messages; the inbox API validates filenames, MIME types and base64 payloads, with a 3 MiB per-file limit and a 14 MiB JSON request-body ceiling. Larger-file upload sessions are not implemented.
 - Legacy Unipile IMAP email adapter for folder-scoped inbox listing, reading threads, sending/replying, mark-read and archive.
 - Authenticated email and social conversation/message endpoints, outbound delivery idempotency records, and the first workspace UI for both provider families.
 - Provider-neutral messaging adapter registry: API routes now depend on our own adapter contract, with the existing Unipile integration isolated as a replaceable legacy implementation.
