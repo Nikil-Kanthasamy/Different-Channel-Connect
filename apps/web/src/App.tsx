@@ -47,6 +47,7 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [accountRefreshNonce, setAccountRefreshNonce] = useState(0);
 
   useEffect(() => {
     Promise.all([
@@ -85,7 +86,7 @@ export default function App() {
       setAccountId((old) => r.accounts.some((a) => a.id === old) ? old : (r.accounts.find((a) => a.provider === "GMAIL" || a.provider === "OUTLOOK") ?? r.accounts[0])?.id || "");
     }).catch((e: unknown) => live && setError(e instanceof Error ? e.message : "Could not load accounts"));
     return () => { live = false; };
-  }, [token, agentId, notice]);
+  }, [token, agentId, notice, accountRefreshNonce]);
 
   useEffect(() => {
     if (!token || !agentId || !accountId) { setSenderMode("OFF"); setSenderIds(""); return; }
@@ -318,7 +319,7 @@ export default function App() {
           agentId={agentId}
           token={token}
           ready={readiness.imap_smtp_native ?? false}
-          onConnected={() => setNotice("Native IMAP/SMTP mailbox connected.")}
+          onConnected={() => { setNotice("Native IMAP/SMTP mailbox connected."); setAccountRefreshNonce((value) => value + 1); }}
         />}
       </section>
       {accountId && <section className="inbox-panel">
