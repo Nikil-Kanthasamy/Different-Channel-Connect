@@ -243,9 +243,12 @@ export function startTelegramWebhookRecoveryWorker(
 ): () => void {
   const interval = Math.max(options.pollIntervalMs ?? 30_000, 5_000);
   let stopped = false;
+  let polling = false;
+  let resolveIdle: (() => void) | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const poll = async () => {
     if (stopped) return;
+    polling = true;
     try {
       const recover = async () => {
         const result = await recoverUnprocessedTelegramWebhooks(prisma, options);
@@ -259,9 +262,16 @@ export function startTelegramWebhookRecoveryWorker(
     } catch (error) {
       console.error("Telegram webhook recovery worker failed", error);
     } finally {
+      polling = false;
+      resolveIdle?.();
+      resolveIdle = undefined;
       if (!stopped) { timer = setTimeout(() => void poll(), interval); timer.unref?.(); }
     }
   };
   void poll();
-  return () => { stopped = true; if (timer) clearTimeout(timer); };
+  return async () => {
+    stopped = true;
+    if (timer) clearTimeout(timer);
+    if (polling) await new Promise<void>((resolve) => { resolveIdle = resolve; });
+  };
 }
