@@ -113,6 +113,43 @@ describe("UnipileEmailAdapter", () => {
     assert.equal(Buffer.from(attachments[0]!.content, "base64").toString(), "sample file");
   });
 
+  it("includes original participants in Unipile reply-all without duplicating the mailbox owner", async () => {
+    process.env.UNIPILE_DSN = "api.unipile.com";
+    process.env.UNIPILE_ACCESS_TOKEN = "test-key";
+    let sentBody: Record<string, unknown> = {};
+    const adapter = new UnipileEmailAdapter(async (input, init) => {
+      const url = String(input);
+      if (url.endsWith("/emails/original-2")) {
+        return new Response(JSON.stringify({
+          id: "original-2",
+          from_attendee: { identifier: "sender@example.com" },
+          to_attendees: [
+            { identifier: "owner@example.com" },
+            { identifier: "other@example.com" },
+          ],
+          cc_attendees: [{ identifier: "copy@example.com" }],
+          headers: [{ name: "Message-ID", value: "<original-2@example.com>" }],
+        }), { status: 200 });
+      }
+      sentBody = JSON.parse(String(init?.body));
+      return new Response(JSON.stringify({ id: "reply-all-1" }), { status: 200 });
+    });
+    await adapter.replyAll({
+      account,
+      to: [{ address: "sender@example.com" }],
+      subject: "Re: Original",
+      textBody: "Reply",
+      idempotencyKey: "reply-all-1",
+      inReplyTo: "original-2",
+    });
+    assert.deepEqual(sentBody.to, [{ email: "sender@example.com", display_name: undefined }]);
+    assert.deepEqual(sentBody.cc, [
+      { email: "other@example.com", display_name: undefined },
+      { email: "copy@example.com", display_name: undefined },
+    ]);
+    assert.equal(sentBody.reply_to_provider_id, "<original-2@example.com>");
+  });
+
   it("sends an IMAP email through Unipile with provider idempotency", async () => {
     process.env.UNIPILE_DSN = "api.unipile.com";
     process.env.UNIPILE_ACCESS_TOKEN = "test-key";
