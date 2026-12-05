@@ -55,4 +55,13 @@ describe("LinkedIn OAuth callback browser redirects", () => {
     const destination = new URL(response.headers.get("location")!);
     assert.match(destination.searchParams.get("error") ?? "", /incomplete/i);
   });
+
+  it("rejects tampered OAuth state without exposing a raw API error", async () => {
+    process.env.APP_BASE_URL = "https://workspace.example.test";
+    const response = await requestCallback("?state=forged-state&code=authorization-code");
+    assert.equal(response.status, 303);
+    const destination = new URL(response.headers.get("location")!);
+    assert.equal(destination.origin, "https://workspace.example.test");
+    assert.match(destination.searchParams.get("error") ?? "", /connection failed/i);
+  });
 });
