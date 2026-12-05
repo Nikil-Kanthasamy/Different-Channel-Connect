@@ -368,7 +368,7 @@ export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWor
             pageSize,
           });
         } catch (error) {
-          if (!isOutlookDeltaCursorExpired(error) || !folderProgress.deltaCursor) throw error;
+          if (!isOutlookDeltaCursorExpired(error) || !(folderProgress.nextCursor || folderProgress.deltaCursor)) throw error;
           // Microsoft Graph can invalidate an old delta token. Remove only this
           // folder's known membership, then establish a fresh full delta baseline.
           const savedMessages = await prisma.message.findMany({
