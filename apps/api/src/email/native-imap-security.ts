@@ -1,0 +1,36 @@
+import { lookup } from "node:dns/promises";
+import { isIP } from "node:net";
+
+function isPrivateAddress(address: string): boolean {
+  if (address.includes(":")) {
+    const value = address.toLowerCase();
+    if (value.startsWith("::ffff:")) {
+      const mapped = value.slice("::ffff:".length);
+      if (mapped.includes(".")) return isPrivateAddress(mapped);
+      return true;
+    }
+    return value === "::1" || value === "::" || value.startsWith("fc") ||
+      value.startsWith("fd") || /^fe[89ab]/.test(value);
+  }
+  const parts = address.split(".").map(Number);
+  if (parts.length !== 4 || parts.some((part) => !Number.isInteger(part) || part < 0 || part > 255)) return true;
+  const [a, b, c] = parts;
+  return a === 0 || a === 10 || a === 127 || a! >= 224 ||
+    (a === 100 && b! >= 64 && b! <= 127) ||
+    (a === 169 && b === 254) ||
+    (a === 172 && b! >= 16 && b! <= 31) ||
+    (a === 192 && (b === 0 || b === 168)) ||
+    (a === 198 && (b === 18 || b === 19 || b === 51 && c === 100)) ||
+    (a === 203 && b === 0 && c === 113);
+}
+
+export async function assertPublicMailHost(host: string): Promise<void> {
+  if (isIP(host)) throw new Error("Mail server host must be a public DNS hostname, not an IP address");
+  if (host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal")) {
+    throw new Error("Private mail server hostnames are not allowed");
+  }
+  const addresses = await lookup(host, { all: true, verbatim: true });
+  if (!addresses.length || addresses.some((item) => isPrivateAddress(item.address))) {
+    throw new Error("Mail server host must resolve only to public IP addresses");
+  }
+}
