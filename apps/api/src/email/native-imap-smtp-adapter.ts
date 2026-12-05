@@ -76,6 +76,13 @@ function attachmentToBase64(content: string | ArrayBuffer | Uint8Array): string 
     : Array.from(content as Uint8Array);
   return Buffer.from(bytes).toString("base64");
 }
+function parseImapCursor(value: string | undefined): number | undefined {
+  if (value === undefined) return undefined;
+  if (!/^[1-9][0-9]{0,14}$/.test(value)) throw new Error("Invalid IMAP pagination cursor");
+  const uid = Number(value);
+  if (!Number.isSafeInteger(uid)) throw new Error("Invalid IMAP pagination cursor");
+  return uid;
+}
 function parseMessageId(value: string): { folder: string; uid: number } {
   const split = value.indexOf("::");
   const folder = split < 0 ? "INBOX" : value.slice(0, split);
@@ -112,12 +119,13 @@ export class NativeImapSmtpAdapter implements EmailProviderAdapter {
     }
   }
 
-  private async readMessages(client: ImapFlow, folder: string, limit: number) {
+  private async readMessages(client: ImapFlow, folder: string, limit: number, beforeUid?: number) {
     const lock = await client.getMailboxLock(folder);
     try {
       const uids = await client.search({ all: true }, { uid: true });
       if (!uids || !uids.length) return [];
-      const selected = uids.slice(-Math.min(Math.max(limit, 1), 50));
+      const eligible = beforeUid === undefined ? uids : uids.filter((uid) => uid < beforeUid);
+      const selected = eligible.slice(-Math.min(Math.max(limit, 1), 50));
       const metadata = await client.fetchAll(selected, {
         uid: true, envelope: true, flags: true, internalDate: true, size: true,
       }, { uid: true });
@@ -163,7 +171,9 @@ export class NativeImapSmtpAdapter implements EmailProviderAdapter {
   async listThreads(input: { account: ConnectedAccount; folderId?: string; query?: string; cursor?: string; limit: number }) {
     const folder = input.folderId || "INBOX";
     return this.withImap(input.account, async (client) => {
-      const messages = await this.readMessages(client, folder, Math.min(input.limit * 5, 50));
+      const pageSize = Math.min(input.limit * 5, 50);
+      const beforeUid = parseImapCursor(input.cursor);
+      const messages = await this.readMessages(client, folder, pageSize, beforeUid);
       const grouped = new Map<string, EmailThread>();
       for (const item of messages) {
         const email = item.parsed;
@@ -195,18 +205,27 @@ export class NativeImapSmtpAdapter implements EmailProviderAdapter {
           if (date && !Number.isNaN(date.getTime()) && (!existing.lastMessageAt || date > existing.lastMessageAt)) existing.lastMessageAt = date;
         }
       }
-      return { items: [...grouped.values()].sort((a, b) => (b.lastMessageAt?.getTime() ?? 0) - (a.lastMessageAt?.getTime() ?? 0)).slice(0, input.limit) };
+      return {
+        items: [...grouped.values()].sort((a, b) => (b.lastMessageAt?.getTime() ?? 0) - (a.lastMessageAt?.getTime() ?? 0)).slice(0, input.limit),
+        // IMAP UIDs are monotonic within a mailbox. The next page is strictly older
+        // than the smallest UID fetched, avoiding duplicates across requests.
+        nextCursor: messages.length === pageSize && messages.length
+          ? String(Math.min(...messages.map((item) => item.uid)))
+          : undefined,
+      };
     });
   }
 
   async listThreadMessages(input: { account: ConnectedAccount; threadId: string; cursor?: string; limit: number }) {
     const { folder, key } = parseThreadId(input.threadId);
     return this.withImap(input.account, async (client) => {
-      const messages = await this.readMessages(client, folder, 50);
+      const pageSize = Math.min(Math.max(input.limit, 1), 50);
+      const beforeUid = parseImapCursor(input.cursor);
+      const messages = await this.readMessages(client, folder, 50, beforeUid);
       const owner = input.account.address?.toLowerCase();
       const items: NormalizedMessage[] = messages
         .filter((item) => threadKey(item.parsed, item.uid) === key)
-        .slice(-Math.min(Math.max(input.limit, 1), 50))
+        .slice(-pageSize)
         .map((item) => {
           const email = item.parsed;
           const sender = mailboxAddress(email.from && "address" in email.from ? email.from : undefined);
@@ -232,7 +251,12 @@ export class NativeImapSmtpAdapter implements EmailProviderAdapter {
             metadata: { unread: !item.flags.has("\\Seen"), messageId: email.messageId },
           };
         });
-      return { items };
+      return {
+        items,
+        nextCursor: messages.length === 50 && messages.length
+          ? String(Math.min(...messages.map((item) => item.uid)))
+          : undefined,
+      };
     });
   }
 
