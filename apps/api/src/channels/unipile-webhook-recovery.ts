@@ -71,7 +71,7 @@ export async function recoverUnprocessedUnipileWebhooks(
 export function startUnipileWebhookRecoveryWorker(
   prisma: PrismaClient,
   options: RecoveryOptions = {},
-): () => void {
+): () => Promise<void> {
   const pollIntervalMs = Math.max(options.pollIntervalMs ?? 30_000, 5_000);
   let stopped = false;
   let polling = false;
