@@ -8,6 +8,16 @@ type Thread = { externalThreadId: string; subject?: string; participants?: Array
 type Message = { externalMessageId: string; direction: string; sender?: { externalId?: string; displayName?: string; address?: string }; subject?: string; textBody?: string; htmlBody?: string; sentAt?: string; attachments?: Array<{ fileName: string; mimeType?: string; byteSize?: number; providerFileId?: string; url?: string }> };
 const API = import.meta.env.VITE_API_BASE_URL ?? "http://localhost:4101";
 
+async function fileToBase64(file: File): Promise<string> {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  let binary = "";
+  const chunkSize = 0x8000;
+  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(offset, Math.min(offset + chunkSize, bytes.length)));
+  }
+  return btoa(binary);
+}
+
 async function api<T>(path: string, token?: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
   if (init.body) headers.set("Content-Type", "application/json");
@@ -259,16 +269,25 @@ export default function App() {
       } else {
         const isReply = messages.length > 0;
         const route = isReply ? "/reply" : "/send";
+        if (selectedFile && (selectedFile.size === 0 || selectedFile.size > 3 * 1024 * 1024)) {
+          throw new Error("Email attachments must be between 1 byte and 3 MiB.");
+        }
+        const attachments = selectedFile ? [{
+          fileName: selectedFile.name,
+          mimeType: selectedFile.type || "application/octet-stream",
+          contentBase64: await fileToBase64(selectedFile),
+        }] : undefined;
         const payload = {
           to: to.split(",").map((address) => ({ address: address.trim() })).filter((x) => x.address),
           subject, textBody: body, threadId, idempotencyKey: crypto.randomUUID(),
+          ...(attachments ? { attachments } : {}),
           ...(isReply ? { inReplyTo: messages[messages.length - 1]!.externalMessageId } : {}),
         };
         await api("/api/v1/agents/" + agentId + "/email/accounts/" + accountId + route, token, {
           method: "POST", body: JSON.stringify(payload),
         });
       }
-      setNotice(selectedFile ? "WhatsApp media submitted to provider." : "Message submitted to provider."); setTo(""); setSubject(""); setBody(""); setSelectedFile(null);
+      setNotice(selectedFile ? (isSocial ? "WhatsApp media submitted to provider." : "Email attachment submitted to provider.") : "Message submitted to provider."); setTo(""); setSubject(""); setBody(""); setSelectedFile(null);
     } catch (e) { setError(e instanceof Error ? e.message : "Could not send email"); }
     finally { setBusy(false); }
   }
@@ -337,7 +356,7 @@ export default function App() {
               messageId={m.externalMessageId}
               isEmail={!["WHATSAPP", "INSTAGRAM", "LINKEDIN", "TELEGRAM"].includes(accounts.find((a) => a.id === accountId)?.provider ?? "")}
             />)}</article>)}
-            {threadId && <form className="compose-form" onSubmit={send}><h4>Send a message</h4>{!["WHATSAPP", "INSTAGRAM", "LINKEDIN", "TELEGRAM"].includes(accounts.find((a) => a.id === accountId)?.provider ?? "") && <><input value={to} onChange={(e) => setTo(e.target.value)} placeholder="Recipient email (comma-separated)" required /><input value={subject} onChange={(e) => setSubject(e.target.value)} placeholder="Subject" required /></>}<textarea value={body} onChange={(e) => setBody(e.target.value)} placeholder={selectedFile ? "Optional media caption…" : "Write your message…"} rows={4} required={!selectedFile} /><label className="file-picker">Attach a WhatsApp file<input type="file" accept=".jpg,.jpeg,.png,.mp4,.3gp,.aac,.amr,.mp3,.m4a,.ogg,.pdf,.txt,.doc,.xls,.ppt,.docx,.xlsx,.pptx" disabled={busy || accounts.find((a) => a.id === accountId)?.provider !== "WHATSAPP"} onChange={(e) => setSelectedFile(e.target.files?.[0] ?? null)} />{selectedFile && <span>{selectedFile.name} · {(selectedFile.size / (1024 * 1024)).toFixed(2)} MB <button type="button" className="link-button" onClick={() => setSelectedFile(null)}>Remove</button></span>}</label><button className="primary-button" disabled={busy || (!body.trim() && !selectedFile)}>{busy ? "Sending…" : selectedFile ? "Upload and send file" : accounts.find((a) => a.id === accountId)?.provider === "WHATSAPP" ? "Send message" : "Send email"}</button></form>}
+            {threadId && <form className="compose-form" onSubmit={send}><h4>Send a message</h4>{!["WHATSAPP", "INSTAGRAM", "LINKEDIN", "TELEGRAM"].includes(accounts.find((a) => a.id === accountId)?.provider ?? "") && <><input value={to} onChange={(e) => setTo(e.target.value)} placeholder="Recipient email (comma-separated)" required /><input value={subject} onChange={(e) => setSubject(e.target.value)} placeholder="Subject" required /></>}<textarea value={body} onChange={(e) => setBody(e.target.value)} placeholder={selectedFile ? "Optional media caption…" : "Write your message…"} rows={4} required={!selectedFile} /><label className="file-picker">Attach a file<input type="file" accept=".jpg,.jpeg,.png,.mp4,.3gp,.aac,.amr,.mp3,.m4a,.ogg,.pdf,.txt,.doc,.xls,.ppt,.docx,.xlsx,.pptx" disabled={busy || !["WHATSAPP", "GMAIL", "OUTLOOK", "IMAP_SMTP"].includes(accounts.find((a) => a.id === accountId)?.provider ?? "")} onChange={(e) => setSelectedFile(e.target.files?.[0] ?? null)} />{selectedFile && <span>{selectedFile.name} · {(selectedFile.size / (1024 * 1024)).toFixed(2)} MB <button type="button" className="link-button" onClick={() => setSelectedFile(null)}>Remove</button></span>}<small className="muted">Email: up to 3 MiB per file. WhatsApp: up to 20 MB.</small></label><button className="primary-button" disabled={busy || (!body.trim() && !selectedFile)}>{busy ? "Sending…" : selectedFile ? "Upload and send file" : accounts.find((a) => a.id === accountId)?.provider === "WHATSAPP" ? "Send message" : "Send email"}</button></form>}
           </div>
         </div>
       </section>}
