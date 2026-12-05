@@ -184,27 +184,36 @@ export class NativeImapSmtpAdapter implements EmailProviderAdapter {
     });
   }
 
-  async getAttachment(input: { account: ConnectedAccount; messageId: string; attachmentId: string }) {
-    const { folder, uid } = parseMessageId(input.messageId);
-    const index = Number(input.attachmentId);
-    if (!Number.isSafeInteger(index) || index < 0) throw new Error("Invalid IMAP attachment reference");
-    return this.withImap(input.account, async (client) => {
+  private async getParsedMessage(account: ConnectedAccount, messageId: string): Promise<ParsedEmail> {
+    const { folder, uid } = parseMessageId(messageId);
+    return this.withImap(account, async (client) => {
       const lock = await client.getMailboxLock(folder);
       try {
         const full = await client.fetchOne(uid, { source: true }, { uid: true });
         if (!full || typeof full !== "object") throw new Error("IMAP message was not found");
         if (!full.source) throw new Error("IMAP message source is unavailable");
         if (full.source.byteLength > 15 * 1024 * 1024) throw new Error("IMAP message exceeds the 15 MiB parsing limit");
-        const parsed = await PostalMime.parse(full.source, { attachmentEncoding: "base64", maxNestingDepth: 64, maxPartCount: 2000 });
-        const attachment = parsed.attachments[index];
-        if (!attachment || typeof attachment.content !== "string") throw new Error("IMAP attachment was not found");
-        const bytes = Buffer.from(attachment.content, "base64");
-        if (bytes.byteLength > 10 * 1024 * 1024) throw new Error("IMAP attachment exceeds the 10 MiB retrieval limit");
-        return { contentBase64: bytes.toString("base64"), byteSize: bytes.byteLength };
+        return PostalMime.parse(full.source, {
+          attachmentEncoding: "base64",
+          maxNestingDepth: 64,
+          maxPartCount: 2000,
+          maxHeadersSize: 512 * 1024,
+        });
       } finally {
         lock.release();
       }
     });
+  }
+
+  async getAttachment(input: { account: ConnectedAccount; messageId: string; attachmentId: string }) {
+    const index = Number(input.attachmentId);
+    if (!Number.isSafeInteger(index) || index < 0) throw new Error("Invalid IMAP attachment reference");
+    const parsed = await this.getParsedMessage(input.account, input.messageId);
+    const attachment = parsed.attachments[index];
+    if (!attachment || typeof attachment.content !== "string") throw new Error("IMAP attachment was not found");
+    const bytes = Buffer.from(attachment.content, "base64");
+    if (bytes.byteLength > 10 * 1024 * 1024) throw new Error("IMAP attachment exceeds the 10 MiB retrieval limit");
+    return { contentBase64: bytes.toString("base64"), byteSize: bytes.byteLength };
   }
 
   async sendEmail(input: EmailComposeInput) {
@@ -243,24 +252,47 @@ export class NativeImapSmtpAdapter implements EmailProviderAdapter {
   }
 
   async reply(input: EmailComposeInput & { inReplyTo: string }) {
-    return this.sendEmail({ ...input, inReplyToHeader: input.inReplyTo });
+    const original = await this.getParsedMessage(input.account, input.inReplyTo);
+    const references = [original.references, original.messageId].filter(Boolean).join(" ");
+    const subject = input.subject || (original.subject?.toLowerCase().startsWith("re:") ? original.subject : "Re: " + (original.subject ?? ""));
+    return this.sendEmail({
+      ...input,
+      subject,
+      inReplyToHeader: original.messageId,
+      referencesHeader: references || undefined,
+    });
   }
   async replyAll(input: EmailComposeInput & { inReplyTo: string }) {
-    return this.reply(input);
+    const original = await this.getParsedMessage(input.account, input.inReplyTo);
+    const owner = input.account.address?.toLowerCase();
+    const sender = addressList(original.from ? [original.from] : []);
+    const originalTo = addressList(original.to ?? []);
+    const originalCc = addressList(original.cc ?? []);
+    const isOwnMessage = Boolean(owner && sender.some((item) => item.address.toLowerCase() === owner));
+    const unique = (items: EmailAddress[]) => {
+      const seen = new Set<string>();
+      return items.filter((item) => {
+        const key = item.address.toLowerCase();
+        if ((owner && key === owner) || seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      });
+    };
+    const to = unique(isOwnMessage ? [...originalTo, ...originalCc] : sender);
+    const cc = unique(isOwnMessage ? [] : [...originalTo, ...originalCc])
+      .filter((item) => !to.some((recipient) => recipient.address.toLowerCase() === item.address.toLowerCase()));
+    const references = [original.references, original.messageId].filter(Boolean).join(" ");
+    return this.sendEmail({
+      ...input,
+      to: to.length ? to : input.to,
+      cc,
+      subject: input.subject || (original.subject?.toLowerCase().startsWith("re:") ? original.subject : "Re: " + (original.subject ?? "")),
+      inReplyToHeader: original.messageId,
+      referencesHeader: references || undefined,
+    });
   }
   async forward(input: EmailComposeInput & { forwardedMessageId: string }) {
-    const { folder, uid } = parseMessageId(input.forwardedMessageId);
-    const original = await this.withImap(input.account, async (client) => {
-      const lock = await client.getMailboxLock(folder);
-      try {
-        const message = await client.fetchOne(uid, { source: true }, { uid: true });
-        if (!message || typeof message !== "object") throw new Error("Forwarded message was not found");
-        if (!message.source) throw new Error("Forwarded message source is unavailable");
-        return PostalMime.parse(message.source, { maxNestingDepth: 64, maxPartCount: 2000 });
-      } finally {
-        lock.release();
-      }
-    });
+    const original = await this.getParsedMessage(input.account, input.forwardedMessageId);
     const forwardedText = [
       input.textBody ?? "",
       "",
@@ -270,7 +302,22 @@ export class NativeImapSmtpAdapter implements EmailProviderAdapter {
       "",
       original.text ?? "",
     ].join("\\n");
-    return this.sendEmail({ ...input, textBody: forwardedText, subject: input.subject || "Fwd: " + (original.subject ?? "") });
+    const forwardedAttachments = original.attachments.map((attachment) => ({
+      fileName: attachment.filename || "attachment",
+      mimeType: attachment.mimeType,
+      contentBase64: typeof attachment.content === "string" ? attachment.content : Buffer.from(attachment.content).toString("base64"),
+    }));
+    const totalBytes = forwardedAttachments.reduce((sum, item) => sum + Buffer.from(item.contentBase64, "base64").byteLength, 0);
+    if (forwardedAttachments.some((item) => Buffer.from(item.contentBase64, "base64").byteLength > 3 * 1024 * 1024) ||
+      totalBytes > 9 * 1024 * 1024) {
+      throw new Error("Forwarded attachments exceed the native email attachment limits");
+    }
+    return this.sendEmail({
+      ...input,
+      textBody: forwardedText,
+      subject: input.subject || "Fwd: " + (original.subject ?? ""),
+      attachments: [...(input.attachments ?? []), ...forwardedAttachments],
+    });
   }
 
   async markRead(input: { account: ConnectedAccount; messageIds: string[]; read: boolean }) {
