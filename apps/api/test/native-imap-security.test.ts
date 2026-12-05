@@ -26,6 +26,8 @@ describe("native IMAP/SMTP host validation", () => {
       "fc00::1",
       "fd12::1",
       "fe80::1",
+      "ff02::1",
+      "2001:db8::1",
       "::ffff:127.0.0.1",
       "::ffff:10.0.0.1",
     ]) {
