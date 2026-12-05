@@ -3,7 +3,7 @@ import nodemailer from "nodemailer";
 import PostalMime from "postal-mime";
 import type { ConnectedAccount, NormalizedMessage } from "../channels/adapter.js";
 import type { EmailAddress, EmailComposeInput, EmailFolder, EmailProviderAdapter, EmailThread } from "./types.js";
-import { assertPublicMailHost } from "./native-imap-security.js";
+import { resolvePublicMailHost } from "./native-imap-security.js";
 
 export interface NativeImapSmtpCredentials {
   imap: { host: string; port: number; secure: boolean; username: string; password: string };
@@ -46,14 +46,14 @@ export class NativeImapSmtpAdapter implements EmailProviderAdapter {
 
   private async withImap<T>(account: ConnectedAccount, action: (client: ImapFlow) => Promise<T>): Promise<T> {
     const credentials = await this.resolveCredentials(account);
-    await assertPublicMailHost(credentials.imap.host);
+    const imapTarget = await resolvePublicMailHost(credentials.imap.host);
     const client = new ImapFlow({
-      host: credentials.imap.host,
+      host: imapTarget.address,
       port: credentials.imap.port,
       secure: credentials.imap.secure,
       doSTARTTLS: credentials.imap.port === 143,
       auth: { user: credentials.imap.username, pass: credentials.imap.password },
-      tls: { rejectUnauthorized: true },
+      tls: { rejectUnauthorized: true, servername: credentials.imap.host },
       connectionTimeout: 30_000,
       greetingTimeout: 15_000,
       socketTimeout: 60_000,
@@ -232,14 +232,14 @@ export class NativeImapSmtpAdapter implements EmailProviderAdapter {
 
   async sendEmail(input: EmailComposeInput) {
     const credentials = await this.resolveCredentials(input.account);
-    await assertPublicMailHost(credentials.smtp.host);
+    const smtpTarget = await resolvePublicMailHost(credentials.smtp.host);
     const transporter = nodemailer.createTransport({
-      host: credentials.smtp.host,
+      host: smtpTarget.address,
       port: credentials.smtp.port,
       secure: credentials.smtp.secure,
       requireTLS: !credentials.smtp.secure,
       auth: { user: credentials.smtp.username, pass: credentials.smtp.password },
-      tls: { rejectUnauthorized: true },
+      tls: { rejectUnauthorized: true, servername: credentials.smtp.host },
       connectionTimeout: 30_000,
       greetingTimeout: 15_000,
       socketTimeout: 60_000,
