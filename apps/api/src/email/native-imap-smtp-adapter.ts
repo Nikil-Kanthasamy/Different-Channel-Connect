@@ -76,7 +76,7 @@ function attachmentToBase64(content: string | ArrayBuffer | Uint8Array): string 
     : Array.from(content as Uint8Array);
   return Buffer.from(bytes).toString("base64");
 }
-function parseImapCursor(value: string | undefined): number | undefined {
+export function parseImapCursor(value: string | undefined): number | undefined {
   if (value === undefined) return undefined;
   if (!/^[1-9][0-9]{0,14}$/.test(value)) throw new Error("Invalid IMAP pagination cursor");
   const uid = Number(value);
@@ -221,7 +221,7 @@ export class NativeImapSmtpAdapter implements EmailProviderAdapter {
     return this.withImap(input.account, async (client) => {
       const pageSize = Math.min(Math.max(input.limit, 1), 50);
       const beforeUid = parseImapCursor(input.cursor);
-      const messages = await this.readMessages(client, folder, 50, beforeUid);
+      const messages = await this.readMessages(client, folder, pageSize, beforeUid);
       const owner = input.account.address?.toLowerCase();
       const items: NormalizedMessage[] = messages
         .filter((item) => threadKey(item.parsed, item.uid) === key)
@@ -253,7 +253,7 @@ export class NativeImapSmtpAdapter implements EmailProviderAdapter {
         });
       return {
         items,
-        nextCursor: messages.length === 50 && messages.length
+        nextCursor: messages.length === pageSize && messages.length
           ? String(Math.min(...messages.map((item) => item.uid)))
           : undefined,
       };
