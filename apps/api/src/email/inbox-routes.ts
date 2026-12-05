@@ -29,6 +29,19 @@ const composeSchema = z.object({
   idempotencyKey: z.string().min(8).max(128),
 }).refine((value) => value.textBody !== undefined || value.htmlBody !== undefined, {
   message: "A text or HTML body is required",
+}).superRefine((value, context) => {
+  const totalAttachmentBytes = (value.attachments ?? []).reduce(
+    (total, attachment) => total + Buffer.from(attachment.contentBase64, "base64").byteLength,
+    0,
+  );
+  // Bound aggregate decoded memory/provider payload size, not just each individual file.
+  if (totalAttachmentBytes > 9 * 1024 * 1024) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["attachments"],
+      message: "Combined attachments must not exceed 9 MiB",
+    });
+  }
 });
 
 export function createEmailInboxRouter(prisma: PrismaClient, requireAuth: RequestHandler): Router {
