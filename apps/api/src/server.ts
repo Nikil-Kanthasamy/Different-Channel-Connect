@@ -93,7 +93,10 @@ app.get("/api/v1/providers/readiness", (_request, response) => {
   response.json({
     providers: {
       whatsapp, instagram, linkedin, telegram,
-      gmail: email.gmail, outlook: email.outlook, imap_smtp: unipile,
+      gmail: email.gmail, outlook: email.outlook,
+      imap_smtp: Boolean(process.env.TOKEN_ENCRYPTION_KEY) || unipile,
+      imap_smtp_native: Boolean(process.env.TOKEN_ENCRYPTION_KEY),
+      imap_smtp_unipile: unipile,
     },
     note: "Readiness indicates configuration presence only; it does not verify credentials or provider connectivity.",
   });
