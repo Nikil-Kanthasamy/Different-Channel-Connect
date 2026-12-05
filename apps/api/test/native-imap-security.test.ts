@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { resolvePublicMailHost, isPrivateMailAddress } from "../src/email/native-imap-security.js";
+import { resolvePublicMailHost, isPrivateMailAddress, selectPublicMailTarget } from "../src/email/native-imap-security.js";
 
 describe("native IMAP/SMTP host validation", () => {
   it("blocks loopback, private, link-local and reserved IPv4 ranges", () => {
@@ -31,6 +31,17 @@ describe("native IMAP/SMTP host validation", () => {
     ]) {
       assert.equal(isPrivateMailAddress(address), true, address);
     }
+  });
+
+  it("pins to a public IPv4 address and rejects mixed public/private DNS answers", () => {
+    assert.deepEqual(selectPublicMailTarget("imap.example.test", [
+      { address: "2001:4860:4860::8888", family: 6 },
+      { address: "8.8.8.8", family: 4 },
+    ]), { address: "8.8.8.8", family: 4 });
+    assert.throws(() => selectPublicMailTarget("imap.example.test", [
+      { address: "8.8.8.8", family: 4 },
+      { address: "10.0.0.4", family: 4 },
+    ]), /public IP addresses/);
   });
 
   it("rejects literal IP addresses and local hostnames before connecting", async () => {
