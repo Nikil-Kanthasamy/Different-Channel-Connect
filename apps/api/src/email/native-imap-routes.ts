@@ -84,6 +84,9 @@ export function createNativeImapRouter(prisma: PrismaClient, requireAuth: Reques
         doSTARTTLS: credentials.imap.port === 143,
         auth: { user: credentials.imap.username, pass: credentials.imap.password },
         tls: { rejectUnauthorized: true },
+        connectionTimeout: 30_000,
+        greetingTimeout: 15_000,
+        socketTimeout: 60_000,
         logger: false,
       });
       imapClient.on("error", () => undefined);
@@ -97,6 +100,9 @@ export function createNativeImapRouter(prisma: PrismaClient, requireAuth: Reques
         requireTLS: !credentials.smtp.secure,
         auth: { user: credentials.smtp.username, pass: credentials.smtp.password },
         tls: { rejectUnauthorized: true },
+        connectionTimeout: 30_000,
+        greetingTimeout: 15_000,
+        socketTimeout: 60_000,
       });
       try {
         await smtpClient.verify();
