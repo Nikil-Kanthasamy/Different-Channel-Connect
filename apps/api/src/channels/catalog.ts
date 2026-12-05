@@ -25,7 +25,7 @@ const messagingCapabilities = [
 const emailCapabilities = [
   "list_accounts", "list_conversations", "read_messages",
   "send_messages", "search", "list_folders", "reply", "reply_all",
-  "forward", "attachments", "mark_read", "archive", "incremental_sync",
+  "forward", "attachments", "mark_read", "archive",
 ] as const satisfies readonly Capability[];
 
 export const PROVIDERS: readonly ProviderDefinition[] = [
