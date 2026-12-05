@@ -80,7 +80,7 @@ export function parseImapCursor(value: string | undefined): number | undefined {
   if (value === undefined) return undefined;
   if (!/^[1-9][0-9]{0,15}$/.test(value)) throw new Error("Invalid IMAP pagination cursor");
   const uid = Number(value);
-  if (!Number.isSafeInteger(uid)) throw new Error("Invalid IMAP pagination cursor");
+  if (!Number.isSafeInteger(uid) || uid > 0xffff_ffff) throw new Error("Invalid IMAP pagination cursor");
   return uid;
 }
 function parseMessageId(value: string): { folder: string; uid: number } {
