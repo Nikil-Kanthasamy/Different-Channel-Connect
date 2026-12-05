@@ -6,7 +6,7 @@ A multi-account communications workspace for agent-scoped messaging and email ch
 - WhatsApp and Instagram use native Meta APIs; Telegram uses the native Telegram Bot API connector. LinkedIn supports native member-profile connection and text publishing with the open `w_member_social` permission. LinkedIn inbox messaging is not available through the public API and existing Unipile-linked LinkedIn accounts remain on the transitional adapter.
 - Gmail — Google OAuth and Gmail API.
 - Outlook / Microsoft 365 — Microsoft OAuth and Microsoft Graph.
-- Other email providers — IMAP mailboxes through Unipile Hosted Auth and its email API.
+- Other email providers — direct native IMAP/SMTP using encrypted mailbox credentials, or transitional Unipile Hosted Auth for legacy accounts.
 
 The capacity policy supports a minimum baseline of four connected accounts per provider per agent. The configured maximum is adjustable.
 
@@ -92,6 +92,19 @@ The Instagram connector uses Meta's Instagram API with Instagram Login, so a Fac
 6. A customer must initiate the conversation before the app can reply. The current adapter enforces the standard 24-hour reply window. Media, reactions, token refresh, OAuth redirect onboarding, and full production app-review validation are not implemented yet.
 
 The Instagram Login API uses `graph.instagram.com` and the `instagram_business_*` permission family. Meta documents this as a separate Instagram API path from the older Facebook Login / Messenger Platform integration. Existing legacy Unipile-connected Instagram accounts continue to use the legacy adapter until reconnected through the native token form.
+
+## Native IMAP/SMTP mailboxes
+
+The API can connect directly to an IMAP mailbox and SMTP submission server without Unipile:
+
+- `POST /api/v1/agents/:agentId/providers/imap_smtp/connect-native`
+- Body includes `emailAddress`, optional `displayName`, and `imap` / `smtp` objects with `host`, `port`, `secure`, `username`, and `password`.
+- Supported secure configurations are IMAP TLS on port 993 or IMAP STARTTLS on port 143, and SMTP TLS on port 465 or SMTP STARTTLS on port 587.
+- The API resolves both hostnames and rejects private/reserved address ranges, verifies both connections, and encrypts credentials in the existing AES-256-GCM `secretCipher` field. The API never returns the password.
+- Set `TOKEN_ENCRYPTION_KEY` to a base64-encoded 32-byte key and optionally `TOKEN_ENCRYPTION_KEY_ID`. Native mail connections require no Unipile account or API token.
+- Native accounts use the direct IMAP/SMTP adapter; legacy IMAP accounts created through Unipile Hosted Auth remain on the Unipile adapter.
+
+The native adapter supports folder listing, recent message/thread reads, SMTP sending, IMAP read-state updates, archive moves, and attachment downloads. It caps parsed raw messages at 5 MiB during inbox reads, caps attachment retrieval at 10 MiB, and does not yet provide durable background mailbox synchronization, provider push notifications, or full reply-all/forwarded-attachment fidelity. Use a mail provider with TLS/STARTTLS enabled; do not disable certificate verification.
 
 ## Native LinkedIn member publishing (OAuth)
 
