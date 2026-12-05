@@ -178,11 +178,26 @@ export class MicrosoftGraphAdapter implements EmailProviderAdapter {
       const detail = await response.text();
       throw new Error("Microsoft Graph " + response.status + ": " + detail.slice(0, 500));
     }
-    const bytes = Buffer.from(await response.arrayBuffer());
-    if (bytes.byteLength > 10 * 1024 * 1024) {
-      throw new Error("Outlook attachment exceeds the 10 MiB retrieval limit");
+    if (!response.body) throw new Error("Microsoft Graph returned an empty attachment response");
+    const reader = response.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let byteSize = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        byteSize += value.byteLength;
+        if (byteSize > 10 * 1024 * 1024) {
+          await reader.cancel();
+          throw new Error("Outlook attachment exceeds the 10 MiB retrieval limit");
+        }
+        chunks.push(value);
+      }
+    } finally {
+      reader.releaseLock();
     }
-    return { contentBase64: bytes.toString("base64"), byteSize: bytes.byteLength };
+    const bytes = Buffer.concat(chunks.map((chunk) => Buffer.from(chunk)));
+    return { contentBase64: bytes.toString("base64"), byteSize };
   }
 
   async sendEmail(input: EmailComposeInput) {
