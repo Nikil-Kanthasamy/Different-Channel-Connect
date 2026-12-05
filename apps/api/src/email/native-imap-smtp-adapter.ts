@@ -119,15 +119,18 @@ export class NativeImapSmtpAdapter implements EmailProviderAdapter {
     }
   }
 
-  private async readMessages(client: ImapFlow, folder: string, limit: number, beforeUid?: number) {
+  private async readMessages(client: ImapFlow, folder: string, limit: number, beforeUid?: number, afterUid?: number) {
     const lock = await client.getMailboxLock(folder);
     try {
       const uids = await client.search({ all: true }, { uid: true });
       if (!uids || !uids.length) return { items: [], nextCursor: undefined as string | undefined };
-      const eligible = beforeUid === undefined ? uids : uids.filter((uid) => uid < beforeUid);
-      const selected = eligible.slice(-Math.min(Math.max(limit, 1), 50));
+      const eligible = afterUid !== undefined
+        ? uids.filter((uid) => uid > afterUid)
+        : beforeUid === undefined ? uids : uids.filter((uid) => uid < beforeUid);
+      const pageLimit = Math.min(Math.max(limit, 1), 50);
+      const selected = afterUid !== undefined ? eligible.slice(0, pageLimit) : eligible.slice(-pageLimit);
       const nextCursor = eligible.length > selected.length && selected.length
-        ? String(Math.min(...selected))
+        ? String(afterUid !== undefined ? Math.max(...selected) : Math.min(...selected))
         : undefined;
       const metadata = await client.fetchAll(selected, {
         uid: true, envelope: true, flags: true, internalDate: true, size: true,
@@ -168,6 +171,56 @@ export class NativeImapSmtpAdapter implements EmailProviderAdapter {
           unreadCount: folder.status?.unseen,
           totalCount: folder.status?.messages,
         }));
+    });
+  }
+
+  async getFolderUidCheckpoint(input: { account: ConnectedAccount; folderId: string }): Promise<string> {
+    return this.withImap(input.account, async (client) => {
+      const lock = await client.getMailboxLock(input.folderId);
+      try {
+        const uids = await client.search({ all: true }, { uid: true });
+        return String(uids?.length ? Math.max(...uids) : 0);
+      } finally {
+        lock.release();
+      }
+    });
+  }
+
+  async syncFolderSinceUid(input: { account: ConnectedAccount; folderId: string; afterUid: string; limit: number }): Promise<{
+    items: NormalizedMessage[];
+    nextCursor?: string;
+  }> {
+    if (!/^(?:0|[1-9][0-9]{0,9})$/.test(input.afterUid)) throw new Error("Invalid IMAP UID checkpoint");
+    const afterUid = Number(input.afterUid);
+    if (!Number.isSafeInteger(afterUid) || afterUid > 0xffff_ffff) throw new Error("Invalid IMAP UID checkpoint");
+    return this.withImap(input.account, async (client) => {
+      const page = await this.readMessages(client, input.folderId, input.limit, undefined, afterUid);
+      const owner = input.account.address?.toLowerCase();
+      const items: NormalizedMessage[] = page.items.map((item) => {
+        const email = item.parsed;
+        const sender = mailboxAddress(email.from && "address" in email.from ? email.from : undefined);
+        const outbound = Boolean(owner && sender?.address.toLowerCase() === owner);
+        const date = email.date ? new Date(email.date) : item.date;
+        return {
+          externalMessageId: input.folderId + "::" + item.uid,
+          externalThreadId: input.folderId + "::" + threadKey(email, item.uid),
+          direction: outbound ? "OUTBOUND" as const : "INBOUND" as const,
+          sender: sender ? { externalId: sender.address, address: sender.address, displayName: sender.name } : undefined,
+          subject: email.subject,
+          textBody: email.text,
+          htmlBody: email.html,
+          sentAt: outbound ? date : undefined,
+          receivedAt: outbound ? undefined : date,
+          attachments: email.attachments.map((attachment, index) => ({
+            fileName: attachment.filename || "attachment",
+            mimeType: safeMimeType(attachment.mimeType),
+            byteSize: typeof attachment.content === "string" ? Buffer.from(attachment.content, "base64").byteLength : 0,
+            providerFileId: String(index),
+          })),
+          metadata: { unread: !item.flags.has("\\Seen"), messageId: email.messageId },
+        };
+      });
+      return { items, nextCursor: page.nextCursor };
     });
   }
 
