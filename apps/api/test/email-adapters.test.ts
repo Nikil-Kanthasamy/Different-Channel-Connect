@@ -80,6 +80,35 @@ describe("GmailAdapter", () => {
     }]);
   });
 
+  it("downloads Gmail attachment bytes by provider attachment ID", async () => {
+    const expected = Buffer.from("sample attachment");
+    const adapter = new GmailAdapter(async () => "test-token", async (input) => {
+      assert.match(String(input), /\/messages\/message-1\/attachments\/attachment-1$/);
+      return new Response(JSON.stringify({
+        data: expected.toString("base64url"),
+        size: expected.byteLength,
+      }), { status: 200 });
+    });
+    const result = await adapter.getAttachment({
+      account,
+      messageId: "message-1",
+      attachmentId: "attachment-1",
+    });
+    assert.equal(Buffer.from(result.contentBase64, "base64").toString(), "sample attachment");
+    assert.equal(result.byteSize, expected.byteLength);
+  });
+
+  it("rejects Gmail attachment downloads above 10 MiB", async () => {
+    const adapter = new GmailAdapter(async () => "test-token", async () => new Response(JSON.stringify({
+      data: Buffer.alloc(10 * 1024 * 1024 + 1).toString("base64url"),
+      size: 10 * 1024 * 1024 + 1,
+    }), { status: 200 }));
+    await assert.rejects(
+      adapter.getAttachment({ account, messageId: "message-1", attachmentId: "large-file" }),
+      /10 MiB retrieval limit/,
+    );
+  });
+
   it("sends a Gmail message using the messages send endpoint", async () => {
     let requestBody = "";
     const adapter = new GmailAdapter(async () => "test-token", async (input, init) => {
