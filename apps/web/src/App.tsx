@@ -50,6 +50,8 @@ export default function App() {
   const [loadingMoreThreads, setLoadingMoreThreads] = useState(false);
   const [threadId, setThreadId] = useState("");
   const [messages, setMessages] = useState<Message[]>([]);
+  const [messageCursor, setMessageCursor] = useState<string | undefined>();
+  const [loadingOlderMessages, setLoadingOlderMessages] = useState(false);
   const [to, setTo] = useState("");
   const [subject, setSubject] = useState("");
   const [body, setBody] = useState("");
@@ -150,14 +152,42 @@ export default function App() {
     if (!token || !agentId || !accountId || !threadId) { setMessages([]); return; }
     let live = true;
     const isSocial = ["WHATSAPP", "INSTAGRAM", "LINKEDIN", "TELEGRAM"].includes(accounts.find((a) => a.id === accountId)?.provider ?? "");
+    setMessageCursor(undefined);
     const messagePath = isSocial
-      ? "/api/v1/agents/" + agentId + "/channels/" + accountId + "/conversations/" + encodeURIComponent(threadId) + "/messages"
-      : "/api/v1/agents/" + agentId + "/email/accounts/" + accountId + "/threads/" + encodeURIComponent(threadId) + "/messages";
-    api<{ items: Message[] }>(messagePath, token)
-      .then((r) => live && setMessages(r.items))
+      ? "/api/v1/agents/" + agentId + "/channels/" + accountId + "/conversations/" + encodeURIComponent(threadId) + "/messages?limit=50"
+      : "/api/v1/agents/" + agentId + "/email/accounts/" + accountId + "/threads/" + encodeURIComponent(threadId) + "/messages?limit=50";
+    api<{ items: Message[]; nextCursor?: string }>(messagePath, token)
+      .then((r) => { if (live) { setMessages(r.items); setMessageCursor(r.nextCursor); } })
       .catch((e: unknown) => live && setError(e instanceof Error ? e.message : "Could not read messages"));
     return () => { live = false; };
   }, [token, agentId, accountId, threadId]);
+
+  async function loadOlderMessages() {
+    if (!token || !agentId || !accountId || !threadId || !messageCursor || loadingOlderMessages) return;
+    setLoadingOlderMessages(true);
+    setError("");
+    const isSocial = ["WHATSAPP", "INSTAGRAM", "LINKEDIN", "TELEGRAM"].includes(
+      accounts.find((account) => account.id === accountId)?.provider ?? "",
+    );
+    const path = isSocial
+      ? "/api/v1/agents/" + agentId + "/channels/" + accountId + "/conversations/" + encodeURIComponent(threadId) + "/messages"
+      : "/api/v1/agents/" + agentId + "/email/accounts/" + accountId + "/threads/" + encodeURIComponent(threadId) + "/messages";
+    try {
+      const page = await api<{ items: Message[]; nextCursor?: string }>(
+        path + "?limit=50&cursor=" + encodeURIComponent(messageCursor),
+        token,
+      );
+      setMessages((current) => {
+        const known = new Set(current.map((message) => message.externalMessageId));
+        return [...page.items.filter((message) => !known.has(message.externalMessageId)), ...current];
+      });
+      setMessageCursor(page.nextCursor);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not load older messages");
+    } finally {
+      setLoadingOlderMessages(false);
+    }
+  }
 
   async function loadMoreThreads() {
     if (!token || !agentId || !accountId || !threadCursor || loadingMoreThreads) return;
@@ -372,6 +402,7 @@ export default function App() {
         <div className="inbox-layout">
           <div className="thread-list">{threads.map((t) => <button key={t.externalThreadId} className={"thread-item " + (threadId === t.externalThreadId ? "active" : "")} onClick={() => setThreadId(t.externalThreadId)}><strong>{t.subject || "(No subject)"}</strong><span>{t.participants?.map((p) => p.name || p.displayName || p.address || p.externalId).join(", ")}</span>{t.lastMessageAt && <small>{new Date(t.lastMessageAt).toLocaleString()}</small>}</button>)}{!threads.length && <p className="muted">No conversations in this mailbox.</p>}{threadCursor && <button type="button" className="secondary-button" disabled={loadingMoreThreads} onClick={loadMoreThreads}>{loadingMoreThreads ? "Loading…" : "Load older conversations"}</button>}</div>
           <div className="message-view">
+            {messageCursor && <button type="button" className="secondary-button" disabled={loadingOlderMessages} onClick={loadOlderMessages}>{loadingOlderMessages ? "Loading…" : "Load older messages"}</button>}
             {messages.map((m) => <article key={m.externalMessageId} className={"message-card " + m.direction.toLowerCase()}><div className="message-meta"><strong>{m.sender?.displayName || m.sender?.address || m.sender?.externalId || m.direction}</strong><span>{m.sentAt ? new Date(m.sentAt).toLocaleString() : ""}</span></div>{m.subject && <h4>{m.subject}</h4>}<p>{m.textBody || m.htmlBody?.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim() || (m.attachments?.length ? "" : "(No text body)")}</p>{m.attachments?.map((attachment, index) => <AttachmentPreview
               key={m.externalMessageId + "-" + index}
               attachment={attachment}
