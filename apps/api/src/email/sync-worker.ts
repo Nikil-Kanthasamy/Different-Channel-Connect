@@ -215,6 +215,7 @@ export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWor
     if (allFoldersComplete) {
       await prisma.channelAccount.update({ where: { id: account.id }, data: { lastSyncAt: new Date() } });
     }
+    retryState.delete(account.id);
   }
 
   async function tick() {
