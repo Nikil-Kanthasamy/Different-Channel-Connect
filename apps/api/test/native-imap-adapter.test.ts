@@ -46,4 +46,18 @@ describe("native IMAP MIME parsing", () => {
     assert.throws(() => extractNativeAttachment(parsed, "1"), /IMAP attachment was not found/);
     assert.throws(() => extractNativeAttachment(parsed, "0"), /10 MiB retrieval limit/);
   });
+
+  it("formats forwarded messages with real line breaks instead of literal escape sequences", () => {
+    const forwarded = formatForwardedText("Adding context", "sender@example.test", "Original subject", "Original body");
+    assert.equal(forwarded, [
+      "Adding context",
+      "",
+      "---------- Forwarded message ----------",
+      "From: sender@example.test",
+      "Subject: Original subject",
+      "",
+      "Original body",
+    ].join("\\n"));
+    assert.equal(forwarded.includes("\\\\n"), false);
+  });
 });
