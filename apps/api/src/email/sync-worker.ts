@@ -229,6 +229,7 @@ export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWor
   const pageSize = Math.min(Math.max(options.pageSize ?? 25, 1), 100);
   let stopped = false;
   let running = false;
+  let resolveIdle: (() => void) | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const retryState = new Map<string, { attempts: number; retryAt: number }>();
 
@@ -638,13 +639,19 @@ export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWor
       console.error("Email background sync cycle failed", error);
     } finally {
       running = false;
-      if (!stopped) timer = setTimeout(() => void tick(), intervalMs);
+      resolveIdle?.();
+      resolveIdle = undefined;
+      if (!stopped) {
+        timer = setTimeout(() => void tick(), intervalMs);
+        timer.unref?.();
+      }
     }
   }
 
   void tick();
-  return () => {
+  return async () => {
     stopped = true;
     if (timer) clearTimeout(timer);
+    if (running) await new Promise<void>((resolve) => { resolveIdle = resolve; });
   };
 }
