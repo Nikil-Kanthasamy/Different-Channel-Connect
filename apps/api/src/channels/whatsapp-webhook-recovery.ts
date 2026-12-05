@@ -1,4 +1,5 @@
 import { Prisma, PrismaClient, Provider } from "@prisma/client";
+import { runWithRedisLease, type RedisLeaseClient } from "../email/distributed-lease.js";
 import { decodeEncryptionKey, decryptSecret } from "../security/token-crypto.js";
 import { downloadWhatsAppAttachment, removeWhatsAppAttachment, type WhatsAppMediaDescriptor } from "./whatsapp-media.js";
 
@@ -7,6 +8,7 @@ type RecoveryOptions = {
   minimumAgeMs?: number;
   pollIntervalMs?: number;
   now?: () => Date;
+  leaseClient?: RedisLeaseClient;
 };
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
@@ -174,8 +176,15 @@ export function startWhatsAppWebhookRecoveryWorker(
   const poll = async () => {
     if (stopped) return;
     try {
-      const result = await recoverUnprocessedWhatsAppWebhooks(prisma, options);
-      if (result.examined > 0) console.info("WhatsApp webhook recovery batch", result);
+      const recover = async () => {
+        const result = await recoverUnprocessedWhatsAppWebhooks(prisma, options);
+        if (result.examined > 0) console.info("WhatsApp webhook recovery batch", result);
+      };
+      if (options.leaseClient) {
+        await runWithRedisLease(options.leaseClient, "webhook-recovery:whatsapp", recover);
+      } else {
+        await recover();
+      }
     } catch (error) {
       console.error("WhatsApp webhook recovery worker failed", error);
     } finally {
