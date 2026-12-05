@@ -30,7 +30,7 @@ function safeHeaderValue(value: string | undefined): string | undefined {
   return value?.replace(/[\r\n\0]/g, " ").slice(0, 998);
 }
 function safeAttachmentName(value: string): string {
-  return value.replace(/[\r\n\0/\\]/g, "_").slice(0, 255) || "attachment";
+  return value.replace(/[\r\n\0\/\\]/g, "_").slice(0, 255) || "attachment";
 }
 function safeMimeType(value: string | undefined): string {
   return value && /^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/i.test(value)
