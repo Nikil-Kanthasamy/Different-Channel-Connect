@@ -87,8 +87,8 @@ function parseMessageId(value: string): { folder: string; uid: number } {
   const split = value.indexOf("::");
   const folder = split < 0 ? "INBOX" : value.slice(0, split);
   const rawUid = split < 0 ? value : value.slice(split + 2);
-  const uid = Number(rawUid);
-  if (!Number.isSafeInteger(uid) || uid < 1) throw new Error("Invalid IMAP message reference");
+  const uid = parseImapCursor(rawUid);
+  if (uid === undefined) throw new Error("Invalid IMAP message reference");
   return { folder, uid };
 }
 
