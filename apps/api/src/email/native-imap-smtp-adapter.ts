@@ -12,6 +12,14 @@ export interface NativeImapSmtpCredentials {
 }
 
 type ParsedEmail = Awaited<ReturnType<typeof PostalMime.parse>>;
+export async function parseNativeEmailSource(source: Uint8Array): Promise<ParsedEmail> {
+  return PostalMime.parse(source, {
+    attachmentEncoding: "base64",
+    maxNestingDepth: 64,
+    maxPartCount: 2000,
+    maxHeadersSize: 512 * 1024,
+  });
+}
 function mailboxAddress(value: { address?: string; name?: string } | undefined): EmailAddress | undefined {
   return value?.address ? { address: value.address, name: value.name || undefined } : undefined;
 }
@@ -95,12 +103,7 @@ export class NativeImapSmtpAdapter implements EmailProviderAdapter {
         const full = await client.fetchOne(item.uid, { uid: true, source: true }, { uid: true });
         if (!full || typeof full !== "object") continue;
         if (!full.source) continue;
-        const parsed = await PostalMime.parse(full.source, {
-          attachmentEncoding: "base64",
-          maxNestingDepth: 64,
-          maxPartCount: 2000,
-          maxHeadersSize: 512 * 1024,
-        });
+        const parsed = await parseNativeEmailSource(full.source);
         output.push({
           uid: item.uid,
           parsed,
@@ -219,12 +222,7 @@ export class NativeImapSmtpAdapter implements EmailProviderAdapter {
         const full = await client.fetchOne(uid, { source: true }, { uid: true });
         if (!full || typeof full !== "object") throw new Error("IMAP message was not found");
         if (!full.source) throw new Error("IMAP message source is unavailable");
-        return PostalMime.parse(full.source, {
-          attachmentEncoding: "base64",
-          maxNestingDepth: 64,
-          maxPartCount: 2000,
-          maxHeadersSize: 512 * 1024,
-        });
+        return parseNativeEmailSource(full.source);
       } finally {
         lock.release();
       }
