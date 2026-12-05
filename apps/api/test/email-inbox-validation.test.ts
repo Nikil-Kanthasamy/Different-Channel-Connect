@@ -60,7 +60,7 @@ describe("email send attachment validation", () => {
     const response = await postSend({
       ...baseMessage,
       attachments: [{
-        fileName: "invoice\\r\\nBcc: attacker@example.test.pdf",
+        fileName: "invoice\r\nBcc: attacker@example.test.pdf",
         mimeType: "application/pdf",
         contentBase64: Buffer.from("file").toString("base64"),
       }],
