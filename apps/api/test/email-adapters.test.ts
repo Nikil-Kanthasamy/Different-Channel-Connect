@@ -313,7 +313,55 @@ describe("GmailAdapter", () => {
   });
 });
 
-describe("MicrosoftGraphAdapter", () => {
+describe("MicrosoftGraphAdapter", () => {  it("reads one page of Outlook folder delta changes and returns opaque continuation tokens", async () => {
+    const requested: string[] = [];
+    const adapter = new MicrosoftGraphAdapter(async () => "test-token", async (input) => {
+      requested.push(String(input));
+      return new Response(JSON.stringify({
+        value: [
+          { id: "m-new", conversationId: "c-1", subject: "New message" },
+          { id: "m-deleted", conversationId: "", "@removed": { reason: "deleted" } },
+        ],
+        "@odata.nextLink": "https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages/delta?$skiptoken=opaque",
+      }), { status: 200 });
+    });
+    const result = await adapter.syncFolderDelta({
+      account: { ...account, provider: "outlook", address: "owner@example.com" },
+      folderId: "inbox",
+      pageSize: 25,
+    });
+    assert.match(requested[0]!, /mailFolders\/inbox\/messages\/delta\?/);
+    assert.equal(result.items[0]?.externalMessageId, "m-new");
+    assert.deepEqual(result.deletedMessageIds, ["m-deleted"]);
+    assert.equal(result.nextCursor, "https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages/delta?$skiptoken=opaque");
+    assert.equal(result.deltaCursor, undefined);
+  });
+
+  it("accepts a completed Outlook delta link and rejects a non-delta cursor", async () => {
+    let requested = "";
+    const adapter = new MicrosoftGraphAdapter(async () => "test-token", async (input) => {
+      requested = String(input);
+      return new Response(JSON.stringify({
+        value: [],
+        "@odata.deltaLink": "https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages/delta?$deltatoken=opaque",
+      }), { status: 200 });
+    });
+    const cursor = "https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages/delta?$deltatoken=prior";
+    const result = await adapter.syncFolderDelta({
+      account: { ...account, provider: "outlook" },
+      folderId: "inbox",
+      cursor,
+    });
+    assert.equal(requested, cursor);
+    assert.equal(result.deltaCursor, "https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages/delta?$deltatoken=opaque");
+    await assert.rejects(adapter.syncFolderDelta({
+      account: { ...account, provider: "outlook" },
+      folderId: "inbox",
+      cursor: "https://graph.microsoft.com/v1.0/me/messages?$skip=10",
+    }), /Invalid Microsoft Graph delta cursor/);
+  });
+
+
   it("follows only Microsoft Graph pagination URLs for Outlook threads", async () => {
     let requested = "";
     const adapter = new MicrosoftGraphAdapter(async () => "test-token", async (input) => {
