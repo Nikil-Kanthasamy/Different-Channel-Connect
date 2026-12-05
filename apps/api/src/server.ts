@@ -32,7 +32,7 @@ import { createSenderRuleRouter } from "./channels/sender-rule-routes.js";
 import { handleUnipileWebhook } from "./channels/unipile-webhook.js";
 import { startUnipileWebhookRecoveryWorker } from "./channels/unipile-webhook-recovery.js";
 import { createSessionToken, hashPassword, sessionAuth, verifyPasswordOrDummy } from "./security/auth.js";
-import { createAuthRateLimit, createRedisAuthRateLimit } from "./security/rate-limit.js";
+import { createApiRateLimit, createAuthRateLimit, createRedisApiRateLimit, createRedisAuthRateLimit } from "./security/rate-limit.js";
 
 const app = express();
 const prisma = new PrismaClient();
@@ -181,6 +181,9 @@ app.post("/api/v1/auth/login", authRateLimit, async (request, response) => {
     response.status(503).json({ error: "Authentication service unavailable" });
   }
 });
+
+const apiRateLimit = redis ? createRedisApiRateLimit(redis) : createApiRateLimit();
+app.use("/api/v1", apiRateLimit);
 
 const requireAuth = sessionAuth(prisma);
 app.use("/api/v1", createWhatsAppUploadRouter(prisma, requireAuth));
