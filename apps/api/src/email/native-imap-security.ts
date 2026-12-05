@@ -1,12 +1,12 @@
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
 
-function isPrivateAddress(address: string): boolean {
+export function isPrivateMailAddress(address: string): boolean {
   if (address.includes(":")) {
     const value = address.toLowerCase();
     if (value.startsWith("::ffff:")) {
       const mapped = value.slice("::ffff:".length);
-      if (mapped.includes(".")) return isPrivateAddress(mapped);
+      if (mapped.includes(".")) return isPrivateMailAddress(mapped);
       return true;
     }
     return value === "::1" || value === "::" || value.startsWith("fc") ||
@@ -30,7 +30,7 @@ export async function assertPublicMailHost(host: string): Promise<void> {
     throw new Error("Private mail server hostnames are not allowed");
   }
   const addresses = await lookup(host, { all: true, verbatim: true });
-  if (!addresses.length || addresses.some((item) => isPrivateAddress(item.address))) {
+  if (!addresses.length || addresses.some((item) => isPrivateMailAddress(item.address))) {
     throw new Error("Mail server host must resolve only to public IP addresses");
   }
 }
