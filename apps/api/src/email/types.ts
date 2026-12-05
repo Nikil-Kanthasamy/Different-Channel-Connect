@@ -61,4 +61,9 @@ export interface EmailProviderAdapter {
   forward(input: EmailComposeInput & { forwardedMessageId: string }): Promise<{ externalMessageId: string; threadId?: string }>;
   markRead(input: { account: ConnectedAccount; messageIds: string[]; read: boolean }): Promise<void>;
   archive(input: { account: ConnectedAccount; threadIds: string[] }): Promise<void>;
+  getAttachment?(input: {
+    account: ConnectedAccount;
+    messageId: string;
+    attachmentId: string;
+  }): Promise<{ contentBase64: string; byteSize: number }>;
 }
