@@ -18,7 +18,8 @@ type GmailMessage = {
   payload?: {
     headers?: GmailHeader[];
     mimeType?: string;
-    body?: { data?: string };
+    body?: { data?: string; attachmentId?: string; size?: number };
+    filename?: string;
     parts?: GmailMessage["payload"][];
   };
 };
@@ -52,6 +53,18 @@ function findBody(payload: GmailMessage["payload"], mime: string): string | unde
   }
   return undefined;
 }
+function collectAttachments(payload: GmailMessage["payload"]): NonNullable<ReturnType<typeof toNormalized>["attachments"]> {
+  if (!payload) return [];
+  const current = payload.filename && payload.body?.attachmentId
+    ? [{
+        fileName: payload.filename,
+        mimeType: payload.mimeType,
+        byteSize: payload.body.size,
+        providerFileId: payload.body.attachmentId,
+      }]
+    : [];
+  return [...current, ...(payload.parts ?? []).flatMap(collectAttachments)];
+}
 function toNormalized(message: GmailMessage, ownerAddress?: string) {
   const sender = parseAddressList(header(message, "From"))[0];
   const outbound = Boolean(ownerAddress && sender?.address.toLowerCase() === ownerAddress.toLowerCase());
@@ -64,6 +77,7 @@ function toNormalized(message: GmailMessage, ownerAddress?: string) {
     subject: header(message, "Subject"),
     textBody: findBody(message.payload, "text/plain") ?? message.snippet ?? "",
     htmlBody: findBody(message.payload, "text/html"),
+    attachments: collectAttachments(message.payload),
     sentAt: outbound ? timestamp : undefined,
     receivedAt: outbound ? undefined : timestamp,
     metadata: { labels: message.labelIds ?? [] },
