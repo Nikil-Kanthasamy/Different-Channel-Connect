@@ -12,10 +12,16 @@ describe("LinkedIn refresh-token publishing", () => {
       key: process.env.TOKEN_ENCRYPTION_KEY,
       keyId: process.env.TOKEN_ENCRYPTION_KEY_ID,
       version: process.env.LINKEDIN_API_VERSION,
+      clientId: process.env.LINKEDIN_CLIENT_ID,
+      clientSecret: process.env.LINKEDIN_CLIENT_SECRET,
+      redirectUri: process.env.LINKEDIN_REDIRECT_URI,
     };
     process.env.TOKEN_ENCRYPTION_KEY = Buffer.alloc(32, 11).toString("base64");
     process.env.TOKEN_ENCRYPTION_KEY_ID = "test-v1";
     process.env.LINKEDIN_API_VERSION = "202612";
+    process.env.LINKEDIN_CLIENT_ID = "test-client-id";
+    process.env.LINKEDIN_CLIENT_SECRET = "test-client-secret";
+    process.env.LINKEDIN_REDIRECT_URI = "https://app.example.test/oauth/linkedin/callback";
     const key = decodeEncryptionKey();
     const seal = (value: string) => new Uint8Array(Buffer.from(JSON.stringify(encryptSecret(value, key, "test-v1"))));
     const open = (cipher: Uint8Array) => decryptSecret(JSON.parse(Buffer.from(cipher).toString("utf8")), key);
@@ -95,6 +101,12 @@ describe("LinkedIn refresh-token publishing", () => {
       else process.env.TOKEN_ENCRYPTION_KEY_ID = previous.keyId;
       if (previous.version === undefined) delete process.env.LINKEDIN_API_VERSION;
       else process.env.LINKEDIN_API_VERSION = previous.version;
+      if (previous.clientId === undefined) delete process.env.LINKEDIN_CLIENT_ID;
+      else process.env.LINKEDIN_CLIENT_ID = previous.clientId;
+      if (previous.clientSecret === undefined) delete process.env.LINKEDIN_CLIENT_SECRET;
+      else process.env.LINKEDIN_CLIENT_SECRET = previous.clientSecret;
+      if (previous.redirectUri === undefined) delete process.env.LINKEDIN_REDIRECT_URI;
+      else process.env.LINKEDIN_REDIRECT_URI = previous.redirectUri;
     }
   });
 });
