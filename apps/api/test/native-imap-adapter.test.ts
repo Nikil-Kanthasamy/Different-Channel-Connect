@@ -25,7 +25,7 @@ describe("native IMAP MIME parsing", () => {
       "c2FtcGxlIGZpbGU=",
       "--dcc-boundary--",
       "",
-    ].join("\\r\\n");
+    ].join("\r\n");
     const parsed = await parseNativeEmailSource(Buffer.from(raw, "utf8"));
     assert.equal(parsed.subject, "Native mailbox test");
     assert.equal(parsed.text?.trim(), "Hello from IMAP.");
