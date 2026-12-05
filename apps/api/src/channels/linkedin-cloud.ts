@@ -71,6 +71,34 @@ export async function exchangeLinkedInCode(input: {
   return data;
 }
 
+export async function refreshLinkedInToken(input: {
+  refreshToken: string;
+  env?: NodeJS.ProcessEnv;
+  fetcher?: typeof fetch;
+}): Promise<LinkedInTokenResponse> {
+  const config = getLinkedInOAuthConfig(input.env);
+  if (!config) throw new Error("LinkedIn OAuth is not configured");
+  if (!input.refreshToken.trim()) throw new Error("LinkedIn refresh token is required");
+  const response = await (input.fetcher ?? fetch)("https://www.linkedin.com/oauth/v2/accessToken", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      grant_type: "refresh_token",
+      refresh_token: input.refreshToken,
+      client_id: config.clientId,
+      client_secret: config.clientSecret,
+    }),
+    redirect: "error",
+    signal: AbortSignal.timeout(15_000),
+  });
+  const data = await response.json() as LinkedInTokenResponse & { error?: string; error_description?: string };
+  if (!response.ok) {
+    throw new Error("LinkedIn token refresh failed: " + (data.error_description ?? data.error ?? response.status));
+  }
+  if (!data.access_token) throw new Error("LinkedIn did not return a refreshed access token");
+  return data;
+}
+
 function apiVersion(value: string): string {
   if (!/^[0-9]{6}$/.test(value)) throw new Error("LINKEDIN_API_VERSION must use YYYYMM format");
   return value;
