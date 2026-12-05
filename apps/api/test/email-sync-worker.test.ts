@@ -12,6 +12,11 @@ describe("email sync checkpoint parsing", () => {
     assert.deepEqual(parseEmailSyncProgress(JSON.stringify({ cursor: "legacy-cursor" })), { folders: {} });
   });
 
+  it("preserves Gmail history checkpoints and continuation tokens", () => {
+    const value = { folders: {}, gmailHistoryId: "123456", gmailPageToken: "opaque-page", gmailTargetHistoryId: "123999" };
+    assert.deepEqual(parseEmailSyncProgress(JSON.stringify(value)), value);
+  });
+
   it("preserves opaque per-folder provider cursors", () => {
     const value = {
       folders: {
