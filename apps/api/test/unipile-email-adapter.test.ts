@@ -142,10 +142,10 @@ describe("UnipileEmailAdapter", () => {
       idempotencyKey: "reply-all-1",
       inReplyTo: "original-2",
     });
-    assert.deepEqual(sentBody.to, [{ email: "sender@example.com", display_name: undefined }]);
+    assert.deepEqual(sentBody.to, [{ email: "sender@example.com" }]);
     assert.deepEqual(sentBody.cc, [
-      { email: "other@example.com", display_name: undefined },
-      { email: "copy@example.com", display_name: undefined },
+      { email: "other@example.com" },
+      { email: "copy@example.com" },
     ]);
     assert.equal(sentBody.reply_to_provider_id, "<original-2@example.com>");
   });
