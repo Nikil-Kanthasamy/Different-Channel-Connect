@@ -1,6 +1,7 @@
 import express, { Router } from "express";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { Prisma, PrismaClient, Provider } from "@prisma/client";
+import { runWithRedisLease, type RedisLeaseClient } from "../email/distributed-lease.js";
 import { decodeEncryptionKey, decryptSecret } from "../security/token-crypto.js";
 import { downloadTelegramAttachment, extractTelegramFile, removeTelegramAttachment, type TelegramMessage } from "./telegram-media.js";
 
@@ -205,7 +206,7 @@ export function createTelegramWebhookRouter(prisma: PrismaClient): Router {
   return router;
 }
 
-type RecoveryOptions = { batchSize?: number; minimumAgeMs?: number; pollIntervalMs?: number };
+type RecoveryOptions = { batchSize?: number; minimumAgeMs?: number; pollIntervalMs?: number; leaseClient?: RedisLeaseClient };
 export async function recoverUnprocessedTelegramWebhooks(
   prisma: PrismaClient,
   options: RecoveryOptions = {},
@@ -246,8 +247,15 @@ export function startTelegramWebhookRecoveryWorker(
   const poll = async () => {
     if (stopped) return;
     try {
-      const result = await recoverUnprocessedTelegramWebhooks(prisma, options);
-      if (result.examined) console.info("Telegram webhook recovery batch", result);
+      const recover = async () => {
+        const result = await recoverUnprocessedTelegramWebhooks(prisma, options);
+        if (result.examined) console.info("Telegram webhook recovery batch", result);
+      };
+      if (options.leaseClient) {
+        await runWithRedisLease(options.leaseClient, "webhook-recovery:telegram", recover);
+      } else {
+        await recover();
+      }
     } catch (error) {
       console.error("Telegram webhook recovery worker failed", error);
     } finally {
