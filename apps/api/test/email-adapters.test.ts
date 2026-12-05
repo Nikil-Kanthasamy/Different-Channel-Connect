@@ -272,4 +272,31 @@ describe("MicrosoftGraphAdapter", () => {
     assert.equal(result.externalMessageId, "accepted-send-2");
     assert.equal(JSON.parse(requestBody).message.subject, "Hello");
   });
+  it("includes file attachments in Microsoft Graph sendMail payloads", async () => {
+    let requestBody = "";
+    const adapter = new MicrosoftGraphAdapter(async () => "test-token", async (_input, init) => {
+      requestBody = String(init?.body ?? "");
+      return new Response(null, { status: 202 });
+    });
+    await adapter.sendEmail({
+      account: { ...account, provider: "outlook" },
+      to: [{ address: "person@example.com" }],
+      subject: "Report",
+      textBody: "See attached",
+      attachments: [{
+        fileName: "report.pdf",
+        mimeType: "application/pdf",
+        contentBase64: Buffer.from("PDF bytes").toString("base64"),
+      }],
+      idempotencyKey: "send-attachment-2",
+    });
+    const message = JSON.parse(requestBody).message;
+    assert.deepEqual(message.attachments, [{
+      "@odata.type": "#microsoft.graph.fileAttachment",
+      name: "report.pdf",
+      contentType: "application/pdf",
+      contentBytes: Buffer.from("PDF bytes").toString("base64"),
+    }]);
+  });
+
 });
