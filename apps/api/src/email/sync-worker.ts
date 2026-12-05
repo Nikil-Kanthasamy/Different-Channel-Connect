@@ -274,6 +274,7 @@ export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWor
           addedMessageIds: string[]; changedMessageIds: string[]; deletedMessageIds: string[]; nextPageToken?: string; historyId?: string;
         }>;
         getMessageById(input: { account: ConnectedAccount; messageId: string }): Promise<import("../channels/adapter.js").NormalizedMessage>;
+        getCurrentHistoryId(account: ConnectedAccount): Promise<string>;
       };
       try {
         const page = await gmailAdapter.syncHistory({
