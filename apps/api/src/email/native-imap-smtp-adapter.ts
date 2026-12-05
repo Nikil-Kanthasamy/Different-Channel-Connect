@@ -71,7 +71,7 @@ export class NativeImapSmtpAdapter implements EmailProviderAdapter {
       for (const item of metadata) {
         if (item.size && item.size > 5 * 1024 * 1024) continue;
         const full = await client.fetchOne(item.uid, { uid: true, source: true }, { uid: true });
-        if (full === false || full === undefined) continue;
+        if (!full || typeof full !== "object") continue;
         if (!full.source) continue;
         const parsed = await PostalMime.parse(full.source, {
           attachmentEncoding: "base64",
@@ -192,7 +192,7 @@ export class NativeImapSmtpAdapter implements EmailProviderAdapter {
       const lock = await client.getMailboxLock(folder);
       try {
         const full = await client.fetchOne(uid, { source: true }, { uid: true });
-        if (full === false || full === undefined) throw new Error("IMAP message was not found");
+        if (!full || typeof full !== "object") throw new Error("IMAP message was not found");
         if (!full.source) throw new Error("IMAP message source is unavailable");
         if (full.source.byteLength > 15 * 1024 * 1024) throw new Error("IMAP message exceeds the 15 MiB parsing limit");
         const parsed = await PostalMime.parse(full.source, { attachmentEncoding: "base64", maxNestingDepth: 64, maxPartCount: 2000 });
@@ -254,7 +254,8 @@ export class NativeImapSmtpAdapter implements EmailProviderAdapter {
       const lock = await client.getMailboxLock(folder);
       try {
         const message = await client.fetchOne(uid, { source: true }, { uid: true });
-        if (!message?.source) throw new Error("Forwarded message was not found");
+        if (!message || typeof message !== "object") throw new Error("Forwarded message was not found");
+        if (!message.source) throw new Error("Forwarded message source is unavailable");
         return PostalMime.parse(message.source, { maxNestingDepth: 64, maxPartCount: 2000 });
       } finally {
         lock.release();
