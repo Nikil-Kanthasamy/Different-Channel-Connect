@@ -83,6 +83,27 @@ export function parseImapCursor(value: string | undefined): number | undefined {
   if (!Number.isSafeInteger(uid) || uid > 0xffff_ffff) throw new Error("Invalid IMAP pagination cursor");
   return uid;
 }
+export function selectImapUidPage(
+  uids: number[] | false,
+  limit: number,
+  beforeUid?: number,
+  afterUid?: number,
+): { selected: number[]; nextCursor?: string; highestUid?: string } {
+  const available = Array.isArray(uids) ? uids : [];
+  const eligible = afterUid !== undefined
+    ? available.filter((uid) => uid > afterUid)
+    : beforeUid === undefined ? available : available.filter((uid) => uid < beforeUid);
+  const pageLimit = Math.min(Math.max(limit, 1), 50);
+  const selected = afterUid !== undefined ? eligible.slice(0, pageLimit) : eligible.slice(-pageLimit);
+  return {
+    selected,
+    nextCursor: eligible.length > selected.length && selected.length
+      ? String(afterUid !== undefined ? Math.max(...selected) : Math.min(...selected))
+      : undefined,
+    highestUid: uidPage.highestUid,
+  };
+}
+
 function parseMessageId(value: string): { folder: string; uid: number } {
   const split = value.indexOf("::");
   const folder = split < 0 ? "INBOX" : value.slice(0, split);
@@ -124,14 +145,9 @@ export class NativeImapSmtpAdapter implements EmailProviderAdapter {
     try {
       const uids = await client.search({ all: true }, { uid: true });
       if (!uids || !uids.length) return { items: [], nextCursor: undefined as string | undefined, highestUid: undefined as string | undefined };
-      const eligible = afterUid !== undefined
-        ? uids.filter((uid) => uid > afterUid)
-        : beforeUid === undefined ? uids : uids.filter((uid) => uid < beforeUid);
-      const pageLimit = Math.min(Math.max(limit, 1), 50);
-      const selected = afterUid !== undefined ? eligible.slice(0, pageLimit) : eligible.slice(-pageLimit);
-      const nextCursor = eligible.length > selected.length && selected.length
-        ? String(afterUid !== undefined ? Math.max(...selected) : Math.min(...selected))
-        : undefined;
+      const uidPage = selectImapUidPage(uids, limit, beforeUid, afterUid);
+      const selected = uidPage.selected;
+      const nextCursor = uidPage.nextCursor;
       const metadata = await client.fetchAll(selected, {
         uid: true, envelope: true, flags: true, internalDate: true, size: true,
       }, { uid: true });
