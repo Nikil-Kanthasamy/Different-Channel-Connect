@@ -472,6 +472,28 @@ describe("MicrosoftGraphAdapter", () => {  it("reads one page of Outlook folder 
     assert.equal(calls, 0);
   });
 
+  it("orders Outlook thread messages newest first for older-message pagination", async () => {
+    let requested = "";
+    const adapter = new MicrosoftGraphAdapter(async () => "test-token", async (input) => {
+      requested = String(input);
+      return new Response(JSON.stringify({
+        value: [
+          { id: "newer", conversationId: "conversation-1", receivedDateTime: "2026-12-04T10:00:00Z" },
+          { id: "older", conversationId: "conversation-1", receivedDateTime: "2026-12-03T10:00:00Z" },
+        ],
+        "@odata.nextLink": "https://graph.microsoft.com/v1.0/me/messages?$skiptoken=older",
+      }), { status: 200 });
+    });
+    const page = await adapter.listThreadMessages({
+      account: { ...account, provider: "outlook" },
+      threadId: "conversation-1",
+      limit: 50,
+    });
+    assert.match(requested, /\$orderby=receivedDateTime\+desc/);
+    assert.deepEqual(page.items.map((item) => item.externalMessageId), ["newer", "older"]);
+    assert.equal(page.nextCursor, "https://graph.microsoft.com/v1.0/me/messages?$skiptoken=older");
+  });
+
   it("lists Outlook folders", async () => {
     const adapter = new MicrosoftGraphAdapter(async () => "test-token", async (input) => {
       assert.match(String(input), /graph\.microsoft\.com\/v1\.0\/me\/mailFolders/);
