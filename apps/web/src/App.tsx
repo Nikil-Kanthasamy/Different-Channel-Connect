@@ -319,7 +319,7 @@ export default function App() {
           agentId={agentId}
           token={token}
           ready={readiness.imap_smtp_native ?? false}
-          onConnected={() => { setNotice("Native IMAP/SMTP mailbox connected."); setAccountRefreshNonce((value) => value + 1); }}
+          onConnected={(connectedAccountId) => { setAccountId(connectedAccountId); setNotice("Native IMAP/SMTP mailbox connected."); setAccountRefreshNonce((value) => value + 1); }}
         />}
       </section>
       {accountId && <section className="inbox-panel">
@@ -374,7 +374,7 @@ function NativeImapConnectForm({
     setBusy(true);
     setError("");
     try {
-      await api("/api/v1/agents/" + agentId + "/providers/imap_smtp/connect-native", token, {
+      const result = await api<{ accountId: string }>("/api/v1/agents/" + agentId + "/providers/imap_smtp/connect-native", token, {
         method: "POST",
         body: JSON.stringify({
           emailAddress,
@@ -385,7 +385,7 @@ function NativeImapConnectForm({
       });
       setImapPassword("");
       setSmtpPassword("");
-      onConnected();
+      onConnected(result.accountId);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not connect mailbox");
     } finally {
