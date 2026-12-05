@@ -313,16 +313,22 @@ const stopWhatsAppWebhookRecovery = startWhatsAppWebhookRecoveryWorker(prisma, r
 const stopTelegramWebhookRecovery = startTelegramWebhookRecoveryWorker(prisma, recoveryWorkerOptions);
 const stopEmailSync = startEmailSyncWorker(prisma, recoveryWorkerOptions);
 
-async function shutdown() {
-  await Promise.all([
-    stopWebhookRecovery(),
-    stopWhatsAppWebhookRecovery(),
-    stopTelegramWebhookRecovery(),
-    stopEmailSync(),
-  ]);
-  await new Promise<void>((resolve) => server.close(() => resolve()));
-  await prisma.$disconnect();
-  if (redis) await redis.quit().catch(() => redis.disconnect());
+let shutdownPromise: Promise<void> | undefined;
+function shutdown(): Promise<void> {
+  if (!shutdownPromise) {
+    shutdownPromise = (async () => {
+      await Promise.all([
+        stopWebhookRecovery(),
+        stopWhatsAppWebhookRecovery(),
+        stopTelegramWebhookRecovery(),
+        stopEmailSync(),
+      ]);
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      await prisma.$disconnect();
+      if (redis) await redis.quit().catch(() => redis.disconnect());
+    })();
+  }
+  return shutdownPromise;
 }
 process.on("SIGINT", () => void shutdown());
 process.on("SIGTERM", () => void shutdown());
