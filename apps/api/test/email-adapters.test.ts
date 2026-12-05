@@ -353,6 +353,22 @@ describe("MicrosoftGraphAdapter", () => {
     }]);
   });
 
+  it("downloads Outlook attachment bytes from the Graph value endpoint", async () => {
+    const expected = Buffer.from("outlook attachment");
+    const adapter = new MicrosoftGraphAdapter(async () => "test-token", async (input, init) => {
+      assert.match(String(input), /\/attachments\/graph-file-1\/\$value$/);
+      assert.equal(init?.headers && (init.headers as Record<string, string>).Authorization, "Bearer test-token");
+      return new Response(expected, { status: 200 });
+    });
+    const result = await adapter.getAttachment({
+      account: { ...account, provider: "outlook" },
+      messageId: "outlook-message-1",
+      attachmentId: "graph-file-1",
+    });
+    assert.equal(Buffer.from(result.contentBase64, "base64").toString(), "outlook attachment");
+    assert.equal(result.byteSize, expected.byteLength);
+  });
+
   it("sends Outlook mail through Microsoft Graph", async () => {
     let requestBody = "";
     const adapter = new MicrosoftGraphAdapter(async () => "test-token", async (input, init) => {
