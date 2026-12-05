@@ -155,6 +155,20 @@ export class GmailAdapter implements EmailProviderAdapter {
     return { items };
   }
 
+  async getAttachment(input: { account: ConnectedAccount; messageId: string; attachmentId: string }) {
+    const result = await this.request<{ data?: string; size?: number }>(
+      input.account,
+      "/messages/" + encodeURIComponent(input.messageId) +
+        "/attachments/" + encodeURIComponent(input.attachmentId),
+    );
+    const contentBase64 = (result.data ?? "").replace(/-/g, "+").replace(/_/g, "/");
+    const byteSize = Buffer.from(contentBase64, "base64").byteLength;
+    if (byteSize > 10 * 1024 * 1024) {
+      throw new Error("Gmail attachment exceeds the 10 MiB retrieval limit");
+    }
+    return { contentBase64, byteSize: result.size ?? byteSize };
+  }
+
   async sendEmail(input: EmailComposeInput) {
     const cleanHeader = (value: string) => value.replace(/[\r\n\x00-\x1f\x7f]/g, " ").trim();
     const recipients = (label: string, list: EmailAddress[] = []) =>
