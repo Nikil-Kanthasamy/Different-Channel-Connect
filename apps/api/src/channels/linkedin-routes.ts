@@ -324,7 +324,7 @@ export function createLinkedInRouter(
         response.status(409).json({ error: "LinkedIn rejected the access token. Reconnect the member account to continue publishing." });
         return;
       }
-      const status = error instanceof LinkedInApiError && error.status === 403 ? 403 : 502;
+      const status = error instanceof LinkedInApiError && [400, 403, 429].includes(error.status) ? error.status : 502;
       response.status(status).json({ error: error instanceof Error ? error.message : "LinkedIn post failed" });
     }
   });
