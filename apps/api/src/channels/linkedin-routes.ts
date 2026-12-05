@@ -243,6 +243,10 @@ export function createLinkedInRouter(
                 connectedAt: new Date(),
               },
             });
+        const previousCredential = await tx.encryptedCredential.findUnique({
+          where: { channelAccountId: saved.id },
+          select: { refreshTokenCipher: true },
+        });
         await tx.encryptedCredential.upsert({
           where: { channelAccountId: saved.id },
           create: {
@@ -254,7 +258,7 @@ export function createLinkedInRouter(
           },
           update: {
             accessTokenCipher: seal(tokens.access_token),
-            refreshTokenCipher: tokens.refresh_token ? seal(tokens.refresh_token) : null,
+            refreshTokenCipher: tokens.refresh_token ? seal(tokens.refresh_token) : previousCredential?.refreshTokenCipher ?? null,
             encryptionKeyId: process.env.TOKEN_ENCRYPTION_KEY_ID || "local-v1",
             expiresAt: tokens.expires_in ? new Date(Date.now() + tokens.expires_in * 1000) : null,
             scopes: (tokens.scope ?? "openid profile email w_member_social").split(" ").filter(Boolean),
@@ -293,6 +297,11 @@ export function createLinkedInRouter(
       include: { credential: true },
     });
     if (!account) { response.status(404).json({ error: "Connected LinkedIn account not found" }); return; }
+    if (account.credential?.expiresAt && account.credential.expiresAt.getTime() <= Date.now()) {
+      await prisma.channelAccount.update({ where: { id: account.id }, data: { status: "RECONNECT_REQUIRED" } });
+      response.status(409).json({ error: "LinkedIn access token expired. Reconnect the member account to continue publishing." });
+      return;
+    }
     const version = process.env.LINKEDIN_API_VERSION || "";
     try {
       const result = await createLinkedInMemberPost({
