@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { createRedisAuthRateLimit, FixedWindowRateLimiter } from "../src/security/rate-limit.js";
+import { createApiRateLimit, createRedisApiRateLimit, createRedisAuthRateLimit, FixedWindowRateLimiter } from "../src/security/rate-limit.js";
 
 describe("FixedWindowRateLimiter", () => {
   it("allows requests up to the limit and rejects the next request", () => {
@@ -43,6 +43,57 @@ describe("FixedWindowRateLimiter", () => {
   });
 });
 
+
+describe("general API rate limiting", () => {
+  it("blocks requests after the configured per-client window allowance", async () => {
+    const middleware = createApiRateLimit({ windowMs: 60_000, maxRequests: 1 });
+    const invoke = async () => {
+      let status = 200;
+      let nextCalled = false;
+      const headers = new Map<string, string>();
+      const response = {
+        setHeader: (name: string, value: string) => headers.set(name, value),
+        status: (value: number) => { status = value; return response; },
+        json: () => response,
+      } as never;
+      await middleware({ socket: { remoteAddress: "203.0.113.20" } } as never, response, (() => { nextCalled = true; }) as never);
+      return { status, nextCalled, headers };
+    };
+    assert.equal((await invoke()).nextCalled, true);
+    const blocked = await invoke();
+    assert.equal(blocked.status, 429);
+    assert.equal(blocked.nextCalled, false);
+    assert.equal(blocked.headers.get("RateLimit-Limit"), "1");
+  });
+
+  it("uses Redis counters across API middleware instances and fails closed", async () => {
+    const counts = new Map<string, number>();
+    const redis = {
+      async eval(_script: string, _keys: number, key: string, windowMs: number) {
+        const count = (counts.get(key) ?? 0) + 1;
+        counts.set(key, count);
+        return [count, windowMs];
+      },
+    };
+    const first = createRedisApiRateLimit(redis, { maxRequests: 1 });
+    const second = createRedisApiRateLimit(redis, { maxRequests: 1 });
+    const invoke = async (middleware: typeof first) => {
+      let status = 200;
+      let nextCalled = false;
+      const response = {
+        setHeader() {},
+        status(value: number) { status = value; return response; },
+        json() { return response; },
+      } as never;
+      await middleware({ socket: { remoteAddress: "203.0.113.21" } } as never, response, (() => { nextCalled = true; }) as never);
+      return { status, nextCalled };
+    };
+    assert.deepEqual(await invoke(first), { status: 200, nextCalled: true });
+    assert.deepEqual(await invoke(second), { status: 429, nextCalled: false });
+    const unavailable = createRedisApiRateLimit({ async eval() { throw new Error("offline"); } });
+    assert.deepEqual(await invoke(unavailable), { status: 503, nextCalled: false });
+  });
+});
 
 describe("Redis-backed authentication rate limiting", () => {
   it("shares counters across middleware instances using the same Redis backend", async () => {
