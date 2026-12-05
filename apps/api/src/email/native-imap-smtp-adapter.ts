@@ -152,7 +152,8 @@ export class NativeImapSmtpAdapter implements EmailProviderAdapter {
           ? { uid: "1:" + String(beforeUid - 1) }
           : { all: true };
       const uids = await client.search(uidRange, { uid: true });
-      if (!uids || !uids.length) return { items: [], nextCursor: undefined as string | undefined, highestUid: undefined as string | undefined };
+      if (uids === false || uids === undefined) throw new Error("IMAP UID search failed");
+      if (!uids.length) return { items: [], nextCursor: undefined as string | undefined, highestUid: undefined as string | undefined };
       const uidPage = selectImapUidPage(uids, limit, beforeUid, afterUid);
       const selected = uidPage.selected;
       const nextCursor = uidPage.nextCursor;
@@ -203,7 +204,7 @@ export class NativeImapSmtpAdapter implements EmailProviderAdapter {
       const lock = await client.getMailboxLock(input.folderId);
       try {
         const result = await client.search({ all: true }, { uid: true, returnOptions: ["MAX"] });
-        if (!result) return "0";
+        if (result === false || result === undefined) throw new Error("IMAP UID checkpoint search failed");
         if (Array.isArray(result)) {
           return String(result.reduce((maximum, uid) => Math.max(maximum, uid), 0));
         }
