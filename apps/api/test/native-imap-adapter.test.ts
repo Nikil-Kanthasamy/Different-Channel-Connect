@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { extractNativeAttachment, formatForwardedText, parseNativeEmailSource } from "../src/email/native-imap-smtp-adapter.js";
+import { extractNativeAttachment, formatForwardedText, parseImapCursor, parseNativeEmailSource } from "../src/email/native-imap-smtp-adapter.js";
 
 describe("native IMAP MIME parsing", () => {
   it("extracts message headers, text and base64 attachment metadata", async () => {
@@ -59,5 +59,14 @@ describe("native IMAP MIME parsing", () => {
       "Original body",
     ].join("\n"));
     assert.equal(forwarded.includes("\\n"), false);
+  });
+
+  it("validates native IMAP UID cursors and accepts only positive safe integers", () => {
+    assert.equal(parseImapCursor(undefined), undefined);
+    assert.equal(parseImapCursor("1"), 1);
+    assert.equal(parseImapCursor("9007199254740991"), Number.MAX_SAFE_INTEGER);
+    for (const cursor of ["", "0", "-1", "1.5", "1e3", " 1", "9007199254740992", "x".repeat(16)]) {
+      assert.throws(() => parseImapCursor(cursor), /Invalid IMAP pagination cursor/);
+    }
   });
 });
