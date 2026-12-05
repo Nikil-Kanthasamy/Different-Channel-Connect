@@ -16,6 +16,7 @@ import { createMessagingRouter } from "./channels/messaging-routes.js";
 import { createWhatsAppRouter } from "./channels/whatsapp-routes.js";
 import { createInstagramRouter } from "./channels/instagram-routes.js";
 import { createLinkedInRouter } from "./channels/linkedin-routes.js";
+import { getLinkedInOAuthConfig } from "./channels/linkedin-cloud.js";
 import { createInstagramWebhookRouter } from "./channels/instagram-webhook.js";
 import { createTelegramRouter } from "./channels/telegram-routes.js";
 import { createTelegramWebhookRouter, startTelegramWebhookRecoveryWorker } from "./channels/telegram-webhook.js";
@@ -79,7 +80,7 @@ app.get("/api/v1/providers/readiness", (_request, response) => {
     publicCallbackBase.startsWith("https://")
   );
   const telegram = Boolean(process.env.TOKEN_ENCRYPTION_KEY && process.env.API_BASE_URL?.startsWith("https://"));
-  const linkedin = Boolean(process.env.LINKEDIN_API_VERSION && process.env.TOKEN_ENCRYPTION_KEY);
+  const linkedin = Boolean(getLinkedInOAuthConfig() && process.env.OAUTH_STATE_SECRET?.length >= 32 && process.env.LINKEDIN_API_VERSION && process.env.TOKEN_ENCRYPTION_KEY);
   const instagram = Boolean(process.env.INSTAGRAM_GRAPH_API_VERSION && process.env.META_APP_SECRET && process.env.INSTAGRAM_WEBHOOK_VERIFY_TOKEN && process.env.TOKEN_ENCRYPTION_KEY && process.env.API_BASE_URL?.startsWith("https://"));
   const whatsapp = Boolean(
     process.env.WHATSAPP_GRAPH_API_VERSION &&
