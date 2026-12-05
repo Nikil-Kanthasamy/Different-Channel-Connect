@@ -1,0 +1,222 @@
+import { Prisma, PrismaClient } from "@prisma/client";
+import type { ConnectedAccount } from "../channels/adapter.js";
+import { getProvider } from "../channels/catalog.js";
+import { createEmailAdapterRegistry } from "./registry.js";
+import { resolveEmailAccessToken, resolveNativeImapSmtpCredentials } from "./token-resolver.js";
+
+type FolderProgress = { nextCursor?: string };
+type AccountProgress = { folders: Record<string, FolderProgress> };
+
+function parseProgress(value: string | null | undefined): AccountProgress {
+  if (!value) return { folders: {} };
+  try {
+    const parsed = JSON.parse(value) as AccountProgress;
+    if (!parsed || typeof parsed !== "object" || !parsed.folders || typeof parsed.folders !== "object") {
+      return { folders: {} };
+    }
+    return parsed;
+  } catch {
+    return { folders: {} };
+  }
+}
+
+function jsonValue(value: unknown): Prisma.InputJsonValue {
+  return JSON.parse(JSON.stringify(value ?? {})) as Prisma.InputJsonValue;
+}
+
+async function persistThreadPage(
+  prisma: PrismaClient,
+  accountId: string,
+  connected: ConnectedAccount,
+  adapter: ReturnType<typeof createEmailAdapterRegistry> extends infer R
+    ? R extends { get: (...args: never[]) => infer A } ? NonNullable<A> : never
+    : never,
+  threads: Array<{ externalThreadId: string; subject?: string; participants: Array<{ address: string; name?: string }>; lastMessageAt?: Date }>,
+) {
+  for (const thread of threads) {
+    const conversation = await prisma.conversation.upsert({
+      where: { channelAccountId_externalThreadId: { channelAccountId: accountId, externalThreadId: thread.externalThreadId } },
+      create: {
+        channelAccountId: accountId,
+        externalThreadId: thread.externalThreadId,
+        subject: thread.subject,
+        participantSummary: jsonValue(thread.participants),
+        lastMessageAt: thread.lastMessageAt,
+      },
+      update: {
+        subject: thread.subject,
+        participantSummary: jsonValue(thread.participants),
+        lastMessageAt: thread.lastMessageAt,
+      },
+      select: { id: true },
+    });
+    const page = await adapter.listThreadMessages({
+      account: connected,
+      threadId: thread.externalThreadId,
+      limit: 100,
+    });
+    for (const message of page.items) {
+      const saved = await prisma.message.upsert({
+        where: { conversationId_externalMessageId: { conversationId: conversation.id, externalMessageId: message.externalMessageId } },
+        create: {
+          conversationId: conversation.id,
+          externalMessageId: message.externalMessageId,
+          direction: message.direction,
+          senderExternalId: message.sender?.externalId ?? message.sender?.address,
+          senderDisplayName: message.sender?.displayName,
+          subject: message.subject,
+          textBody: message.textBody,
+          htmlBody: message.htmlBody,
+          sentAt: message.sentAt,
+          receivedAt: message.receivedAt,
+          metadata: jsonValue(message.metadata),
+        },
+        update: {
+          direction: message.direction,
+          senderExternalId: message.sender?.externalId ?? message.sender?.address,
+          senderDisplayName: message.sender?.displayName,
+          subject: message.subject,
+          textBody: message.textBody,
+          htmlBody: message.htmlBody,
+          sentAt: message.sentAt,
+          receivedAt: message.receivedAt,
+          metadata: jsonValue(message.metadata),
+        },
+        select: { id: true },
+      });
+      for (const attachment of message.attachments ?? []) {
+        await prisma.messageAttachment.upsert({
+          where: { id: "sync:" + saved.id + ":" + (attachment.providerFileId ?? attachment.fileName).slice(0, 180) },
+          create: {
+            id: "sync:" + saved.id + ":" + (attachment.providerFileId ?? attachment.fileName).slice(0, 180),
+            messageId: saved.id,
+            fileName: attachment.fileName,
+            mimeType: attachment.mimeType,
+            byteSize: attachment.byteSize === undefined ? undefined : BigInt(attachment.byteSize),
+            providerFileId: attachment.providerFileId,
+          },
+          update: {
+            fileName: attachment.fileName,
+            mimeType: attachment.mimeType,
+            byteSize: attachment.byteSize === undefined ? undefined : BigInt(attachment.byteSize),
+            providerFileId: attachment.providerFileId,
+          },
+        });
+      }
+    }
+  }
+}
+
+export interface EmailSyncWorkerOptions {
+  intervalMs?: number;
+  accountIntervalMs?: number;
+  pageSize?: number;
+  onError?: (accountId: string, error: unknown) => void;
+}
+
+export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWorkerOptions = {}) {
+  const intervalMs = options.intervalMs ?? 60_000;
+  const accountIntervalMs = options.accountIntervalMs ?? 5 * 60_000;
+  const pageSize = Math.min(Math.max(options.pageSize ?? 25, 1), 100);
+  let stopped = false;
+  let running = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  async function syncAccount(account: {
+    id: string;
+    provider: "GMAIL" | "OUTLOOK" | "IMAP_SMTP";
+    externalAccountId: string;
+    displayName: string | null;
+    emailAddress: string | null;
+    metadata: Prisma.JsonValue | null;
+    lastSyncAt: Date | null;
+  }) {
+    if (account.lastSyncAt && Date.now() - account.lastSyncAt.getTime() < accountIntervalMs) return;
+    const providerId = account.provider.toLowerCase();
+    const definition = getProvider(providerId);
+    if (!definition) return;
+    const connected: ConnectedAccount = {
+      provider: providerId as ConnectedAccount["provider"],
+      externalAccountId: account.externalAccountId,
+      displayName: account.displayName ?? undefined,
+      address: account.emailAddress ?? undefined,
+      capabilities: definition.capabilities,
+      metadata: {
+        channelAccountId: account.id,
+        ...(account.metadata && typeof account.metadata === "object" && !Array.isArray(account.metadata)
+          ? account.metadata as Record<string, unknown>
+          : {}),
+      },
+    };
+    const registry = createEmailAdapterRegistry(
+      () => resolveEmailAccessToken(prisma, account.id),
+      (nativeAccount) => resolveNativeImapSmtpCredentials(prisma, String(nativeAccount.metadata?.channelAccountId ?? "")),
+    );
+    const adapter = registry.get(providerId, connected);
+    if (!adapter) return;
+    const folders = await adapter.listFolders(connected);
+    const cursorRow = await prisma.syncCursor.findUnique({ where: { channelAccountId: account.id } });
+    const progress = parseProgress(cursorRow?.cursor);
+    let allFoldersComplete = true;
+    for (const folder of folders) {
+      const folderProgress = progress.folders[folder.id] ?? {};
+      const page = await adapter.listThreads({
+        account: connected,
+        folderId: folder.id,
+        cursor: folderProgress.nextCursor,
+        limit: pageSize,
+      });
+      await persistThreadPage(prisma, account.id, connected, adapter, page.items);
+      if (page.nextCursor) {
+        progress.folders[folder.id] = { nextCursor: page.nextCursor };
+        allFoldersComplete = false;
+      } else {
+        delete progress.folders[folder.id];
+      }
+    }
+    await prisma.syncCursor.upsert({
+      where: { channelAccountId: account.id },
+      create: { channelAccountId: account.id, cursor: JSON.stringify(progress) },
+      update: { cursor: JSON.stringify(progress) },
+    });
+    if (allFoldersComplete) {
+      await prisma.channelAccount.update({ where: { id: account.id }, data: { lastSyncAt: new Date() } });
+    }
+  }
+
+  async function tick() {
+    if (stopped || running) return;
+    running = true;
+    try {
+      const accounts = await prisma.channelAccount.findMany({
+        where: { status: "CONNECTED", provider: { in: ["GMAIL", "OUTLOOK", "IMAP_SMTP"] } },
+        select: {
+          id: true, provider: true, externalAccountId: true, displayName: true,
+          emailAddress: true, metadata: true, lastSyncAt: true,
+        },
+        orderBy: { lastSyncAt: "asc" },
+        take: 50,
+      });
+      for (const account of accounts) {
+        if (stopped) break;
+        try {
+          await syncAccount(account);
+        } catch (error) {
+          options.onError?.(account.id, error);
+          console.error("Email background sync failed", { accountId: account.id, error });
+        }
+      }
+    } catch (error) {
+      console.error("Email background sync cycle failed", error);
+    } finally {
+      running = false;
+      if (!stopped) timer = setTimeout(() => void tick(), intervalMs);
+    }
+  }
+
+  void tick();
+  return () => {
+    stopped = true;
+    if (timer) clearTimeout(timer);
+  };
+}
