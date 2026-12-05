@@ -58,6 +58,6 @@ describe("native IMAP MIME parsing", () => {
       "",
       "Original body",
     ].join("\n"));
-    assert.equal(forwarded.includes("\\\\n"), false);
+    assert.equal(forwarded.includes("\\n"), false);
   });
 });
