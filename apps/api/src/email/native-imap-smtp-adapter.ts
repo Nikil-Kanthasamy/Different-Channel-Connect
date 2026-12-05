@@ -57,6 +57,18 @@ function safeMimeType(value: string | undefined): string {
     ? value
     : "application/octet-stream";
 }
+export function formatForwardedText(inputText: string | undefined, senderAddress: string, subject: string, originalText: string): string {
+  return [
+    inputText ?? "",
+    "",
+    "---------- Forwarded message ----------",
+    "From: " + senderAddress,
+    "Subject: " + subject,
+    "",
+    originalText,
+  ].join("\n");
+}
+
 function attachmentToBase64(content: string | ArrayBuffer | Uint8Array): string {
   if (typeof content === "string") return content;
   const bytes = content instanceof ArrayBuffer
@@ -331,15 +343,12 @@ export class NativeImapSmtpAdapter implements EmailProviderAdapter {
   }
   async forward(input: EmailComposeInput & { forwardedMessageId: string }) {
     const original = await this.getParsedMessage(input.account, input.forwardedMessageId);
-    const forwardedText = [
-      input.textBody ?? "",
-      "",
-      "---------- Forwarded message ----------",
-      "From: " + (original.from && "address" in original.from ? original.from.address : ""),
-      "Subject: " + (original.subject ?? ""),
-      "",
+    const forwardedText = formatForwardedText(
+      input.textBody,
+      original.from && "address" in original.from ? original.from.address ?? "" : "",
+      original.subject ?? "",
       original.text ?? "",
-    ].join("\\n");
+    );
     const forwardedAttachments = original.attachments.map((attachment) => ({
       fileName: safeAttachmentName(attachment.filename || "attachment"),
       mimeType: safeMimeType(attachment.mimeType),
