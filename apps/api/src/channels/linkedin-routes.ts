@@ -164,7 +164,8 @@ export function createLinkedInRouter(
       return;
     }
     if (!state || !code) {
-      response.status(400).json({ error: "LinkedIn OAuth callback is missing state or authorization code" });
+      appUrl.searchParams.set("error", "LinkedIn authorization callback was incomplete. Please try connecting again.");
+      response.redirect(303, appUrl.toString());
       return;
     }
     try {
