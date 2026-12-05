@@ -98,8 +98,11 @@ export class NativeImapSmtpAdapter implements EmailProviderAdapter {
         uid: true, envelope: true, flags: true, internalDate: true, size: true,
       }, { uid: true });
       const output: Array<{ uid: number; parsed: ParsedEmail; flags: Set<string>; date?: Date }> = [];
+      let totalParsedBytes = 0;
       for (const item of metadata) {
-        if (typeof item.size !== "number" || item.size > 5 * 1024 * 1024) continue;
+        if (typeof item.size !== "number" || item.size > 5 * 1024 * 1024 ||
+          totalParsedBytes + item.size > 20 * 1024 * 1024) continue;
+        totalParsedBytes += item.size;
         const full = await client.fetchOne(item.uid, { uid: true, source: true }, { uid: true });
         if (!full || typeof full !== "object") continue;
         if (!full.source) continue;
