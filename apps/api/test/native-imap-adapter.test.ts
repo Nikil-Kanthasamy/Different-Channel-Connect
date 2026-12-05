@@ -110,7 +110,7 @@ describe("native IMAP UIDVALIDITY checkpoints", () => {
   });
 
   it("rejects malformed or out-of-range UID checkpoints", () => {
-    for (const value of ["-1", "4294967296", "{bad", JSON.stringify({ uid: "x", uidValidity: "1" })]) {
+    for (const value of ["-1", "4294967296", "{bad", JSON.stringify({ uid: "x", uidValidity: "1" }), JSON.stringify({ uid: "4294967296", uidValidity: "1" })]) {
       assert.throws(() => parseNativeImapUidCheckpoint(value), /Invalid IMAP UID checkpoint/);
     }
   });
