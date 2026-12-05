@@ -49,12 +49,16 @@ async function persistThreadPage(
       },
       select: { id: true },
     });
-    const page = await adapter.listThreadMessages({
-      account: connected,
-      threadId: thread.externalThreadId,
-      limit: 100,
-    });
-    for (const message of page.items) {
+    let messageCursor: string | undefined;
+    const seenMessageCursors = new Set<string>();
+    for (let messagePage = 0; messagePage < 10; messagePage += 1) {
+      const page = await adapter.listThreadMessages({
+        account: connected,
+        threadId: thread.externalThreadId,
+        cursor: messageCursor,
+        limit: 100,
+      });
+      for (const message of page.items) {
       const saved = await prisma.message.upsert({
         where: { conversationId_externalMessageId: { conversationId: conversation.id, externalMessageId: message.externalMessageId } },
         create: {
@@ -102,6 +106,13 @@ async function persistThreadPage(
           },
         });
       }
+      }
+      if (!page.nextCursor) break;
+      if (seenMessageCursors.has(page.nextCursor)) {
+        throw new Error("Email provider repeated a message pagination cursor");
+      }
+      seenMessageCursors.add(page.nextCursor);
+      messageCursor = page.nextCursor;
     }
   }
 }
