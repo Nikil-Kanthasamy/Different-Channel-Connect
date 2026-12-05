@@ -369,36 +369,19 @@ export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWor
           });
         } catch (error) {
           if (!isOutlookDeltaCursorExpired(error) || !(folderProgress.nextCursor || folderProgress.deltaCursor)) throw error;
-          // Microsoft Graph can invalidate an old delta token. Remove only this
-          // folder's known membership, then establish a fresh full delta baseline.
-          const savedMessages = await prisma.message.findMany({
-            where: { conversation: { is: { channelAccountId: account.id } } },
-            select: { id: true, metadata: true },
-          });
-          for (const saved of savedMessages) {
-            const metadata = saved.metadata && typeof saved.metadata === "object" && !Array.isArray(saved.metadata)
-              ? saved.metadata as Record<string, unknown>
-              : {};
-            if (!Array.isArray(metadata.folderIds)) continue;
-            const folderIds = metadata.folderIds.filter((value): value is string => typeof value === "string");
-            if (!folderIds.includes(folder.id)) continue;
-            const remainingFolders = folderIds.filter((value) => value !== folder.id);
-            if (remainingFolders.length === 0) {
-              await prisma.message.delete({ where: { id: saved.id } });
-            } else {
-              await prisma.message.update({
-                where: { id: saved.id },
-                data: { metadata: jsonValue({ ...metadata, folderIds: remainingFolders }) },
-              });
-            }
-          }
-          delete progress.folders[folder.id];
+          // Microsoft Graph can invalidate an old delta token. Rebuild the
+          // account snapshot rather than risk retaining messages whose folder
+          // membership was not tracked by an older checkpoint format.
+          await prisma.conversation.deleteMany({ where: { channelAccountId: account.id } });
+          progress.folders = {};
           await prisma.syncCursor.upsert({
             where: { channelAccountId: account.id },
             create: { channelAccountId: account.id, cursor: JSON.stringify(progress) },
             update: { cursor: JSON.stringify(progress) },
           });
-          page = await deltaAdapter.syncFolderDelta({
+          await prisma.channelAccount.update({ where: { id: account.id }, data: { lastSyncAt: null } });
+          retryState.delete(account.id);
+          return;          page = await deltaAdapter.syncFolderDelta({
             account: connected,
             folderId: folder.id,
             pageSize,
