@@ -20,6 +20,12 @@ Passwords are scrypt-hashed. Only SHA-256 digests of random bearer tokens are st
 - `GET /providers/readiness` — configuration-presence check only; it does not test provider connectivity.
 - `POST /providers/account-capacity/check` — authenticated database-backed capacity preflight. Body: `{ agentId, providerId, requestedCount? }`.
 
+## Native IMAP/SMTP connection
+
+- `POST /agents/:agentId/providers/imap_smtp/connect-native` — connect a mailbox directly without Unipile. Body: `{ emailAddress, displayName?, imap: { host, port, secure, username, password }, smtp: { host, port, secure, username, password } }`.
+- IMAP supports TLS port 993 or STARTTLS port 143; SMTP supports implicit TLS port 465 or STARTTLS port 587. The API checks that both hosts resolve to public addresses, verifies IMAP login and SMTP transport, encrypts the complete credential set using AES-256-GCM, and stores `metadata.transport=native`.
+- Native connections use the local IMAP/SMTP adapter. Existing Hosted Auth accounts continue to use the transitional Unipile adapter. Configure `TOKEN_ENCRYPTION_KEY` and optionally `TOKEN_ENCRYPTION_KEY_ID`.
+
 ## Gmail and Outlook connection
 
 - `POST /agents/:agentId/providers/gmail/connect`
@@ -54,7 +60,7 @@ Requires LinkedIn app credentials, the exact registered redirect URI, `OAUTH_STA
 - POST /channels/unipile/callback/:callbackToken — Unipile Hosted Auth notification callback; not a user-facing route.
 - POST /channels/webhook/unipile — receives signed Unipile v2 events. Verify unipile-signature against the raw request body using UNIPILE_WEBHOOK_SECRET.
 
-WhatsApp and Instagram messaging use Meta APIs directly. Telegram uses its native Bot API. LinkedIn member-profile OAuth and text publishing use the native LinkedIn API; previously connected Unipile LinkedIn accounts remain on the transitional adapter. The IMAP email adapter still uses Unipile v2 email endpoints. Instagram webhook verification and ingestion are available at `GET/POST /webhooks/instagram`; configure the `messages` field and callback URL in the Meta App Dashboard. Set `INSTAGRAM_WEBHOOK_VERIFY_TOKEN`, `META_APP_SECRET`, and `INSTAGRAM_GRAPH_API_VERSION`. Instagram replies are restricted to the standard 24-hour window after a customer message. Instagram webhook message metadata also preserves Meta Business Agent `admin_text` and optional `handoff_reason` values (such as `human_requested`) when supplied. If Meta returns error `100` / subcode `2534037`, the API reports that Meta Business Agent currently owns the thread and instructs operators to wait for the `messaging_handovers` `pass_thread_control` event; the send is not retried automatically. Unipile webhook endpoints must be registered in the Unipile dashboard for the providers that still use it.
+WhatsApp and Instagram messaging use Meta APIs directly. Telegram uses its native Bot API. LinkedIn member-profile OAuth and text publishing use the native LinkedIn API; previously connected Unipile LinkedIn accounts remain on the transitional adapter. Legacy IMAP accounts connected through Hosted Auth still use Unipile v2 email endpoints; accounts created with the native IMAP/SMTP endpoint connect directly to their configured mail servers. Instagram webhook verification and ingestion are available at `GET/POST /webhooks/instagram`; configure the `messages` field and callback URL in the Meta App Dashboard. Set `INSTAGRAM_WEBHOOK_VERIFY_TOKEN`, `META_APP_SECRET`, and `INSTAGRAM_GRAPH_API_VERSION`. Instagram replies are restricted to the standard 24-hour window after a customer message. Instagram webhook message metadata also preserves Meta Business Agent `admin_text` and optional `handoff_reason` values (such as `human_requested`) when supplied. If Meta returns error `100` / subcode `2534037`, the API reports that Meta Business Agent currently owns the thread and instructs operators to wait for the `messaging_handovers` `pass_thread_control` event; the send is not retried automatically. Unipile webhook endpoints must be registered in the Unipile dashboard for the providers that still use it.
 
 
 
