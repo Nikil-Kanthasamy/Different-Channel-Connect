@@ -129,6 +129,52 @@ describe("GmailAdapter", () => {
     );
   });
 
+  it("preserves original Gmail attachments when forwarding", async () => {
+    let sendBody: { raw?: string } = {};
+    const adapter = new GmailAdapter(async () => "test-token", async (input, init) => {
+      const url = String(input);
+      if (url.endsWith("/messages/original?format=full")) {
+        return new Response(JSON.stringify({
+          id: "original",
+          snippet: "Original body",
+          payload: {
+            mimeType: "multipart/mixed",
+            parts: [
+              { mimeType: "text/plain", body: { data: Buffer.from("Original body").toString("base64url") } },
+              {
+                mimeType: "text/plain",
+                filename: "notes.txt",
+                body: { attachmentId: "attachment-1", size: 11 },
+              },
+            ],
+          },
+        }), { status: 200 });
+      }
+      if (url.endsWith("/messages/original/attachments/attachment-1")) {
+        return new Response(JSON.stringify({
+          data: Buffer.from("sample file").toString("base64url"),
+          size: 11,
+        }), { status: 200 });
+      }
+      assert.match(url, /\/messages\/send$/);
+      sendBody = JSON.parse(String(init?.body));
+      return new Response(JSON.stringify({ id: "forwarded", threadId: "thread-forwarded" }), { status: 200 });
+    });
+    const result = await adapter.forward({
+      account,
+      to: [{ address: "recipient@example.com" }],
+      subject: "Fwd: Original",
+      textBody: "Please see attached",
+      idempotencyKey: "gmail-forward-1",
+      forwardedMessageId: "original",
+    });
+    assert.equal(result.externalMessageId, "forwarded");
+    assert.ok(sendBody.raw);
+    const mime = Buffer.from(sendBody.raw, "base64url").toString("utf8");
+    assert.match(mime, /filename="notes.txt"/);
+    assert.match(mime, /c2FtcGxlIGZpbGU=/);
+  });
+
   it("sends a Gmail message using the messages send endpoint", async () => {
     let requestBody = "";
     const adapter = new GmailAdapter(async () => "test-token", async (input, init) => {
