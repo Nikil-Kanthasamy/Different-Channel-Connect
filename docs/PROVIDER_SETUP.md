@@ -91,3 +91,14 @@ The Instagram connector uses Meta's Instagram API with Instagram Login, so a Fac
 6. A customer must initiate the conversation before the app can reply. The current adapter enforces the standard 24-hour reply window. Media, reactions, token refresh, OAuth redirect onboarding, and full production app-review validation are not implemented yet.
 
 The Instagram Login API uses `graph.instagram.com` and the `instagram_business_*` permission family. Meta documents this as a separate Instagram API path from the older Facebook Login / Messenger Platform integration. Existing legacy Unipile-connected Instagram accounts continue to use the legacy adapter until reconnected through the native token form.
+
+## Native LinkedIn member publishing (OAuth)
+
+The native LinkedIn connection uses the standard confidential web-app 3-legged OAuth authorization-code flow. Configure these server-side environment variables:
+
+- `LINKEDIN_CLIENT_ID` and `LINKEDIN_CLIENT_SECRET` from the LinkedIn Developer Portal.
+- `LINKEDIN_REDIRECT_URI` as the exact HTTPS callback URL registered for the app (the local example is for development only): `https://YOUR_API_HOST/api/v1/oauth/linkedin/callback`.
+- `OAUTH_STATE_SECRET` with at least 32 characters, plus the existing `TOKEN_ENCRYPTION_KEY` and optional `TOKEN_ENCRYPTION_KEY_ID`.
+- `LINKEDIN_API_VERSION` in `YYYYMM` format.
+
+The workspace Connect action redirects the member to LinkedIn consent, exchanges the returned authorization code on the server, verifies the member through OpenID Connect, and encrypts the access token. The native connector currently publishes text posts to the authenticated member's personal feed with `w_member_social`. It does not provide LinkedIn inbox/DM access, organization-page publishing, or media posts. Those capabilities require separate API permissions/product access and are not advertised by the native provider capability catalog. LinkedIn app approval, member consent, token lifetime, and platform limits apply; successful OAuth configuration does not guarantee access to every LinkedIn API product.
