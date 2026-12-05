@@ -306,7 +306,7 @@ const server = app.listen(port, () => {
 const stopWebhookRecovery = startUnipileWebhookRecoveryWorker(prisma);
 const stopWhatsAppWebhookRecovery = startWhatsAppWebhookRecoveryWorker(prisma);
 const stopTelegramWebhookRecovery = startTelegramWebhookRecoveryWorker(prisma);
-const stopEmailSync = startEmailSyncWorker(prisma);
+const stopEmailSync = startEmailSyncWorker(prisma, redis ? { leaseClient: redis } : {});
 
 async function shutdown() {
   stopWebhookRecovery();
