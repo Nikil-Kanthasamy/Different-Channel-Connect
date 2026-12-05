@@ -1,0 +1,303 @@
+import { ImapFlow } from "imapflow";
+import nodemailer from "nodemailer";
+import PostalMime from "postal-mime";
+import type { ConnectedAccount, NormalizedMessage } from "../channels/adapter.js";
+import type { EmailAddress, EmailComposeInput, EmailFolder, EmailProviderAdapter, EmailThread } from "./types.js";
+
+export interface NativeImapSmtpCredentials {
+  imap: { host: string; port: number; secure: boolean; username: string; password: string };
+  smtp: { host: string; port: number; secure: boolean; username: string; password: string };
+}
+
+type ParsedEmail = Awaited<ReturnType<typeof PostalMime.parse>>;
+function mailboxAddress(value: { address?: string; name?: string } | undefined): EmailAddress | undefined {
+  return value?.address ? { address: value.address, name: value.name || undefined } : undefined;
+}
+function addressList(values: Array<{ address?: string; name?: string; group?: unknown }> = []): EmailAddress[] {
+  return values.flatMap((value) => value.address ? [{ address: value.address, name: value.name || undefined }] : []);
+}
+function threadKey(email: ParsedEmail, uid: number): string {
+  const references = email.references?.trim().split(/\s+/).filter(Boolean);
+  return references?.[0] ?? email.inReplyTo ?? email.messageId ?? String(uid);
+}
+function parseThreadId(value: string): { folder: string; key: string } {
+  const split = value.indexOf("::");
+  return split < 0 ? { folder: "INBOX", key: value } : { folder: value.slice(0, split), key: value.slice(split + 2) };
+}
+function parseMessageId(value: string): { folder: string; uid: number } {
+  const split = value.indexOf("::");
+  const folder = split < 0 ? "INBOX" : value.slice(0, split);
+  const rawUid = split < 0 ? value : value.slice(split + 2);
+  const uid = Number(rawUid);
+  if (!Number.isSafeInteger(uid) || uid < 1) throw new Error("Invalid IMAP message reference");
+  return { folder, uid };
+}
+
+export class NativeImapSmtpAdapter implements EmailProviderAdapter {
+  constructor(private readonly resolveCredentials: (account: ConnectedAccount) => Promise<NativeImapSmtpCredentials>) {}
+
+  private async withImap<T>(account: ConnectedAccount, action: (client: ImapFlow) => Promise<T>): Promise<T> {
+    const credentials = await this.resolveCredentials(account);
+    const client = new ImapFlow({
+      host: credentials.imap.host,
+      port: credentials.imap.port,
+      secure: credentials.imap.secure,
+      auth: { user: credentials.imap.username, pass: credentials.imap.password },
+      tls: { rejectUnauthorized: true },
+      logger: false,
+    });
+    client.on("error", () => undefined);
+    await client.connect();
+    try {
+      return await action(client);
+    } finally {
+      await client.logout().catch(() => undefined);
+    }
+  }
+
+  private async readMessages(client: ImapFlow, folder: string, limit: number) {
+    const lock = await client.getMailboxLock(folder);
+    try {
+      const uids = await client.search({ all: true }, { uid: true });
+      if (!uids || !uids.length) return [];
+      const selected = uids.slice(-Math.min(Math.max(limit, 1), 50));
+      const metadata = await client.fetchAll(selected, {
+        uid: true, envelope: true, flags: true, internalDate: true, size: true,
+      }, { uid: true });
+      const output: Array<{ uid: number; parsed: ParsedEmail; flags: Set<string>; date?: Date }> = [];
+      for (const item of metadata) {
+        if (item.size && item.size > 5 * 1024 * 1024) continue;
+        const full = await client.fetchOne(item.uid, { uid: true, source: true }, { uid: true });
+        if (!full || !full.source) continue;
+        const parsed = await PostalMime.parse(full.source, {
+          attachmentEncoding: "base64",
+          maxNestingDepth: 64,
+          maxPartCount: 2000,
+          maxHeadersSize: 512 * 1024,
+        });
+        output.push({
+          uid: item.uid,
+          parsed,
+          flags: item.flags ?? new Set<string>(),
+          date: item.internalDate ?? undefined,
+        });
+      }
+      return output;
+    } finally {
+      lock.release();
+    }
+  }
+
+  async listFolders(account: ConnectedAccount): Promise<EmailFolder[]> {
+    return this.withImap(account, async (client) => {
+      const folders = await client.list({ statusQuery: { messages: true, unseen: true } });
+      return folders
+        .filter((folder) => !folder.flags.has("\\Noselect"))
+        .map((folder) => ({
+          id: folder.path,
+          name: folder.name,
+          unreadCount: folder.status?.unseen,
+          totalCount: folder.status?.messages,
+        }));
+    });
+  }
+
+  async listThreads(input: { account: ConnectedAccount; folderId?: string; query?: string; cursor?: string; limit: number }) {
+    const folder = input.folderId || "INBOX";
+    return this.withImap(input.account, async (client) => {
+      const messages = await this.readMessages(client, folder, Math.min(input.limit * 5, 50));
+      const grouped = new Map<string, EmailThread>();
+      for (const item of messages) {
+        const email = item.parsed;
+        const key = threadKey(email, item.uid);
+        const from = mailboxAddress(email.from && "address" in email.from ? email.from : undefined);
+        const participants = [...(from ? [from] : []), ...addressList([...(email.to ?? []), ...(email.cc ?? [])])];
+        if (input.query) {
+          const query = input.query.toLowerCase();
+          const searchable = [email.subject, email.text, email.from && "address" in email.from ? email.from.address : ""].join(" ").toLowerCase();
+          if (!searchable.includes(query)) continue;
+        }
+        const existing = grouped.get(key);
+        const date = email.date ? new Date(email.date) : item.date;
+        if (!existing) {
+          grouped.set(key, {
+            externalThreadId: folder + "::" + key,
+            subject: email.subject,
+            participants,
+            lastMessageAt: date && !Number.isNaN(date.getTime()) ? date : undefined,
+            unreadCount: item.flags.has("\\Seen") ? 0 : 1,
+          });
+        } else {
+          for (const participant of participants) {
+            if (!existing.participants.some((value) => value.address.toLowerCase() === participant.address.toLowerCase())) {
+              existing.participants.push(participant);
+            }
+          }
+          if (!item.flags.has("\\Seen")) existing.unreadCount = (existing.unreadCount ?? 0) + 1;
+          if (date && !Number.isNaN(date.getTime()) && (!existing.lastMessageAt || date > existing.lastMessageAt)) existing.lastMessageAt = date;
+        }
+      }
+      return { items: [...grouped.values()].sort((a, b) => (b.lastMessageAt?.getTime() ?? 0) - (a.lastMessageAt?.getTime() ?? 0)).slice(0, input.limit) };
+    });
+  }
+
+  async listThreadMessages(input: { account: ConnectedAccount; threadId: string; cursor?: string; limit: number }) {
+    const { folder, key } = parseThreadId(input.threadId);
+    return this.withImap(input.account, async (client) => {
+      const messages = await this.readMessages(client, folder, 50);
+      const owner = input.account.address?.toLowerCase();
+      const items: NormalizedMessage[] = messages
+        .filter((item) => threadKey(item.parsed, item.uid) === key)
+        .slice(-Math.min(Math.max(input.limit, 1), 50))
+        .map((item) => {
+          const email = item.parsed;
+          const sender = mailboxAddress(email.from && "address" in email.from ? email.from : undefined);
+          const outbound = Boolean(owner && sender?.address.toLowerCase() === owner);
+          const attachments = email.attachments.map((attachment, index) => ({
+            fileName: attachment.filename || "attachment",
+            mimeType: attachment.mimeType,
+            byteSize: typeof attachment.content === "string" ? Buffer.from(attachment.content, "base64").byteLength : 0,
+            providerFileId: String(index),
+          }));
+          const date = email.date ? new Date(email.date) : item.date;
+          return {
+            externalMessageId: folder + "::" + item.uid,
+            externalThreadId: input.threadId,
+            direction: outbound ? "OUTBOUND" as const : "INBOUND" as const,
+            sender: sender ? { externalId: sender.address, address: sender.address, displayName: sender.name } : undefined,
+            subject: email.subject,
+            textBody: email.text,
+            htmlBody: email.html,
+            sentAt: outbound ? date : undefined,
+            receivedAt: outbound ? undefined : date,
+            attachments,
+            metadata: { unread: !item.flags.has("\\Seen"), messageId: email.messageId },
+          };
+        });
+      return { items };
+    });
+  }
+
+  async getAttachment(input: { account: ConnectedAccount; messageId: string; attachmentId: string }) {
+    const { folder, uid } = parseMessageId(input.messageId);
+    const index = Number(input.attachmentId);
+    if (!Number.isSafeInteger(index) || index < 0) throw new Error("Invalid IMAP attachment reference");
+    return this.withImap(input.account, async (client) => {
+      const lock = await client.getMailboxLock(folder);
+      try {
+        const full = await client.fetchOne(uid, { source: true }, { uid: true });
+        if (!full?.source) throw new Error("IMAP message was not found");
+        if (full.source.byteLength > 15 * 1024 * 1024) throw new Error("IMAP message exceeds the 15 MiB parsing limit");
+        const parsed = await PostalMime.parse(full.source, { attachmentEncoding: "base64", maxNestingDepth: 64, maxPartCount: 2000 });
+        const attachment = parsed.attachments[index];
+        if (!attachment || typeof attachment.content !== "string") throw new Error("IMAP attachment was not found");
+        const bytes = Buffer.from(attachment.content, "base64");
+        if (bytes.byteLength > 10 * 1024 * 1024) throw new Error("IMAP attachment exceeds the 10 MiB retrieval limit");
+        return { contentBase64: bytes.toString("base64"), byteSize: bytes.byteLength };
+      } finally {
+        lock.release();
+      }
+    });
+  }
+
+  async sendEmail(input: EmailComposeInput) {
+    const credentials = await this.resolveCredentials(input.account);
+    const transporter = nodemailer.createTransport({
+      host: credentials.smtp.host,
+      port: credentials.smtp.port,
+      secure: credentials.smtp.secure,
+      auth: { user: credentials.smtp.username, pass: credentials.smtp.password },
+      tls: { rejectUnauthorized: true },
+    });
+    try {
+      const result = await transporter.sendMail({
+        from: input.account.address,
+        to: input.to.map((item) => item.name ? { name: item.name, address: item.address } : item.address),
+        cc: input.cc?.map((item) => item.name ? { name: item.name, address: item.address } : item.address),
+        bcc: input.bcc?.map((item) => item.name ? { name: item.name, address: item.address } : item.address),
+        subject: input.subject,
+        text: input.textBody,
+        html: input.htmlBody,
+        inReplyTo: input.inReplyToHeader,
+        references: input.referencesHeader,
+        messageId: "<" + input.idempotencyKey + "@different-channel-connect.local>",
+        attachments: (input.attachments ?? []).map((attachment) => ({
+          filename: attachment.fileName,
+          contentType: attachment.mimeType,
+          content: Buffer.from(attachment.contentBase64, "base64"),
+        })),
+      });
+      return { externalMessageId: result.messageId, threadId: input.threadId };
+    } finally {
+      transporter.close();
+    }
+  }
+
+  async reply(input: EmailComposeInput & { inReplyTo: string }) {
+    return this.sendEmail({ ...input, inReplyToHeader: input.inReplyTo });
+  }
+  async replyAll(input: EmailComposeInput & { inReplyTo: string }) {
+    return this.reply(input);
+  }
+  async forward(input: EmailComposeInput & { forwardedMessageId: string }) {
+    const { folder, uid } = parseMessageId(input.forwardedMessageId);
+    const original = await this.withImap(input.account, async (client) => {
+      const lock = await client.getMailboxLock(folder);
+      try {
+        const message = await client.fetchOne(uid, { source: true }, { uid: true });
+        if (!message?.source) throw new Error("Forwarded message was not found");
+        return PostalMime.parse(message.source, { maxNestingDepth: 64, maxPartCount: 2000 });
+      } finally {
+        lock.release();
+      }
+    });
+    const forwardedText = [
+      input.textBody ?? "",
+      "",
+      "---------- Forwarded message ----------",
+      "From: " + (original.from && "address" in original.from ? original.from.address : ""),
+      "Subject: " + (original.subject ?? ""),
+      "",
+      original.text ?? "",
+    ].join("\\n");
+    return this.sendEmail({ ...input, textBody: forwardedText, subject: input.subject || "Fwd: " + (original.subject ?? "") });
+  }
+
+  async markRead(input: { account: ConnectedAccount; messageIds: string[]; read: boolean }) {
+    const parsed = input.messageIds.map(parseMessageId);
+    await this.withImap(input.account, async (client) => {
+      const folders = [...new Set(parsed.map((item) => item.folder))];
+      for (const folder of folders) {
+        const uids = parsed.filter((item) => item.folder === folder).map((item) => item.uid);
+        const lock = await client.getMailboxLock(folder);
+        try {
+          if (input.read) await client.messageFlagsAdd(uids, ["\\Seen"], { uid: true });
+          else await client.messageFlagsRemove(uids, ["\\Seen"], { uid: true });
+        } finally {
+          lock.release();
+        }
+      }
+    });
+  }
+
+  async archive(input: { account: ConnectedAccount; threadIds: string[] }) {
+    const threads = input.threadIds.map((id) => parseThreadId(id));
+    await this.withImap(input.account, async (client) => {
+      const folders = await client.list();
+      const archive = folders.find((folder) => folder.specialUse === "\\Archive") ??
+        folders.find((folder) => /^(archive|all mail)$/i.test(folder.name));
+      if (!archive) throw new Error("No Archive or All Mail folder is available");
+      for (const thread of threads) {
+        const messages = await this.readMessages(client, thread.folder, 50);
+        const uids = messages.filter((item) => threadKey(item.parsed, item.uid) === thread.key).map((item) => item.uid);
+        if (!uids.length) continue;
+        const lock = await client.getMailboxLock(thread.folder);
+        try {
+          await client.messageMove(uids, archive.path, { uid: true });
+        } finally {
+          lock.release();
+        }
+      }
+    });
+  }
+}
