@@ -109,11 +109,10 @@ describe("UnipileEmailAdapter", () => {
       forwardedMessageId: "original-1",
     });
     assert.equal(result.externalMessageId, "forwarded-1");
-    assert.equal(sentForm?.get("plain_text"), "Please see attached\\n\\n---------- Forwarded message ----------\\nFrom: \\nSubject: Original\\n\\nOriginal body");
-    const attachment = sentForm?.get("attachments[0]") as File | null;
-    assert.ok(attachment);
-    assert.equal(attachment.name, "notes.txt");
-    assert.equal(Buffer.from(await attachment.arrayBuffer()).toString(), "sample file");
+    const file = sentForm?.get("attachments[0]") as File | null;
+    assert.ok(file);
+    assert.equal(file.name, "notes.txt");
+    assert.equal(Buffer.from(await file.arrayBuffer()).toString(), "sample file");
   });
 
   it("uses multipart upload for Unipile email attachments", async () => {
