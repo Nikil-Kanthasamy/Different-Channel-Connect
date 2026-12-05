@@ -77,6 +77,24 @@ describe("Redis worker leases", () => {
     assert.equal(lost, true);
   });
 
+  it("never releases a replacement owner's lock after lease loss", async () => {
+    const redis = new FakeRedis();
+    let lost = false;
+    const acquired = await runWithRedisLease(
+      redis,
+      "account-ownership",
+      async () => {
+        await new Promise<void>((resolve) => setTimeout(resolve, 12));
+        redis.values.set("dcc:lease:account-ownership", "replacement-owner");
+        await new Promise<void>((resolve) => setTimeout(resolve, 12));
+      },
+      { ttlMs: 30, renewEveryMs: 3, onLeaseLost: () => { lost = true; } },
+    );
+    assert.equal(acquired, false);
+    assert.equal(lost, true);
+    assert.equal(redis.values.get("dcc:lease:account-ownership"), "replacement-owner");
+  });
+
   it("releases the lock when work throws", async () => {
     const redis = new FakeRedis();
     await assert.rejects(
