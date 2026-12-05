@@ -66,6 +66,28 @@ describe("GmailAdapter", () => {  it("returns deduplicated Gmail history changes
   });
 
 
+  it("reads the Gmail profile history checkpoint", async () => {
+    const adapter = new GmailAdapter(async () => "test-token", async (input) => {
+      assert.match(String(input), /\/profile$/);
+      return new Response(JSON.stringify({ historyId: "123456789" }), { status: 200 });
+    });
+    assert.equal(await adapter.getCurrentHistoryId(account), "123456789");
+  });
+
+  it("hydrates a Gmail message by ID for history synchronization", async () => {
+    const adapter = new GmailAdapter(async () => "test-token", async (input) => {
+      assert.match(String(input), /\/messages\/history-message\?format=full$/);
+      return new Response(JSON.stringify({
+        id: "history-message", threadId: "history-thread", internalDate: "1790000000000",
+        payload: { headers: [{ name: "From", value: "sender@example.com" }, { name: "Subject", value: "History update" }] },
+      }), { status: 200 });
+    });
+    const message = await adapter.getMessageById({ account, messageId: "history-message" });
+    assert.equal(message.externalMessageId, "history-message");
+    assert.equal(message.externalThreadId, "history-thread");
+    assert.equal(message.subject, "History update");
+  });
+
   it("lists labels as email folders", async () => {
     const adapter = new GmailAdapter(async () => "test-token", async (input) => {
       assert.match(String(input), /gmail\.googleapis\.com/);
