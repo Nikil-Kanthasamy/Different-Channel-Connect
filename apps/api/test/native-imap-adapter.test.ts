@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { extractNativeAttachment, parseNativeEmailSource } from "../src/email/native-imap-smtp-adapter.js";
+import { extractNativeAttachment, formatForwardedText, parseNativeEmailSource } from "../src/email/native-imap-smtp-adapter.js";
 
 describe("native IMAP MIME parsing", () => {
   it("extracts message headers, text and base64 attachment metadata", async () => {
