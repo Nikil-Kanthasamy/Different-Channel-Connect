@@ -23,7 +23,9 @@
     "helmet": "^8.0.0",
     "zod": "^3.24.1",
     "express-async-errors": "^3.1.1",
-    "ioredis": "^5.4.2"
+    "ioredis": "^5.4.2",
+    "imapflow": "^2.12.2",
+    "nodemailer": "^10.6.3"
   },
   "devDependencies": {
     "@types/cors": "^2.8.17",
