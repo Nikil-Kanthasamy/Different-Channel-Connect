@@ -161,10 +161,14 @@ export class GmailAdapter implements EmailProviderAdapter {
       "/messages/" + encodeURIComponent(input.messageId) +
         "/attachments/" + encodeURIComponent(input.attachmentId),
     );
-    const contentBase64 = (result.data ?? "").replace(/-/g, "+").replace(/_/g, "/");
+    const encoded = result.data ?? "";
+    const maxBytes = 10 * 1024 * 1024;
+    if ((result.size ?? 0) > maxBytes || encoded.length > Math.ceil(maxBytes / 3) * 4 + 4) {
+      throw new Error("Gmail attachment exceeds the 10 MiB retrieval limit");
+    }
+    const contentBase64 = encoded.replace(/-/g, "+").replace(/_/g, "/");
     const byteSize = Buffer.from(contentBase64, "base64").byteLength;
-    const reportedSize = result.size ?? byteSize;
-    if (Math.max(byteSize, reportedSize) > 10 * 1024 * 1024) {
+    if (byteSize > maxBytes) {
       throw new Error("Gmail attachment exceeds the 10 MiB retrieval limit");
     }
     return { contentBase64, byteSize };
