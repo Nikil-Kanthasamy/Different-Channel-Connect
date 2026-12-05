@@ -180,7 +180,8 @@ export function createLinkedInRouter(
         },
       });
       if (!attempt) {
-        response.status(400).json({ error: "LinkedIn OAuth attempt is invalid, expired, or already used" });
+        appUrl.searchParams.set("error", "This LinkedIn sign-in link is invalid or expired. Please try connecting again.");
+        response.redirect(303, appUrl.toString());
         return;
       }
       const claimed = await prisma.oAuthAttempt.updateMany({
@@ -188,7 +189,8 @@ export function createLinkedInRouter(
         data: { usedAt: new Date() },
       });
       if (claimed.count !== 1) {
-        response.status(409).json({ error: "LinkedIn OAuth callback has already been processed" });
+        appUrl.searchParams.set("error", "This LinkedIn sign-in link has already been used. Please start a new connection.");
+        response.redirect(303, appUrl.toString());
         return;
       }
       const tokens = await exchangeLinkedInCode({ code });
