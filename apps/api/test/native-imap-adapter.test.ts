@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { extractNativeAttachment, formatForwardedText, parseImapCursor, parseNativeEmailSource } from "../src/email/native-imap-smtp-adapter.js";
+import { extractNativeAttachment, formatForwardedText, parseImapCursor, parseNativeEmailSource, selectImapUidPage } from "../src/email/native-imap-smtp-adapter.js";
 
 describe("native IMAP MIME parsing", () => {
   it("extracts message headers, text and base64 attachment metadata", async () => {
@@ -68,5 +68,32 @@ describe("native IMAP MIME parsing", () => {
     for (const cursor of ["", "0", "-1", "1.5", "1e3", " 1", "4294967296", "9007199254740991", "x".repeat(16)]) {
       assert.throws(() => parseImapCursor(cursor), /Invalid IMAP pagination cursor/);
     }
+  });
+});
+
+describe("native IMAP UID page selection", () => {
+  it("pages forward from an exclusive UID checkpoint without duplicates", () => {
+    const page = selectImapUidPage([10, 20, 30, 41, 42, 43, 44], 2, undefined, 40);
+    assert.deepEqual(page.selected, [41, 42]);
+    assert.equal(page.nextCursor, "42");
+    assert.equal(page.highestUid, "42");
+  });
+
+  it("returns the highest scanned UID on the final forward page", () => {
+    const page = selectImapUidPage([10, 20, 30, 41, 42, 43], 2, undefined, 42);
+    assert.deepEqual(page.selected, [43]);
+    assert.equal(page.nextCursor, undefined);
+    assert.equal(page.highestUid, "43");
+  });
+
+  it("preserves backward pagination semantics for mailbox browsing", () => {
+    const page = selectImapUidPage([1, 2, 3, 4, 5], 2, 4);
+    assert.deepEqual(page.selected, [2, 3]);
+    assert.equal(page.nextCursor, "2");
+    assert.equal(page.highestUid, "3");
+  });
+
+  it("handles empty IMAP searches", () => {
+    assert.deepEqual(selectImapUidPage(false, 20), { selected: [], nextCursor: undefined, highestUid: undefined });
   });
 });
