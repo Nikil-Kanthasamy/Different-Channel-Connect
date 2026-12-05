@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { createLinkedInMemberPost, getLinkedInProfile, LinkedInApiError } from "../src/channels/linkedin-cloud.js";
+import { createLinkedInMemberPost, getLinkedInProfile, LinkedInApiError, refreshLinkedInToken } from "../src/channels/linkedin-cloud.js";
 
 describe("LinkedIn native member posting", () => {
   it("verifies a member profile through OpenID Connect", async () => {
@@ -10,6 +10,30 @@ describe("LinkedIn native member posting", () => {
       return new Response(JSON.stringify({ sub: "abc123_member", name: "Member", email: "member@example.com" }));
     });
     assert.deepEqual(profile, { id: "abc123_member", name: "Member", email: "member@example.com" });
+  });
+
+  it("refreshes LinkedIn OAuth tokens using the refresh-token grant", async () => {
+    const result = await refreshLinkedInToken({
+      refreshToken: "refresh-secret",
+      env: {
+        LINKEDIN_CLIENT_ID: "client-id",
+        LINKEDIN_CLIENT_SECRET: "client-secret",
+        LINKEDIN_REDIRECT_URI: "https://app.example.test/oauth/linkedin/callback",
+      } as NodeJS.ProcessEnv,
+      fetcher: async (url, init) => {
+        assert.equal(String(url), "https://www.linkedin.com/oauth/v2/accessToken");
+        assert.equal(init?.method, "POST");
+        const form = new URLSearchParams(String(init?.body));
+        assert.equal(form.get("grant_type"), "refresh_token");
+        assert.equal(form.get("refresh_token"), "refresh-secret");
+        assert.equal(form.get("client_id"), "client-id");
+        assert.equal(form.get("client_secret"), "client-secret");
+        return new Response(JSON.stringify({ access_token: "new-access", expires_in: 3600 }), { status: 200 });
+      },
+    });
+    assert.equal(result.access_token, "new-access");
+    assert.equal(result.expires_in, 3600);
+    assert.equal(result.refresh_token, undefined);
   });
 
   it("publishes a text post with the member URN and versioned REST headers", async () => {
