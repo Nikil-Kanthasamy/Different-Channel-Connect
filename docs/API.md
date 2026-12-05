@@ -32,6 +32,14 @@ These endpoints create a one-time persisted OAuth attempt and return `{ authoriz
 
 The callback exchanges the code with PKCE, retrieves the mailbox identity, enforces one-agent ownership, encrypts access/refresh tokens with AES-256-GCM, and creates or reconnects the account. Requires valid provider app credentials, a public callback URL, `OAUTH_STATE_SECRET` (at least 32 characters), and a base64-encoded 32-byte `TOKEN_ENCRYPTION_KEY`.
 
+## LinkedIn member-profile connection and publishing
+
+- `POST /agents/:agentId/providers/linkedin/connect` — begin native LinkedIn member OAuth and return the authorization URL.
+- `GET /oauth/linkedin/callback` — validate one-time signed state, exchange the authorization code, verify the member through OpenID Connect, and store encrypted credentials.
+- `POST /agents/:agentId/channels/:accountId/linkedin/posts` — publish a text-only post to the connected member profile. The account lookup is scoped to the authenticated tenant and agent.
+
+Requires LinkedIn app credentials, the exact registered redirect URI, `OAUTH_STATE_SECRET`, `TOKEN_ENCRYPTION_KEY`, and `LINKEDIN_API_VERSION`. This does not provide LinkedIn inbox messaging, organization publishing, or media publishing.
+
 
 ## Messaging endpoints
 
@@ -46,7 +54,7 @@ The callback exchanges the code with PKCE, retrieves the mailbox identity, enfor
 - POST /channels/unipile/callback/:callbackToken — Unipile Hosted Auth notification callback; not a user-facing route.
 - POST /channels/webhook/unipile — receives signed Unipile v2 events. Verify unipile-signature against the raw request body using UNIPILE_WEBHOOK_SECRET.
 
-WhatsApp and Instagram messaging use Meta APIs directly. Telegram uses its native Bot API. LinkedIn still uses the transitional Unipile v2 adapter; the IMAP email adapter also uses Unipile v2 email endpoints. Instagram webhook verification and ingestion are available at `GET/POST /webhooks/instagram`; configure the `messages` field and callback URL in the Meta App Dashboard. Set `INSTAGRAM_WEBHOOK_VERIFY_TOKEN`, `META_APP_SECRET`, and `INSTAGRAM_GRAPH_API_VERSION`. Instagram replies are restricted to the standard 24-hour window after a customer message. Instagram webhook message metadata also preserves Meta Business Agent `admin_text` and optional `handoff_reason` values (such as `human_requested`) when supplied. If Meta returns error `100` / subcode `2534037`, the API reports that Meta Business Agent currently owns the thread and instructs operators to wait for the `messaging_handovers` `pass_thread_control` event; the send is not retried automatically. Unipile webhook endpoints must be registered in the Unipile dashboard for the providers that still use it.
+WhatsApp and Instagram messaging use Meta APIs directly. Telegram uses its native Bot API. LinkedIn member-profile OAuth and text publishing use the native LinkedIn API; previously connected Unipile LinkedIn accounts remain on the transitional adapter. The IMAP email adapter still uses Unipile v2 email endpoints. Instagram webhook verification and ingestion are available at `GET/POST /webhooks/instagram`; configure the `messages` field and callback URL in the Meta App Dashboard. Set `INSTAGRAM_WEBHOOK_VERIFY_TOKEN`, `META_APP_SECRET`, and `INSTAGRAM_GRAPH_API_VERSION`. Instagram replies are restricted to the standard 24-hour window after a customer message. Instagram webhook message metadata also preserves Meta Business Agent `admin_text` and optional `handoff_reason` values (such as `human_requested`) when supplied. If Meta returns error `100` / subcode `2534037`, the API reports that Meta Business Agent currently owns the thread and instructs operators to wait for the `messaging_handovers` `pass_thread_control` event; the send is not retried automatically. Unipile webhook endpoints must be registered in the Unipile dashboard for the providers that still use it.
 
 
 
