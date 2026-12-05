@@ -103,3 +103,10 @@ The Outlook adapter exposes `syncFolderDelta` for Microsoft Graph per-folder mes
 ### Gmail incremental history synchronization
 
 The Gmail adapter exposes `syncHistory` using the Gmail History API. Store the latest `historyId` from a completed sync round as the next `startHistoryId`. If `nextPageToken` is returned, continue the same round with that token before advancing the stored history checkpoint. Reconcile `addedMessageIds`, `changedMessageIds`, and `deletedMessageIds` against message records; fetch current message content for additions/changes before persisting. The adapter provides one history page only; scheduling, durable checkpoints, message hydration, and database transactions remain worker responsibilities.
+
+
+### Background email synchronization
+
+The API starts a background mailbox indexing worker for connected Gmail, Outlook, and IMAP/SMTP accounts. It enumerates provider folders, reads one bounded thread page per folder per cycle, fetches message details, and idempotently upserts conversations, messages, and attachment metadata. Per-account folder continuation state is stored in the existing `SyncCursor.cursor` JSON string; `ChannelAccount.lastSyncAt` is updated after all folders finish. The worker polls every 60 seconds and starts a fresh folder scan after a five-minute account interval.
+
+This is an initial periodic indexing implementation, not yet a provider-native incremental sync scheduler: Gmail History and Outlook delta page methods are available but are not yet wired into the worker. Message hydration currently fetches up to the adapter's supported page size for each thread. Deploy only one API worker instance for mailbox sync until a distributed lease/claim mechanism is added; the in-process guard does not coordinate multiple replicas. Configure OAuth credentials and encryption keys before enabling mailbox accounts.
