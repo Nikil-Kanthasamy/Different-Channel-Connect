@@ -11,6 +11,7 @@ import { evaluateAccountCapacity } from "./channels/capacity.js";
 import { emailOAuthReadiness } from "./email/oauth-config.js";
 import { createEmailOAuthRouter } from "./email/oauth-routes.js";
 import { createEmailInboxRouter } from "./email/inbox-routes.js";
+import { startEmailSyncWorker } from "./email/sync-worker.js";
 import { createNativeImapRouter } from "./email/native-imap-routes.js";
 import { createUnipileRouter } from "./channels/unipile-routes.js";
 import { createMessagingRouter } from "./channels/messaging-routes.js";
@@ -305,11 +306,13 @@ const server = app.listen(port, () => {
 const stopWebhookRecovery = startUnipileWebhookRecoveryWorker(prisma);
 const stopWhatsAppWebhookRecovery = startWhatsAppWebhookRecoveryWorker(prisma);
 const stopTelegramWebhookRecovery = startTelegramWebhookRecoveryWorker(prisma);
+const stopEmailSync = startEmailSyncWorker(prisma);
 
 async function shutdown() {
   stopWebhookRecovery();
   stopWhatsAppWebhookRecovery();
   stopTelegramWebhookRecovery();
+  stopEmailSync();
   server.close();
   await prisma.$disconnect();
   if (redis) await redis.quit().catch(() => redis.disconnect());
