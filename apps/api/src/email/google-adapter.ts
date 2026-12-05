@@ -196,7 +196,7 @@ export class GmailAdapter implements EmailProviderAdapter {
   async getCurrentHistoryId(account: ConnectedAccount): Promise<string> {
     if (account.provider !== "gmail") throw new Error("Gmail profile requires a Gmail account");
     const profile = await this.request<{ historyId?: string }>(account, "/profile");
-    if (!profile.historyId || !/^\\d{1,30}$/.test(profile.historyId)) {
+    if (!profile.historyId || !/^\d{1,30}$/.test(profile.historyId)) {
       throw new Error("Gmail profile did not return a valid history ID");
     }
     return profile.historyId;
