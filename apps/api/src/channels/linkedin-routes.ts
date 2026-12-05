@@ -3,7 +3,7 @@ import { Router, type RequestHandler } from "express";
 import { Prisma, PrismaClient, Provider } from "@prisma/client";
 import { z } from "zod";
 import { evaluateAccountCapacity } from "./capacity.js";
-import { buildLinkedInAuthorizationUrl, createLinkedInMemberPost, exchangeLinkedInCode, getLinkedInOAuthConfig, getLinkedInProfile } from "./linkedin-cloud.js";
+import { buildLinkedInAuthorizationUrl, createLinkedInMemberPost, exchangeLinkedInCode, getLinkedInOAuthConfig, getLinkedInProfile, LinkedInApiError } from "./linkedin-cloud.js";
 import { createOAuthState, verifyOAuthState } from "../email/oauth.js";
 import { decodeEncryptionKey, decryptSecret, encryptSecret } from "../security/token-crypto.js";
 
@@ -319,7 +319,13 @@ export function createLinkedInRouter(
       });
       response.status(201).json({ postId: result.postId, acceptedAt: result.acceptedAt });
     } catch (error) {
-      response.status(502).json({ error: error instanceof Error ? error.message : "LinkedIn post failed" });
+      if (error instanceof LinkedInApiError && error.status === 401) {
+        await prisma.channelAccount.update({ where: { id: account.id }, data: { status: "RECONNECT_REQUIRED" } });
+        response.status(409).json({ error: "LinkedIn rejected the access token. Reconnect the member account to continue publishing." });
+        return;
+      }
+      const status = error instanceof LinkedInApiError && error.status === 403 ? 403 : 502;
+      response.status(status).json({ error: error instanceof Error ? error.message : "LinkedIn post failed" });
     }
   });
 
