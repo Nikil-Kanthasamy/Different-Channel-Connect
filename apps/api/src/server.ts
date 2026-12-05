@@ -303,14 +303,15 @@ app.use((error: unknown, _request: express.Request, response: express.Response, 
 const server = app.listen(port, () => {
   console.log("Different Channel Connect API listening on port " + port);
 });
-const stopWebhookRecovery = startUnipileWebhookRecoveryWorker(prisma);
-const stopWhatsAppWebhookRecovery = startWhatsAppWebhookRecoveryWorker(prisma);
-const stopTelegramWebhookRecovery = startTelegramWebhookRecoveryWorker(prisma);
 const emailSyncLeaseClient = redis ? {
   set: (key: string, value: string, px: "PX", ttlMs: number, nx: "NX") => redis.set(key, value, px, ttlMs, nx),
   eval: (script: string, numberOfKeys: number, ...args: string[]) => redis.eval(script, numberOfKeys, ...args),
 } : undefined;
-const stopEmailSync = startEmailSyncWorker(prisma, emailSyncLeaseClient ? { leaseClient: emailSyncLeaseClient } : {});
+const recoveryWorkerOptions = emailSyncLeaseClient ? { leaseClient: emailSyncLeaseClient } : {};
+const stopWebhookRecovery = startUnipileWebhookRecoveryWorker(prisma, recoveryWorkerOptions);
+const stopWhatsAppWebhookRecovery = startWhatsAppWebhookRecoveryWorker(prisma, recoveryWorkerOptions);
+const stopTelegramWebhookRecovery = startTelegramWebhookRecoveryWorker(prisma, recoveryWorkerOptions);
+const stopEmailSync = startEmailSyncWorker(prisma, recoveryWorkerOptions);
 
 async function shutdown() {
   stopWebhookRecovery();
