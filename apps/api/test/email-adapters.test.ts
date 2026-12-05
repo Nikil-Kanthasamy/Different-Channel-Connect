@@ -3,12 +3,32 @@ import { describe, it } from "node:test";
 import type { ConnectedAccount } from "../src/channels/adapter.js";
 import { GmailAdapter } from "../src/email/google-adapter.js";
 import { MicrosoftGraphAdapter } from "../src/email/microsoft-adapter.js";
+import { createEmailAdapterRegistry } from "../src/email/registry.js";
 
 const account: ConnectedAccount = {
   provider: "gmail",
   externalAccountId: "account-1",
   capabilities: ["list_conversations", "read_messages", "send_messages"],
 };
+
+describe("email adapter registry", () => {
+  it("routes native IMAP accounts to the direct adapter and legacy accounts to Unipile", () => {
+    const registry = createEmailAdapterRegistry(
+      async () => "access-token",
+      async () => ({
+        imap: { host: "imap.example.test", port: 993, secure: true, username: "user", password: "secret" },
+        smtp: { host: "smtp.example.test", port: 587, secure: false, username: "user", password: "secret" },
+      }),
+    );
+    const connected = {
+      provider: "imap_smtp",
+      externalAccountId: "native:user@example.test",
+      capabilities: [],
+    };
+    assert.equal(registry.get("imap_smtp", { ...connected, metadata: { transport: "native" } })?.constructor.name, "NativeImapSmtpAdapter");
+    assert.equal(registry.get("imap_smtp", { ...connected, metadata: {} })?.constructor.name, "UnipileEmailAdapter");
+  });
+});
 
 describe("GmailAdapter", () => {
   it("lists labels as email folders", async () => {
