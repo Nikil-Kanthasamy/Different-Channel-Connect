@@ -213,7 +213,10 @@ export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWor
   }) {
     if (!["GMAIL", "OUTLOOK", "IMAP_SMTP"].includes(account.provider)) return;
     if ((retryState.get(account.id)?.retryAt ?? 0) > Date.now()) return;
-    if (account.lastSyncAt && Date.now() - account.lastSyncAt.getTime() < accountIntervalMs) return;
+    const cursorRow = await prisma.syncCursor.findUnique({ where: { channelAccountId: account.id } });
+    const progress = parseEmailSyncProgress(cursorRow?.cursor);
+    const hasPendingPage = Boolean(progress.gmailPageToken) || Object.values(progress.folders).some((state) => Boolean(state.nextCursor));
+    if (!hasPendingPage && account.lastSyncAt && Date.now() - account.lastSyncAt.getTime() < accountIntervalMs) return;
     const providerId = account.provider.toLowerCase();
     const definition = getProvider(providerId);
     if (!definition) return;
@@ -237,8 +240,6 @@ export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWor
     const adapter = registry.get(providerId, connected);
     if (!adapter) return;
     const folders = await adapter.listFolders(connected);
-    const cursorRow = await prisma.syncCursor.findUnique({ where: { channelAccountId: account.id } });
-    const progress = parseEmailSyncProgress(cursorRow?.cursor);
     if (account.provider === "GMAIL" && "syncHistory" in adapter && progress.gmailHistoryId) {
       const gmailAdapter = adapter as EmailProviderAdapter & {
         syncHistory(input: { account: ConnectedAccount; startHistoryId: string; pageToken?: string; maxResults?: number }): Promise<{
