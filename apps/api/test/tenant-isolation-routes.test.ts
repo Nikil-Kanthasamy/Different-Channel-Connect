@@ -20,6 +20,8 @@ const authContext = {
 async function exerciseScopedRoute(
   routerFactory: (prisma: PrismaClient, auth: RequestHandler) => express.Router,
   path: string,
+  method = "GET",
+  body?: string,
 ) {
   let capturedWhere: Record<string, unknown> | undefined;
   const prisma = {
@@ -43,7 +45,11 @@ async function exerciseScopedRoute(
   try {
     const address = server.address();
     assert.ok(address && typeof address === "object");
-    const response = await fetch("http://127.0.0.1:" + address.port + path);
+    const response = await fetch("http://127.0.0.1:" + address.port + path, {
+      method,
+      headers: body ? { "Content-Type": "application/json" } : undefined,
+      body,
+    });
     assert.equal(response.status, 404);
     assert.equal(capturedWhere?.id, "account-from-another-tenant");
     assert.equal(capturedWhere?.agentId, "agent-from-another-tenant");
@@ -79,6 +85,8 @@ describe("tenant isolation on connected-account routes", () => {
     await exerciseScopedRoute(
       createLinkedInRouter,
       "/agents/agent-from-another-tenant/channels/account-from-another-tenant/linkedin/posts",
+      "POST",
+      JSON.stringify({ text: "tenant isolation check" }),
     );
   });
 });
