@@ -13,7 +13,7 @@ describe("email sync checkpoint parsing", () => {
   });
 
   it("preserves Gmail history checkpoints and continuation tokens", () => {
-    const value = { folders: {}, gmailHistoryId: "123456", gmailPageToken: "opaque-page", gmailTargetHistoryId: "123999" };
+    const value = { folders: {}, gmailHistoryId: "123456", gmailInitialHistoryId: "122999", gmailPageToken: "opaque-page", gmailTargetHistoryId: "123999" };
     assert.deepEqual(parseEmailSyncProgress(JSON.stringify(value)), value);
   });
 
