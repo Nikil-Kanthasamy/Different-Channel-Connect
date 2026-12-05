@@ -67,3 +67,34 @@ export async function resolveEmailAccessToken(prisma: PrismaClient, channelAccou
   });
   return result.access_token;
 }
+
+export interface NativeImapSmtpCredentials {
+  imap: { host: string; port: number; secure: boolean; username: string; password: string };
+  smtp: { host: string; port: number; secure: boolean; username: string; password: string };
+}
+
+export async function resolveNativeImapSmtpCredentials(
+  prisma: PrismaClient,
+  channelAccountId: string,
+): Promise<NativeImapSmtpCredentials> {
+  const account = await prisma.channelAccount.findUnique({
+    where: { id: channelAccountId },
+    include: { credential: true },
+  });
+  if (account?.provider !== "IMAP_SMTP" || !account.credential?.secretCipher) {
+    throw new Error("Native IMAP/SMTP credentials are missing");
+  }
+  const value = JSON.parse(open(account.credential.secretCipher)) as Partial<NativeImapSmtpCredentials>;
+  const validServer = (server: unknown): server is NativeImapSmtpCredentials["imap"] => {
+    if (!server || typeof server !== "object") return false;
+    const item = server as Record<string, unknown>;
+    return typeof item.host === "string" && typeof item.port === "number" &&
+      Number.isInteger(item.port) && item.port > 0 && item.port <= 65535 &&
+      typeof item.secure === "boolean" && typeof item.username === "string" &&
+      typeof item.password === "string";
+  };
+  if (!validServer(value.imap) || !validServer(value.smtp)) {
+    throw new Error("Stored native IMAP/SMTP credentials are invalid");
+  }
+  return { imap: value.imap, smtp: value.smtp };
+}
