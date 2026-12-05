@@ -292,7 +292,7 @@ export class UnipileEmailAdapter implements EmailProviderAdapter {
       }
       forwardedAttachments.push({
         fileName: attachment.name ?? "attachment",
-        mimeType: attachment.mime,
+        mimeType: attachment.mime ?? "application/octet-stream",
         contentBase64: downloaded.contentBase64,
       });
     }
