@@ -6,7 +6,7 @@ import { resolveEmailAccessToken, resolveNativeImapSmtpCredentials } from "./tok
 import type { EmailProviderAdapter, EmailThread } from "./types.js";
 
 type FolderProgress = { nextCursor?: string; deltaCursor?: string };
-type AccountProgress = { folders: Record<string, FolderProgress> };
+type AccountProgress = { folders: Record<string, FolderProgress>; gmailHistoryId?: string; gmailPageToken?: string; gmailTargetHistoryId?: string };
 
 export function parseEmailSyncProgress(value: string | null | undefined): AccountProgress {
   if (!value) return { folders: {} };
@@ -117,6 +117,75 @@ async function persistThreadPage(
   }
 }
 
+async function persistNormalizedMessage(
+  prisma: PrismaClient,
+  accountId: string,
+  message: import("../channels/adapter.js").NormalizedMessage,
+) {
+  const conversation = await prisma.conversation.upsert({
+    where: { channelAccountId_externalThreadId: { channelAccountId: accountId, externalThreadId: message.externalThreadId } },
+    create: {
+      channelAccountId: accountId,
+      externalThreadId: message.externalThreadId,
+      subject: message.subject,
+      lastMessageAt: message.sentAt ?? message.receivedAt,
+    },
+    update: {
+      subject: message.subject,
+      lastMessageAt: message.sentAt ?? message.receivedAt,
+    },
+    select: { id: true },
+  });
+  const saved = await prisma.message.upsert({
+    where: { conversationId_externalMessageId: { conversationId: conversation.id, externalMessageId: message.externalMessageId } },
+    create: {
+      conversationId: conversation.id,
+      externalMessageId: message.externalMessageId,
+      direction: message.direction,
+      senderExternalId: message.sender?.externalId ?? message.sender?.address,
+      senderDisplayName: message.sender?.displayName,
+      subject: message.subject,
+      textBody: message.textBody,
+      htmlBody: message.htmlBody,
+      sentAt: message.sentAt,
+      receivedAt: message.receivedAt,
+      metadata: jsonValue(message.metadata),
+    },
+    update: {
+      direction: message.direction,
+      senderExternalId: message.sender?.externalId ?? message.sender?.address,
+      senderDisplayName: message.sender?.displayName,
+      subject: message.subject,
+      textBody: message.textBody,
+      htmlBody: message.htmlBody,
+      sentAt: message.sentAt,
+      receivedAt: message.receivedAt,
+      metadata: jsonValue(message.metadata),
+    },
+    select: { id: true },
+  });
+  for (const attachment of message.attachments ?? []) {
+    const attachmentId = "sync:" + saved.id + ":" + (attachment.providerFileId ?? attachment.fileName).slice(0, 180);
+    await prisma.messageAttachment.upsert({
+      where: { id: attachmentId },
+      create: {
+        id: attachmentId,
+        messageId: saved.id,
+        fileName: attachment.fileName,
+        mimeType: attachment.mimeType,
+        byteSize: attachment.byteSize === undefined ? undefined : BigInt(attachment.byteSize),
+        providerFileId: attachment.providerFileId,
+      },
+      update: {
+        fileName: attachment.fileName,
+        mimeType: attachment.mimeType,
+        byteSize: attachment.byteSize === undefined ? undefined : BigInt(attachment.byteSize),
+        providerFileId: attachment.providerFileId,
+      },
+    });
+  }
+}
+
 export interface EmailSyncWorkerOptions {
   intervalMs?: number;
   accountIntervalMs?: number;
@@ -170,6 +239,62 @@ export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWor
     const folders = await adapter.listFolders(connected);
     const cursorRow = await prisma.syncCursor.findUnique({ where: { channelAccountId: account.id } });
     const progress = parseEmailSyncProgress(cursorRow?.cursor);
+    if (account.provider === "GMAIL" && "syncHistory" in adapter && progress.gmailHistoryId) {
+      const gmailAdapter = adapter as EmailProviderAdapter & {
+        syncHistory(input: { account: ConnectedAccount; startHistoryId: string; pageToken?: string; maxResults?: number }): Promise<{
+          addedMessageIds: string[]; changedMessageIds: string[]; deletedMessageIds: string[]; nextPageToken?: string; historyId?: string;
+        }>;
+        getMessageById(input: { account: ConnectedAccount; messageId: string }): Promise<import("../channels/adapter.js").NormalizedMessage>;
+      };
+      try {
+        const page = await gmailAdapter.syncHistory({
+          account: connected,
+          startHistoryId: progress.gmailHistoryId,
+          pageToken: progress.gmailPageToken,
+          maxResults: 500,
+        });
+        const changedIds = [...new Set([...page.addedMessageIds, ...page.changedMessageIds])];
+        for (const messageId of changedIds) {
+          const message = await gmailAdapter.getMessageById({ account: connected, messageId });
+          await persistNormalizedMessage(prisma, account.id, message);
+        }
+        if (page.deletedMessageIds.length) {
+          await prisma.message.deleteMany({
+            where: {
+              externalMessageId: { in: page.deletedMessageIds },
+              conversation: { is: { channelAccountId: account.id } },
+            },
+          });
+        }
+        if (page.nextPageToken) {
+          progress.gmailPageToken = page.nextPageToken;
+          progress.gmailTargetHistoryId = page.historyId ?? progress.gmailTargetHistoryId;
+        } else {
+          progress.gmailHistoryId = page.historyId ?? progress.gmailTargetHistoryId ?? progress.gmailHistoryId;
+          delete progress.gmailPageToken;
+          delete progress.gmailTargetHistoryId;
+          await prisma.channelAccount.update({ where: { id: account.id }, data: { lastSyncAt: new Date() } });
+        }
+        await prisma.syncCursor.upsert({
+          where: { channelAccountId: account.id },
+          create: { channelAccountId: account.id, cursor: JSON.stringify(progress) },
+          update: { cursor: JSON.stringify(progress) },
+        });
+        retryState.delete(account.id);
+        return;
+      } catch (error) {
+        if (!/^Gmail API 404:/.test(error instanceof Error ? error.message : String(error))) throw error;
+        // Gmail history expires; discard the stale checkpoint and rebuild a full snapshot.
+        delete progress.gmailHistoryId;
+        delete progress.gmailPageToken;
+        delete progress.gmailTargetHistoryId;
+        await prisma.syncCursor.upsert({
+          where: { channelAccountId: account.id },
+          create: { channelAccountId: account.id, cursor: JSON.stringify(progress) },
+          update: { cursor: JSON.stringify(progress) },
+        });
+      }
+    }
     if (account.provider === "OUTLOOK" && "syncFolderDelta" in adapter) {
       for (const folder of folders) {
         const folderProgress = progress.folders[folder.id] ?? {};
@@ -322,6 +447,17 @@ export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWor
     });
     if (allFoldersComplete) {
       await prisma.channelAccount.update({ where: { id: account.id }, data: { lastSyncAt: new Date() } });
+      if (account.provider === "GMAIL" && "getCurrentHistoryId" in adapter) {
+        const gmailAdapter = adapter as EmailProviderAdapter & { getCurrentHistoryId(account: ConnectedAccount): Promise<string> };
+        progress.gmailHistoryId = await gmailAdapter.getCurrentHistoryId(connected);
+        delete progress.gmailPageToken;
+        delete progress.gmailTargetHistoryId;
+        await prisma.syncCursor.upsert({
+          where: { channelAccountId: account.id },
+          create: { channelAccountId: account.id, cursor: JSON.stringify(progress) },
+          update: { cursor: JSON.stringify(progress) },
+        });
+      }
     }
     retryState.delete(account.id);
   }
