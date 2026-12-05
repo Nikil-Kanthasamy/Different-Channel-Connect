@@ -1,0 +1,94 @@
+import assert from "node:assert/strict";
+import { once } from "node:events";
+import express, { type RequestHandler } from "express";
+import type { PrismaClient } from "@prisma/client";
+import { describe, it } from "node:test";
+import { createEmailInboxRouter } from "../src/email/inbox-routes.js";
+
+async function postSend(body: unknown) {
+  const prisma = {
+    channelAccount: {
+      findFirst: async () => ({
+        id: "account-1",
+        tenantId: "tenant-1",
+        agentId: "agent-1",
+        provider: "GMAIL",
+        externalAccountId: "mailbox@example.test",
+        displayName: "Mailbox",
+        emailAddress: "mailbox@example.test",
+      }),
+    },
+  } as unknown as PrismaClient;
+  const auth: RequestHandler = (request, _response, next) => {
+    Object.assign(request, {
+      auth: {
+        userId: "user-1",
+        tenantId: "tenant-1",
+        sessionId: "session-1",
+        email: "owner@example.test",
+      },
+    });
+    next();
+  };
+  const app = express();
+  app.use(express.json());
+  app.use(createEmailInboxRouter(prisma, auth));
+  const server = app.listen(0);
+  await once(server, "listening");
+  try {
+    const address = server.address();
+    assert.ok(address && typeof address === "object");
+    return await fetch("http://127.0.0.1:" + address.port + "/agents/agent-1/email/accounts/account-1/send", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+}
+
+const baseMessage = {
+  to: [{ address: "recipient@example.test" }],
+  subject: "Attachment validation",
+  textBody: "See attached",
+  idempotencyKey: "attachment-test-1",
+};
+
+describe("email send attachment validation", () => {
+  it("rejects filenames containing header control characters", async () => {
+    const response = await postSend({
+      ...baseMessage,
+      attachments: [{
+        fileName: "invoice\\r\\nBcc: attacker@example.test.pdf",
+        mimeType: "application/pdf",
+        contentBase64: Buffer.from("file").toString("base64"),
+      }],
+    });
+    assert.equal(response.status, 400);
+  });
+
+  it("rejects malformed attachment base64", async () => {
+    const response = await postSend({
+      ...baseMessage,
+      attachments: [{
+        fileName: "invoice.pdf",
+        mimeType: "application/pdf",
+        contentBase64: "not base64!",
+      }],
+    });
+    assert.equal(response.status, 400);
+  });
+
+  it("rejects attachment payloads exceeding the per-file size limit", async () => {
+    const response = await postSend({
+      ...baseMessage,
+      attachments: [{
+        fileName: "large.pdf",
+        mimeType: "application/pdf",
+        contentBase64: "A".repeat(4_194_305),
+      }],
+    });
+    assert.equal(response.status, 400);
+  });
+});
