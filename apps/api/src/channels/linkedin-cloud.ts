@@ -65,7 +65,7 @@ export async function exchangeLinkedInCode(input: {
 }
 
 function apiVersion(value: string): string {
-  if (!/^\\d{6}$/.test(value)) throw new Error("LINKEDIN_API_VERSION must use YYYYMM format");
+  if (!/^[0-9]{6}$/.test(value)) throw new Error("LINKEDIN_API_VERSION must use YYYYMM format");
   return value;
 }
 
