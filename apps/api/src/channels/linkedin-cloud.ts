@@ -93,7 +93,7 @@ export async function refreshLinkedInToken(input: {
   });
   const data = await response.json() as LinkedInTokenResponse & { error?: string; error_description?: string };
   if (!response.ok) {
-    throw new Error("LinkedIn token refresh failed: " + (data.error_description ?? data.error ?? response.status));
+    throw new LinkedInApiError(response.status, "LinkedIn token refresh failed: " + (data.error_description ?? data.error ?? response.status));
   }
   if (!data.access_token) throw new Error("LinkedIn did not return a refreshed access token");
   return data;
