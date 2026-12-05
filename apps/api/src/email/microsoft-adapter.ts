@@ -31,6 +31,14 @@ type GraphAttachment = {
   size?: number;
   "@odata.type"?: string;
 };
+type GraphDeltaMessage = GraphMessage & { "@removed"?: { reason?: string } };
+export interface OutlookDeltaPage {
+  items: ReturnType<typeof graphMessage>[];
+  deletedMessageIds: string[];
+  nextCursor?: string;
+  deltaCursor?: string;
+}
+
 type GraphMessage = {
   id: string;
   conversationId: string;
@@ -132,6 +140,58 @@ export class MicrosoftGraphAdapter implements EmailProviderAdapter {
       unreadCount: folder.unreadItemCount,
       totalCount: folder.totalItemCount,
     }));
+  }
+
+  /**
+   * Fetches one page of Microsoft Graph per-folder delta changes.
+   * Persist nextCursor until the round completes; then persist deltaCursor
+   * and use it as the cursor for the next synchronization round.
+   */
+  async syncFolderDelta(input: {
+    account: ConnectedAccount;
+    folderId: string;
+    cursor?: string;
+    pageSize?: number;
+  }): Promise<OutlookDeltaPage> {
+    if (input.account.provider !== "outlook") {
+      throw new Error("Outlook delta sync requires an Outlook account");
+    }
+    if (!input.folderId || input.folderId.length > 512) {
+      throw new Error("Invalid Outlook folder ID");
+    }
+    const folderPath = "/me/mailFolders/" + encodeURIComponent(input.folderId) + "/messages/delta";
+    const cursorPath = graphCursorPath(input.cursor);
+    if (cursorPath && !cursorPath.includes("/messages/delta")) {
+      throw new Error("Invalid Microsoft Graph delta cursor");
+    }
+    const params = new URLSearchParams({
+      "$top": String(Math.min(Math.max(input.pageSize ?? 50, 1), 100)),
+      "$select": "id,conversationId,subject,body,from,toRecipients,ccRecipients,receivedDateTime,sentDateTime,isRead,hasAttachments,internetMessageId",
+    });
+    const page = await this.request<{
+      value?: GraphDeltaMessage[];
+      "@odata.nextLink"?: string;
+      "@odata.deltaLink"?: string;
+    }>(input.account, cursorPath ?? folderPath + "?" + params);
+    const changes = page.value ?? [];
+    const deletedMessageIds = changes
+      .filter((message) => Boolean(message["@removed"]))
+      .map((message) => message.id);
+    const liveMessages = changes.filter((message) => !message["@removed"]);
+    const items = await mapWithConcurrency(liveMessages, 4, async (message) => {
+      if (!message.hasAttachments) return graphMessage(message, input.account.address);
+      const attachmentPage = await this.request<{ value?: GraphAttachment[] }>(
+        input.account,
+        "/me/messages/" + encodeURIComponent(message.id) + "/attachments?$select=id,name,contentType,size",
+      );
+      return graphMessage({ ...message, attachments: attachmentPage.value ?? [] }, input.account.address);
+    });
+    return {
+      items,
+      deletedMessageIds,
+      nextCursor: page["@odata.nextLink"],
+      deltaCursor: page["@odata.deltaLink"],
+    };
   }
 
   async listThreads(input: { account: ConnectedAccount; folderId?: string; query?: string; cursor?: string; limit: number }) {
