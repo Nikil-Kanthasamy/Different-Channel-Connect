@@ -5,7 +5,7 @@ import nodemailer from "nodemailer";
 import { evaluateAccountCapacity } from "../channels/capacity.js";
 import { decodeEncryptionKey, encryptSecret } from "../security/token-crypto.js";
 import type { NativeImapSmtpCredentials } from "./native-imap-smtp-adapter.js";
-import { assertPublicMailHost } from "./native-imap-security.js";
+import { resolvePublicMailHost } from "./native-imap-security.js";
 
 const serverSchema = (ports: number[]) => ({
   host: (value: unknown): value is string => typeof value === "string" &&
@@ -65,8 +65,8 @@ export function createNativeImapRouter(prisma: PrismaClient, requireAuth: Reques
       return;
     }
     try {
-      await assertPublicMailHost(String(imap!.host));
-      await assertPublicMailHost(String(smtp!.host));
+      const imapTarget = await resolvePublicMailHost(String(imap!.host));
+      const smtpTarget = await resolvePublicMailHost(String(smtp!.host));
       const credentials: NativeImapSmtpCredentials = {
         imap: {
           host: String(imap!.host), port: Number(imap!.port), secure: Boolean(imap!.secure),
@@ -78,12 +78,12 @@ export function createNativeImapRouter(prisma: PrismaClient, requireAuth: Reques
         },
       };
       const imapClient = new ImapFlow({
-        host: credentials.imap.host,
+        host: imapTarget.address,
         port: credentials.imap.port,
         secure: credentials.imap.secure,
         doSTARTTLS: credentials.imap.port === 143,
         auth: { user: credentials.imap.username, pass: credentials.imap.password },
-        tls: { rejectUnauthorized: true },
+        tls: { rejectUnauthorized: true, servername: credentials.imap.host },
         connectionTimeout: 30_000,
         greetingTimeout: 15_000,
         socketTimeout: 60_000,
@@ -94,12 +94,12 @@ export function createNativeImapRouter(prisma: PrismaClient, requireAuth: Reques
       await imapClient.logout();
 
       const smtpClient = nodemailer.createTransport({
-        host: credentials.smtp.host,
+        host: smtpTarget.address,
         port: credentials.smtp.port,
         secure: credentials.smtp.secure,
         requireTLS: !credentials.smtp.secure,
         auth: { user: credentials.smtp.username, pass: credentials.smtp.password },
-        tls: { rejectUnauthorized: true },
+        tls: { rejectUnauthorized: true, servername: credentials.smtp.host },
         connectionTimeout: 30_000,
         greetingTimeout: 15_000,
         socketTimeout: 60_000,
