@@ -305,7 +305,7 @@ export class NativeImapSmtpAdapter implements EmailProviderAdapter {
     const forwardedAttachments = original.attachments.map((attachment) => ({
       fileName: attachment.filename || "attachment",
       mimeType: attachment.mimeType,
-      contentBase64: typeof attachment.content === "string" ? attachment.content : Buffer.from(attachment.content).toString("base64"),
+      contentBase64: typeof attachment.content === "string" ? attachment.content : Buffer.from(new Uint8Array(attachment.content)).toString("base64"),
     }));
     const totalBytes = forwardedAttachments.reduce((sum, item) => sum + Buffer.from(item.contentBase64, "base64").byteLength, 0);
     if (forwardedAttachments.some((item) => Buffer.from(item.contentBase64, "base64").byteLength > 3 * 1024 * 1024) ||
