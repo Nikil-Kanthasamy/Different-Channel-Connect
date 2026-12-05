@@ -320,7 +320,7 @@ async function shutdown() {
     stopTelegramWebhookRecovery(),
     stopEmailSync(),
   ]);
-  server.close();
+  await new Promise<void>((resolve) => server.close(() => resolve()));
   await prisma.$disconnect();
   if (redis) await redis.quit().catch(() => redis.disconnect());
 }
