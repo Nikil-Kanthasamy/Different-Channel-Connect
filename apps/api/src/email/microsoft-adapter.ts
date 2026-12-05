@@ -161,7 +161,7 @@ export class MicrosoftGraphAdapter implements EmailProviderAdapter {
     }
     const folderPath = "/me/mailFolders/" + encodeURIComponent(input.folderId) + "/messages/delta";
     const cursorPath = graphCursorPath(input.cursor);
-    if (cursorPath && !cursorPath.includes("/messages/delta")) {
+    if (cursorPath && cursorPath.split("?")[0] !== folderPath) {
       throw new Error("Invalid Microsoft Graph delta cursor");
     }
     const params = new URLSearchParams({
