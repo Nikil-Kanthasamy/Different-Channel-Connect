@@ -73,7 +73,7 @@ describe("native IMAP MIME parsing", () => {
 
 describe("native IMAP UID page selection", () => {
   it("pages forward from an exclusive UID checkpoint without duplicates", () => {
-    const page = selectImapUidPage([10, 20, 30, 41, 42, 43, 44], 2, undefined, 40);
+    const page = selectImapUidPage([44, 20, 41, 10, 43, 30, 42], 2, undefined, 40);
     assert.deepEqual(page.selected, [41, 42]);
     assert.equal(page.nextCursor, "42");
     assert.equal(page.highestUid, "42");
