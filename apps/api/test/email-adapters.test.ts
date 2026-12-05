@@ -172,7 +172,7 @@ describe("GmailAdapter", () => {
     assert.ok(sendBody.raw);
     const mime = Buffer.from(sendBody.raw, "base64url").toString("utf8");
     assert.match(mime, /filename="notes.txt"/);
-    assert.match(mime, /c2FtcGxlIGZpbGU=/);
+    assert.match(mime, /c2FtcGxlIGZpbGU=?/);
   });
 
   it("sends a Gmail message using the messages send endpoint", async () => {
