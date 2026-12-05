@@ -394,6 +394,11 @@ describe("MicrosoftGraphAdapter", () => {  it("reads one page of Outlook folder 
       folderId: "inbox",
       cursor: "https://graph.microsoft.com/v1.0/me/messages?$skip=10",
     }), /Invalid Microsoft Graph delta cursor/);
+    await assert.rejects(adapter.syncFolderDelta({
+      account: { ...account, provider: "outlook" },
+      folderId: "inbox",
+      cursor: "https://graph.microsoft.com/v1.0/me/mailFolders/sentitems/messages/delta?$skiptoken=foreign",
+    }), /Invalid Microsoft Graph delta cursor/);
   });
 
 
