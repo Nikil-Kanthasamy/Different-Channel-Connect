@@ -15,7 +15,7 @@ export function buildSyncedAttachmentId(
   attachment: { providerFileId?: string; fileName: string },
   index: number,
 ): string {
-  const key = attachment.providerFileId ?? (attachment.fileName + ":" + index);
+  const key = attachment.providerFileId || (attachment.fileName + ":" + index);
   const digest = createHash("sha256").update(key).digest("hex");
   return "sync:" + messageId + ":" + digest;
 }
