@@ -3,6 +3,7 @@ import type { ConnectedAccount } from "../channels/adapter.js";
 import { getProvider } from "../channels/catalog.js";
 import { createEmailAdapterRegistry } from "./registry.js";
 import { resolveEmailAccessToken, resolveNativeImapSmtpCredentials } from "./token-resolver.js";
+import type { EmailProviderAdapter, EmailThread } from "./types.js";
 
 type FolderProgress = { nextCursor?: string };
 type AccountProgress = { folders: Record<string, FolderProgress> };
@@ -28,10 +29,8 @@ async function persistThreadPage(
   prisma: PrismaClient,
   accountId: string,
   connected: ConnectedAccount,
-  adapter: ReturnType<typeof createEmailAdapterRegistry> extends infer R
-    ? R extends { get: (...args: never[]) => infer A } ? NonNullable<A> : never
-    : never,
-  threads: Array<{ externalThreadId: string; subject?: string; participants: Array<{ address: string; name?: string }>; lastMessageAt?: Date }>,
+  adapter: EmailProviderAdapter,
+  threads: EmailThread[],
 ) {
   for (const thread of threads) {
     const conversation = await prisma.conversation.upsert({
