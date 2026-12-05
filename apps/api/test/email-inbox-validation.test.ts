@@ -91,4 +91,17 @@ describe("email send attachment validation", () => {
     });
     assert.equal(response.status, 400);
   });
+
+  it("rejects aggregate attachments exceeding the combined size limit", async () => {
+    const contentBase64 = Buffer.alloc(2_400_000).toString("base64");
+    const response = await postSend({
+      ...baseMessage,
+      attachments: Array.from({ length: 4 }, (_, index) => ({
+        fileName: `part-${index}.pdf`,
+        mimeType: "application/pdf",
+        contentBase64,
+      })),
+    });
+    assert.equal(response.status, 400);
+  });
 });
