@@ -93,3 +93,8 @@ Email thread and message list endpoints return `nextCursor` when another page is
 ## Not yet implemented
 
 Unipile webhook-to-agent automation workers, email background synchronization and initial mailbox indexing, attachment previews for remaining channel UIs, production UI polish, live provider integration verification, and robust production rate limiting/monitoring remain outstanding. Instagram inbound media is downloaded from allowlisted Meta CDN hosts, stored server-side, and exposed to the authenticated message UI through tenant-scoped attachment URLs. This API is still a development branch; review security controls and deploy migrations before public use.
+
+
+### Outlook folder delta synchronization
+
+The Outlook adapter exposes `syncFolderDelta` for Microsoft Graph per-folder message delta queries. Call it once per folder. During an incomplete round, persist and replay `nextCursor` exactly as returned. When `deltaCursor` is returned, the round is complete; persist it and use it on the next sync cycle. Apply `deletedMessageIds` as tombstones/removals in the local message store. The adapter returns one page at a time; a durable worker, transactional persistence, and scheduling are separate responsibilities and are not yet enabled by this method.
