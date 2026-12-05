@@ -100,7 +100,7 @@ export function selectImapUidPage(
     nextCursor: eligible.length > selected.length && selected.length
       ? String(afterUid !== undefined ? Math.max(...selected) : Math.min(...selected))
       : undefined,
-    highestUid: uidPage.highestUid,
+    highestUid: selected.length ? String(Math.max(...selected)) : undefined,
   };
 }
 
