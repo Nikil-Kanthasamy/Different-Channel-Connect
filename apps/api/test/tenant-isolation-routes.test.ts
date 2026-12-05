@@ -74,6 +74,13 @@ describe("tenant isolation on connected-account routes", () => {
       "/agents/agent-from-another-tenant/accounts/account-from-another-tenant/sender-rules",
     );
   });
+
+  it("scopes LinkedIn member publishing account lookups to the authenticated tenant and requested agent", async () => {
+    await exerciseScopedRoute(
+      createLinkedInRouter,
+      "/agents/agent-from-another-tenant/channels/account-from-another-tenant/linkedin/posts",
+    );
+  });
 });
 
 
