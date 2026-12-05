@@ -63,4 +63,16 @@ describe("native IMAP/SMTP connection route validation", () => {
     const response = await postConnect(validShape, false);
     assert.equal(response.status, 404);
   });
+
+  it("requires a valid encryption key before attempting outbound connections", async () => {
+    const previous = process.env.TOKEN_ENCRYPTION_KEY;
+    delete process.env.TOKEN_ENCRYPTION_KEY;
+    try {
+      const response = await postConnect(validShape, true);
+      assert.equal(response.status, 503);
+    } finally {
+      if (previous === undefined) delete process.env.TOKEN_ENCRYPTION_KEY;
+      else process.env.TOKEN_ENCRYPTION_KEY = previous;
+    }
+  });
 });
