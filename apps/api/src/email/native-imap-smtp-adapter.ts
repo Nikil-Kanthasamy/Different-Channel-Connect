@@ -69,7 +69,7 @@ export class NativeImapSmtpAdapter implements EmailProviderAdapter {
       for (const item of metadata) {
         if (item.size && item.size > 5 * 1024 * 1024) continue;
         const full = await client.fetchOne(item.uid, { uid: true, source: true }, { uid: true });
-        if (!full || !full.source) continue;
+        if (!full || full === false || !full.source) continue;
         const parsed = await PostalMime.parse(full.source, {
           attachmentEncoding: "base64",
           maxNestingDepth: 64,
@@ -80,7 +80,9 @@ export class NativeImapSmtpAdapter implements EmailProviderAdapter {
           uid: item.uid,
           parsed,
           flags: item.flags ?? new Set<string>(),
-          date: item.internalDate ?? undefined,
+          date: item.internalDate
+            ? (item.internalDate instanceof Date ? item.internalDate : new Date(item.internalDate))
+            : undefined,
         });
       }
       return output;
@@ -187,7 +189,7 @@ export class NativeImapSmtpAdapter implements EmailProviderAdapter {
       const lock = await client.getMailboxLock(folder);
       try {
         const full = await client.fetchOne(uid, { source: true }, { uid: true });
-        if (!full?.source) throw new Error("IMAP message was not found");
+        if (!full || full === false || !full.source) throw new Error("IMAP message was not found");
         if (full.source.byteLength > 15 * 1024 * 1024) throw new Error("IMAP message exceeds the 15 MiB parsing limit");
         const parsed = await PostalMime.parse(full.source, { attachmentEncoding: "base64", maxNestingDepth: 64, maxPartCount: 2000 });
         const attachment = parsed.attachments[index];
