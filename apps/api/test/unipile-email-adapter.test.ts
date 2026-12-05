@@ -81,7 +81,7 @@ describe("UnipileEmailAdapter", () => {
   it("preserves original attachments when forwarding an Unipile email", async () => {
     process.env.UNIPILE_DSN = "api.unipile.com";
     process.env.UNIPILE_ACCESS_TOKEN = "test-key";
-    let sentBody: Record<string, unknown> = {};
+    let sentForm: FormData | undefined;
     const adapter = new UnipileEmailAdapter(async (input, init) => {
       const url = String(input);
       if (url.endsWith("/emails/original-1")) {
@@ -96,7 +96,8 @@ describe("UnipileEmailAdapter", () => {
         return new Response(Buffer.from("sample file"), { status: 200 });
       }
       assert.equal(url, "https://api.unipile.com/v2/acc_imap/emails/send");
-      sentBody = JSON.parse(String(init?.body));
+      assert.ok(init?.body instanceof FormData);
+      sentForm = init.body;
       return new Response(JSON.stringify({ id: "forwarded-1" }), { status: 200 });
     });
     const result = await adapter.forward({
@@ -108,9 +109,11 @@ describe("UnipileEmailAdapter", () => {
       forwardedMessageId: "original-1",
     });
     assert.equal(result.externalMessageId, "forwarded-1");
-    const attachments = sentBody.attachments as Array<{ filename: string; content: string }>;
-    assert.equal(attachments[0]?.filename, "notes.txt");
-    assert.equal(Buffer.from(attachments[0]!.content, "base64").toString(), "sample file");
+    assert.equal(sentForm?.get("plain_text"), "Please see attached\\n\\n---------- Forwarded message ----------\\nFrom: \\nSubject: Original\\n\\nOriginal body");
+    const attachment = sentForm?.get("attachments[0]") as File | null;
+    assert.ok(attachment);
+    assert.equal(attachment.name, "notes.txt");
+    assert.equal(Buffer.from(await attachment.arrayBuffer()).toString(), "sample file");
   });
 
   it("uses multipart upload for Unipile email attachments", async () => {
