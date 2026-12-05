@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 
 export interface RedisLeaseClient {
-  set(key: string, value: string, ...args: Array<string | number>): Promise<string | null>;
-  eval(script: string, numberOfKeys: number, ...args: Array<string | number>): Promise<unknown>;
+  set(key: string, value: string, px: "PX", ttlMs: number, nx: "NX"): Promise<string | null>;
+  eval(script: string, numberOfKeys: number, ...args: string[]): Promise<unknown>;
 }
 
 const RENEW_SCRIPT = `
@@ -60,7 +60,7 @@ export async function runWithRedisLease(
     if (stopped || leaseLost || renewalInFlight) return;
     renewalInFlight = true;
     try {
-      const result = await redis.eval(RENEW_SCRIPT, 1, key, owner, ttlMs);
+      const result = await redis.eval(RENEW_SCRIPT, 1, key, owner, String(ttlMs));
       if (Number(result) !== 1) {
         leaseLost = true;
         options.onLeaseLost?.(new Error("Redis lease ownership was lost"));
