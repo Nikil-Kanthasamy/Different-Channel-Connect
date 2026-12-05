@@ -6,7 +6,7 @@
 - Queue/cache: Redis + BullMQ
 - Web app: React + TypeScript
 - Social messaging: platform-owned provider adapters (target); temporary Unipile compatibility adapter (current)
-- Email: Gmail API, Microsoft Graph, native IMAP/SMTP adapter (planned); temporary Unipile IMAP compatibility adapter
+- Email: Gmail API, Microsoft Graph, native IMAP/SMTP adapter; temporary Unipile IMAP compatibility adapter
 
 ## High-level flow
 1. User selects an agent and starts a provider connection.
