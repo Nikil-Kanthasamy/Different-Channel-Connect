@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { ImapFlow } from "imapflow";
 import nodemailer from "nodemailer";
 import PostalMime from "postal-mime";
@@ -255,7 +256,9 @@ export class NativeImapSmtpAdapter implements EmailProviderAdapter {
         html: input.htmlBody,
         inReplyTo: input.inReplyToHeader,
         references: input.referencesHeader,
-        messageId: "<" + input.idempotencyKey + "@different-channel-connect.local>",
+        messageId: "<" + createHash("sha256")
+          .update(input.account.externalAccountId + "\\0" + input.idempotencyKey)
+          .digest("hex") + "@different-channel-connect.local>",
         attachments: (input.attachments ?? []).map((attachment) => ({
           filename: attachment.fileName,
           contentType: attachment.mimeType,
