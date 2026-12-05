@@ -1,3 +1,10 @@
+export class LinkedInApiError extends Error {
+  constructor(public readonly status: number, message: string) {
+    super(message);
+    this.name = "LinkedInApiError";
+  }
+}
+
 export interface LinkedInProfile {
   id: string;
   name?: string;
@@ -121,7 +128,7 @@ export async function createLinkedInMemberPost(input: {
       isReshareDisabledByAuthor: false,
     }),
   });
-  if (!response.ok) throw new Error("LinkedIn post failed (" + response.status + "): " + await responseError(response));
+  if (!response.ok) throw new LinkedInApiError(response.status, "LinkedIn post failed (" + response.status + "): " + await responseError(response));
   const postId = response.headers.get("x-restli-id");
   if (!postId) throw new Error("LinkedIn accepted the post but did not return an x-restli-id");
   return { postId, acceptedAt: new Date() };
