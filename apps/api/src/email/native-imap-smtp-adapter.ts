@@ -54,6 +54,9 @@ export class NativeImapSmtpAdapter implements EmailProviderAdapter {
       doSTARTTLS: credentials.imap.port === 143,
       auth: { user: credentials.imap.username, pass: credentials.imap.password },
       tls: { rejectUnauthorized: true },
+      connectionTimeout: 30_000,
+      greetingTimeout: 15_000,
+      socketTimeout: 60_000,
       logger: false,
     });
     client.on("error", () => undefined);
@@ -233,6 +236,9 @@ export class NativeImapSmtpAdapter implements EmailProviderAdapter {
       requireTLS: !credentials.smtp.secure,
       auth: { user: credentials.smtp.username, pass: credentials.smtp.password },
       tls: { rejectUnauthorized: true },
+      connectionTimeout: 30_000,
+      greetingTimeout: 15_000,
+      socketTimeout: 60_000,
     });
     try {
       const result = await transporter.sendMail({
