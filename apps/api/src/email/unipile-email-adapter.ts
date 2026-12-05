@@ -127,7 +127,7 @@ export class UnipileEmailAdapter implements EmailProviderAdapter {
         receivedAt: outbound ? undefined : parseDate(email.date),
         attachments: (email.attachments ?? []).map((attachment) => ({
           fileName: attachment.name ?? "attachment",
-          mimeType: attachment.mime,
+          mimeType: attachment.mime ?? "application/octet-stream",
           byteSize: attachment.size,
           providerFileId: attachment.id,
         })),
