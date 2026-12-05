@@ -1,0 +1,77 @@
+import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+import type { PrismaClient } from "@prisma/client";
+import { describe, it } from "node:test";
+import { decryptSecret, encryptSecret } from "../src/security/token-crypto.js";
+import { resolveEmailAccessToken } from "../src/email/token-resolver.js";
+
+function cipher(value: string, key: Buffer): Uint8Array {
+  return new Uint8Array(Buffer.from(JSON.stringify(encryptSecret(value, key, "test-key-v1")), "utf8"));
+}
+
+function open(value: Uint8Array, key: Buffer): string {
+  return decryptSecret(JSON.parse(Buffer.from(value).toString("utf8")), key);
+}
+
+describe("email OAuth access-token refresh", () => {
+  it("refreshes expired Gmail credentials and stores the rotated access token", async () => {
+    const key = randomBytes(32);
+    const previous = {
+      encryptionKey: process.env.TOKEN_ENCRYPTION_KEY,
+      googleClientId: process.env.GOOGLE_CLIENT_ID,
+      googleClientSecret: process.env.GOOGLE_CLIENT_SECRET,
+    };
+    process.env.TOKEN_ENCRYPTION_KEY = key.toString("base64");
+    process.env.GOOGLE_CLIENT_ID = "google-client";
+    process.env.GOOGLE_CLIENT_SECRET = "google-secret";
+
+    const account = {
+      id: "mailbox-1",
+      provider: "GMAIL",
+      credential: {
+        accessTokenCipher: cipher("expired-access-token", key),
+        refreshTokenCipher: cipher("refresh-token-original", key),
+        expiresAt: new Date(Date.now() - 60_000),
+      },
+    };
+    let saved: { data: Record<string, unknown> } | undefined;
+    const prisma = {
+      channelAccount: { findUnique: async () => account },
+      encryptedCredential: {
+        update: async (args: { data: Record<string, unknown> }) => {
+          saved = args;
+          return {};
+        },
+      },
+    } as unknown as PrismaClient;
+
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = async (input, init) => {
+      assert.equal(String(input), "https://oauth2.googleapis.com/token");
+      assert.equal(init?.method, "POST");
+      const body = new URLSearchParams(String(init?.body ?? ""));
+      assert.equal(body.get("grant_type"), "refresh_token");
+      assert.equal(body.get("refresh_token"), "refresh-token-original");
+      return new Response(JSON.stringify({
+        access_token: "fresh-access-token",
+        expires_in: 3600,
+      }), { status: 200 });
+    };
+    try {
+      const token = await resolveEmailAccessToken(prisma, "mailbox-1");
+      assert.equal(token, "fresh-access-token");
+      assert.ok(saved);
+      assert.equal(saved.data.refreshTokenCipher, undefined);
+      assert.equal(open(saved.data.accessTokenCipher as Uint8Array, key), "fresh-access-token");
+      assert.equal(saved.data.expiresAt instanceof Date, true);
+    } finally {
+      globalThis.fetch = originalFetch;
+      if (previous.encryptionKey === undefined) delete process.env.TOKEN_ENCRYPTION_KEY;
+      else process.env.TOKEN_ENCRYPTION_KEY = previous.encryptionKey;
+      if (previous.googleClientId === undefined) delete process.env.GOOGLE_CLIENT_ID;
+      else process.env.GOOGLE_CLIENT_ID = previous.googleClientId;
+      if (previous.googleClientSecret === undefined) delete process.env.GOOGLE_CLIENT_SECRET;
+      else process.env.GOOGLE_CLIENT_SECRET = previous.googleClientSecret;
+    }
+  });
+});
