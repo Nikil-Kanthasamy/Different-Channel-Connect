@@ -5,7 +5,7 @@ import { createEmailAdapterRegistry } from "./registry.js";
 import { resolveEmailAccessToken, resolveNativeImapSmtpCredentials } from "./token-resolver.js";
 import type { EmailProviderAdapter, EmailThread } from "./types.js";
 
-type FolderProgress = { nextCursor?: string };
+type FolderProgress = { nextCursor?: string; deltaCursor?: string };
 type AccountProgress = { folders: Record<string, FolderProgress> };
 
 export function parseEmailSyncProgress(value: string | null | undefined): AccountProgress {
@@ -170,6 +170,112 @@ export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWor
     const folders = await adapter.listFolders(connected);
     const cursorRow = await prisma.syncCursor.findUnique({ where: { channelAccountId: account.id } });
     const progress = parseEmailSyncProgress(cursorRow?.cursor);
+    if (account.provider === "OUTLOOK" && "syncFolderDelta" in adapter) {
+      for (const folder of folders) {
+        const folderProgress = progress.folders[folder.id] ?? {};
+        const deltaAdapter = adapter as EmailProviderAdapter & {
+          syncFolderDelta(input: { account: ConnectedAccount; folderId: string; cursor?: string; pageSize?: number }): Promise<{
+            items: Array<import("../channels/adapter.js").NormalizedMessage>;
+            deletedMessageIds: string[];
+            nextCursor?: string;
+            deltaCursor?: string;
+          }>;
+        };
+        const page = await deltaAdapter.syncFolderDelta({
+          account: connected,
+          folderId: folder.id,
+          cursor: folderProgress.nextCursor ?? folderProgress.deltaCursor,
+          pageSize: pageSize,
+        });
+        for (const message of page.items) {
+          const conversation = await prisma.conversation.upsert({
+            where: { channelAccountId_externalThreadId: { channelAccountId: account.id, externalThreadId: message.externalThreadId } },
+            create: {
+              channelAccountId: account.id,
+              externalThreadId: message.externalThreadId,
+              subject: message.subject,
+              lastMessageAt: message.sentAt ?? message.receivedAt,
+            },
+            update: {
+              subject: message.subject,
+              lastMessageAt: message.sentAt ?? message.receivedAt,
+            },
+            select: { id: true },
+          });
+          const saved = await prisma.message.upsert({
+            where: { conversationId_externalMessageId: { conversationId: conversation.id, externalMessageId: message.externalMessageId } },
+            create: {
+              conversationId: conversation.id,
+              externalMessageId: message.externalMessageId,
+              direction: message.direction,
+              senderExternalId: message.sender?.externalId ?? message.sender?.address,
+              senderDisplayName: message.sender?.displayName,
+              subject: message.subject,
+              textBody: message.textBody,
+              htmlBody: message.htmlBody,
+              sentAt: message.sentAt,
+              receivedAt: message.receivedAt,
+              metadata: jsonValue(message.metadata),
+            },
+            update: {
+              direction: message.direction,
+              senderExternalId: message.sender?.externalId ?? message.sender?.address,
+              senderDisplayName: message.sender?.displayName,
+              subject: message.subject,
+              textBody: message.textBody,
+              htmlBody: message.htmlBody,
+              sentAt: message.sentAt,
+              receivedAt: message.receivedAt,
+              metadata: jsonValue(message.metadata),
+            },
+            select: { id: true },
+          });
+          for (const attachment of message.attachments ?? []) {
+            const attachmentId = "sync:" + saved.id + ":" + (attachment.providerFileId ?? attachment.fileName).slice(0, 180);
+            await prisma.messageAttachment.upsert({
+              where: { id: attachmentId },
+              create: {
+                id: attachmentId,
+                messageId: saved.id,
+                fileName: attachment.fileName,
+                mimeType: attachment.mimeType,
+                byteSize: attachment.byteSize === undefined ? undefined : BigInt(attachment.byteSize),
+                providerFileId: attachment.providerFileId,
+              },
+              update: {
+                fileName: attachment.fileName,
+                mimeType: attachment.mimeType,
+                byteSize: attachment.byteSize === undefined ? undefined : BigInt(attachment.byteSize),
+                providerFileId: attachment.providerFileId,
+              },
+            });
+          }
+        }
+        if (page.deletedMessageIds.length) {
+          await prisma.message.deleteMany({
+            where: {
+              externalMessageId: { in: page.deletedMessageIds },
+              conversation: { is: { channelAccountId: account.id } },
+            },
+          });
+        }
+        if (page.nextCursor) {
+          progress.folders[folder.id] = { nextCursor: page.nextCursor };
+        } else if (page.deltaCursor) {
+          progress.folders[folder.id] = { deltaCursor: page.deltaCursor };
+        } else {
+          delete progress.folders[folder.id];
+        }
+        await prisma.syncCursor.upsert({
+          where: { channelAccountId: account.id },
+          create: { channelAccountId: account.id, cursor: JSON.stringify(progress) },
+          update: { cursor: JSON.stringify(progress) },
+        });
+      }
+      await prisma.channelAccount.update({ where: { id: account.id }, data: { lastSyncAt: new Date() } });
+      retryState.delete(account.id);
+      return;
+    }
     let allFoldersComplete = true;
     for (const folder of folders) {
       const folderProgress = progress.folders[folder.id] ?? {};
