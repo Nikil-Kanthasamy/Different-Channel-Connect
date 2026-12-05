@@ -25,6 +25,13 @@ function parseThreadId(value: string): { folder: string; key: string } {
   const split = value.indexOf("::");
   return split < 0 ? { folder: "INBOX", key: value } : { folder: value.slice(0, split), key: value.slice(split + 2) };
 }
+function attachmentToBase64(content: string | ArrayBuffer | Uint8Array): string {
+  if (typeof content === "string") return content;
+  const bytes = content instanceof ArrayBuffer
+    ? Array.from(new Uint8Array(content))
+    : Array.from(content as Uint8Array);
+  return Buffer.from(bytes).toString("base64");
+}
 function parseMessageId(value: string): { folder: string; uid: number } {
   const split = value.indexOf("::");
   const folder = split < 0 ? "INBOX" : value.slice(0, split);
@@ -305,7 +312,7 @@ export class NativeImapSmtpAdapter implements EmailProviderAdapter {
     const forwardedAttachments = original.attachments.map((attachment) => ({
       fileName: attachment.filename || "attachment",
       mimeType: attachment.mimeType,
-      contentBase64: typeof attachment.content === "string" ? attachment.content : Buffer.from(new Uint8Array(attachment.content)).toString("base64"),
+      contentBase64: attachmentToBase64(attachment.content),
     }));
     const totalBytes = forwardedAttachments.reduce((sum, item) => sum + Buffer.from(item.contentBase64, "base64").byteLength, 0);
     if (forwardedAttachments.some((item) => Buffer.from(item.contentBase64, "base64").byteLength > 3 * 1024 * 1024) ||
