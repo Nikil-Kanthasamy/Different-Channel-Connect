@@ -97,7 +97,7 @@ Unipile webhook-to-agent automation workers, attachment previews for remaining c
 
 ### Outlook folder delta synchronization
 
-The background worker now calls the Outlook adapter's `syncFolderDelta` once per folder. During an incomplete round it persists and replays `nextCursor` exactly as returned; after the final page it stores `deltaCursor` for the next cycle. Changed/added messages and attachment metadata are upserted, and deleted message IDs are removed from that account's local message store. The worker processes one delta page per folder per cycle and continues paging without waiting for the five-minute completed-round interval. The first delta call establishes the provider delta baseline; this path no longer performs a separate full folder scan for Outlook.
+The background worker now calls the Outlook adapter's `syncFolderDelta` once per folder. During an incomplete round it persists and replays `nextCursor` exactly as returned; after the final page it stores `deltaCursor` for the next cycle. Changed/added messages and attachment metadata are upserted with per-folder membership metadata. A delta removal clears only that folder membership; the message is deleted locally only when no other known folder membership remains, avoiding loss when a message is moved between folders. The worker processes one delta page per folder per cycle and continues paging without waiting for the five-minute completed-round interval. The first delta call establishes the provider delta baseline; this path no longer performs a separate full folder scan for Outlook.
 
 
 ### Gmail incremental history synchronization
