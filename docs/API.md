@@ -61,7 +61,7 @@ Inbound Unipile message/email events are checked against the account's rule befo
 
 ## Email inbox and delivery
 
-All paths below are scoped to an authenticated tenant and agent and require a connected Gmail or Outlook account.
+All paths below are scoped to an authenticated tenant and agent and require a connected Gmail, Outlook, or transitional Unipile-backed IMAP account.
 
 - `GET /agents/:agentId/email/accounts/:accountId/folders`
 - `GET /agents/:agentId/email/accounts/:accountId/threads?folderId=&query=&cursor=&limit=`
@@ -73,8 +73,8 @@ All paths below are scoped to an authenticated tenant and agent and require a co
 - `POST /agents/:agentId/email/accounts/:accountId/mark-read`
 - `POST /agents/:agentId/email/accounts/:accountId/archive`
 
-Send/reply/forward bodies include `to`, optional `cc`/`bcc`, `subject`, `textBody` or `htmlBody`, and a caller-generated `idempotencyKey`. Reply adds `inReplyTo`; forward adds `forwardedMessageId`. Delivery attempts are recorded to prevent duplicate API submissions. Provider-specific behavior and delivery status are not yet end-to-end validated against live mailboxes.
+Send/reply/forward bodies include `to`, optional `cc`/`bcc`, `subject`, `textBody` or `htmlBody`, and a caller-generated `idempotencyKey`. New-message sends may include up to 10 `{ fileName, mimeType, contentBase64 }` attachments, each limited to 3 MiB decoded; the mailbox JSON body limit is 14 MiB. Filenames, MIME types and base64 data are validated. Reply adds `inReplyTo`; forward adds `forwardedMessageId`. Delivery attempts are recorded to prevent duplicate API submissions. Provider-specific behavior and delivery status are not yet end-to-end validated against live mailboxes.
 
 ## Not yet implemented
 
-Unipile webhook-to-agent automation workers, email background sync/initial IMAP sync, email attachment handling, attachment previews for remaining channel UIs, folder picker, production UI polish, and robust production rate limiting/monitoring remain outstanding. Instagram inbound media is downloaded from allowlisted Meta CDN hosts, stored server-side, and exposed to the authenticated message UI through tenant-scoped attachment URLs. This API is still a development branch; review security controls and deploy migrations before public use.
+Unipile webhook-to-agent automation workers, email background sync/initial IMAP sync, inbound email attachment retrieval and previews, native IMAP/SMTP transport, attachment previews for remaining channel UIs, folder picker, production UI polish, and robust production rate limiting/monitoring remain outstanding. Instagram inbound media is downloaded from allowlisted Meta CDN hosts, stored server-side, and exposed to the authenticated message UI through tenant-scoped attachment URLs. This API is still a development branch; review security controls and deploy migrations before public use.
