@@ -8,6 +8,10 @@ import type { EmailProviderAdapter, EmailThread } from "./types.js";
 type FolderProgress = { nextCursor?: string; deltaCursor?: string };
 type AccountProgress = { folders: Record<string, FolderProgress>; gmailHistoryId?: string; gmailInitialHistoryId?: string; gmailPageToken?: string; gmailTargetHistoryId?: string };
 
+export function isGmailHistoryMessageNotFound(error: unknown): boolean {
+  return /^Gmail API 404:/.test(error instanceof Error ? error.message : String(error));
+}
+
 export function parseEmailSyncProgress(value: string | null | undefined): AccountProgress {
   if (!value) return { folders: {} };
   try {
@@ -283,10 +287,18 @@ export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWor
           pageToken: progress.gmailPageToken,
           maxResults: 500,
         });
-        const changedIds = [...new Set([...page.addedMessageIds, ...page.changedMessageIds])];
+        const deletedIds = new Set(page.deletedMessageIds);
+        const changedIds = [...new Set([...page.addedMessageIds, ...page.changedMessageIds])]
+          .filter((messageId) => !deletedIds.has(messageId));
         for (const messageId of changedIds) {
-          const message = await gmailAdapter.getMessageById({ account: connected, messageId });
-          await persistNormalizedMessage(prisma, account.id, message);
+          try {
+            const message = await gmailAdapter.getMessageById({ account: connected, messageId });
+            await persistNormalizedMessage(prisma, account.id, message);
+          } catch (error) {
+            // A message can be deleted after its history event was read but before
+            // hydration. Treat that race as a deletion; other provider failures retry.
+            if (!isGmailHistoryMessageNotFound(error)) throw error;
+          }
         }
         if (page.deletedMessageIds.length) {
           await prisma.message.deleteMany({
@@ -313,7 +325,7 @@ export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWor
         retryState.delete(account.id);
         return;
       } catch (error) {
-        if (!/^Gmail API 404:/.test(error instanceof Error ? error.message : String(error))) throw error;
+        if (!isGmailHistoryMessageNotFound(error)) throw error;
         // Gmail history expires; discard the stale checkpoint and rebuild a full snapshot.
         delete progress.gmailHistoryId;
         delete progress.gmailPageToken;
