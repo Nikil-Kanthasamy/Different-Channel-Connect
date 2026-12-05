@@ -41,13 +41,16 @@ async function assertPublicMailHost(host: string): Promise<void> {
   }
 }
 
-function seal(value: string): Uint8Array {
+function seal(value: string): Uint8Array<ArrayBuffer> {
   const encrypted = encryptSecret(
     value,
     decodeEncryptionKey(),
     process.env.TOKEN_ENCRYPTION_KEY_ID || "local-v1",
   );
-  return new Uint8Array(Buffer.from(JSON.stringify(encrypted), "utf8"));
+  const encoded = Buffer.from(JSON.stringify(encrypted), "utf8");
+  const result = new Uint8Array(encoded.byteLength);
+  result.set(encoded);
+  return result;
 }
 
 export function createNativeImapRouter(prisma: PrismaClient, requireAuth: RequestHandler): Router {
