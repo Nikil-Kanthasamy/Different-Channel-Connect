@@ -34,6 +34,33 @@ describe("evaluateAccountCapacity", () => {
     assert.equal(result?.configuredMaximum, 10);
   });
 
+
+  it("applies the shared capacity policy to LinkedIn OAuth connections", () => {
+    const result = evaluateAccountCapacity({
+      providerId: "linkedin",
+      currentCount: 9,
+      requestedCount: 1,
+      configuredMaximum: 10,
+    });
+    assert.equal(result?.allowed, true);
+    assert.equal(result?.remainingAfterRequest, 0);
+  });
+
+  it("rejects invalid counts and zero-sized requests", () => {
+    assert.equal(evaluateAccountCapacity({
+      providerId: "gmail",
+      currentCount: -1,
+      requestedCount: 1,
+      configuredMaximum: 10,
+    })?.allowed, false);
+    assert.equal(evaluateAccountCapacity({
+      providerId: "gmail",
+      currentCount: 0,
+      requestedCount: 0,
+      configuredMaximum: 10,
+    })?.allowed, false);
+  });
+
   it("rejects unknown providers", () => {
     assert.equal(evaluateAccountCapacity({
       providerId: "unknown",
