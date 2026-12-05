@@ -136,14 +136,6 @@ export function createLinkedInRouter(
       return;
     }
     const provider = Provider.LINKEDIN;
-    const count = await prisma.channelAccount.count({
-      where: { tenantId: auth.tenantId, agentId: agent.id, provider, status: { not: "DISCONNECTED" } },
-    });
-    const capacity = evaluateAccountCapacity({
-      providerId: "linkedin", currentCount: count, requestedCount: 1,
-      configuredMaximum: Number(process.env.MAX_ACCOUNTS_PER_PROVIDER_PER_AGENT) || 10,
-    });
-    if (!capacity?.allowed) { response.status(409).json({ error: "LinkedIn provider account capacity reached", capacity }); return; }
     try {
       const { state } = createOAuthState({ tenantId: auth.tenantId, agentId: agent.id }, stateSecret);
       await prisma.oAuthAttempt.create({
