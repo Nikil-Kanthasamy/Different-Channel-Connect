@@ -1,4 +1,4 @@
-import { Prisma, PrismaClient } from "@prisma/client";
+import { Prisma, PrismaClient, Provider } from "@prisma/client";
 import type { ConnectedAccount } from "../channels/adapter.js";
 import { getProvider } from "../channels/catalog.js";
 import { createEmailAdapterRegistry } from "./registry.js";
@@ -123,13 +123,14 @@ export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWor
 
   async function syncAccount(account: {
     id: string;
-    provider: "GMAIL" | "OUTLOOK" | "IMAP_SMTP";
+    provider: Provider;
     externalAccountId: string;
     displayName: string | null;
     emailAddress: string | null;
     metadata: Prisma.JsonValue | null;
     lastSyncAt: Date | null;
   }) {
+    if (!["GMAIL", "OUTLOOK", "IMAP_SMTP"].includes(account.provider)) return;
     if (account.lastSyncAt && Date.now() - account.lastSyncAt.getTime() < accountIntervalMs) return;
     const providerId = account.provider.toLowerCase();
     const definition = getProvider(providerId);
