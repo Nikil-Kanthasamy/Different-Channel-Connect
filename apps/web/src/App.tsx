@@ -473,7 +473,7 @@ function AttachmentPreview({ attachment, token, agentId, accountId, messageId, i
     <div className="attachment-details">
       <span>{attachment.fileName}</span>
       {attachment.byteSize !== undefined && <small>{(attachment.byteSize / (1024 * 1024)).toFixed(2)} MB</small>}
-      {source && !mime.startsWith("image/") && !mime.startsWith("video/") && !mime.startsWith("audio/") && <a href={source} download={attachment.fileName}>Download file</a>}
+      {source && <a href={source} download={attachment.fileName}>Download file</a>}
       {failed && <small>Attachment unavailable</small>}
       {!attachment.url && attachment.providerFileId && !isEmail && <small>Stored with provider</small>}
     </div>
