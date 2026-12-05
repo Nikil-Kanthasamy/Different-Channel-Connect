@@ -20,6 +20,18 @@ export async function parseNativeEmailSource(source: Uint8Array): Promise<Parsed
     maxHeadersSize: 512 * 1024,
   });
 }
+
+export function extractNativeAttachment(parsed: ParsedEmail, attachmentId: string) {
+  const index = Number(attachmentId);
+  if (!Number.isSafeInteger(index) || index < 0) throw new Error("Invalid IMAP attachment reference");
+  const attachment = parsed.attachments[index];
+  if (!attachment || typeof attachment.content !== "string") throw new Error("IMAP attachment was not found");
+  const bytes = Buffer.from(attachment.content, "base64");
+  if (bytes.byteLength > 10 * 1024 * 1024) {
+    throw new Error("IMAP attachment exceeds the 10 MiB retrieval limit");
+  }
+  return { contentBase64: bytes.toString("base64"), byteSize: bytes.byteLength };
+}
 function mailboxAddress(value: { address?: string; name?: string } | undefined): EmailAddress | undefined {
   return value?.address ? { address: value.address, name: value.name || undefined } : undefined;
 }
@@ -233,14 +245,8 @@ export class NativeImapSmtpAdapter implements EmailProviderAdapter {
   }
 
   async getAttachment(input: { account: ConnectedAccount; messageId: string; attachmentId: string }) {
-    const index = Number(input.attachmentId);
-    if (!Number.isSafeInteger(index) || index < 0) throw new Error("Invalid IMAP attachment reference");
     const parsed = await this.getParsedMessage(input.account, input.messageId);
-    const attachment = parsed.attachments[index];
-    if (!attachment || typeof attachment.content !== "string") throw new Error("IMAP attachment was not found");
-    const bytes = Buffer.from(attachment.content, "base64");
-    if (bytes.byteLength > 10 * 1024 * 1024) throw new Error("IMAP attachment exceeds the 10 MiB retrieval limit");
-    return { contentBase64: bytes.toString("base64"), byteSize: bytes.byteLength };
+    return extractNativeAttachment(parsed, input.attachmentId);
   }
 
   async sendEmail(input: EmailComposeInput) {
