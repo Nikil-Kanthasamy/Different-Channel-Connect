@@ -38,6 +38,46 @@ describe("UnipileEmailAdapter", () => {
     assert.equal(threads.items[0]?.subject, "Hello");
   });
 
+  it("downloads an IMAP email attachment through the v2 attachment endpoint", async () => {
+    process.env.UNIPILE_DSN = "api.unipile.com";
+    process.env.UNIPILE_ACCESS_TOKEN = "test-key";
+    const expected = Buffer.from("imap attachment bytes");
+    const adapter = new UnipileEmailAdapter(async (input, init) => {
+      assert.equal(
+        String(input),
+        "https://api.unipile.com/v2/acc_imap/emails/email-1/attachments/attachment-1",
+      );
+      assert.equal(new Headers(init?.headers).get("X-API-KEY"), "test-key");
+      return new Response(expected, { status: 200, headers: { "Content-Type": "application/octet-stream" } });
+    });
+    const result = await adapter.getAttachment({
+      account,
+      messageId: "email-1",
+      attachmentId: "attachment-1",
+    });
+    assert.equal(Buffer.from(result.contentBase64, "base64").toString(), "imap attachment bytes");
+    assert.equal(result.byteSize, expected.byteLength);
+  });
+
+  it("stops reading Unipile attachments above 10 MiB", async () => {
+    process.env.UNIPILE_DSN = "api.unipile.com";
+    process.env.UNIPILE_ACCESS_TOKEN = "test-key";
+    const adapter = new UnipileEmailAdapter(async () => new Response(
+      new ReadableStream({
+        start(controller) {
+          controller.enqueue(new Uint8Array(6 * 1024 * 1024));
+          controller.enqueue(new Uint8Array(5 * 1024 * 1024));
+          controller.close();
+        },
+      }),
+      { status: 200 },
+    ));
+    await assert.rejects(
+      adapter.getAttachment({ account, messageId: "email-1", attachmentId: "too-large" }),
+      /10 MiB retrieval limit/,
+    );
+  });
+
   it("sends an IMAP email through Unipile with provider idempotency", async () => {
     process.env.UNIPILE_DSN = "api.unipile.com";
     process.env.UNIPILE_ACCESS_TOKEN = "test-key";
