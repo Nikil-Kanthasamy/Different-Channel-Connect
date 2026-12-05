@@ -22,6 +22,16 @@ describe("email sync checkpoint parsing", () => {
     assert.deepEqual(parseEmailSyncProgress(JSON.stringify(value)), value);
   });
 
+  it("preserves native IMAP UID baselines and forward continuation checkpoints", () => {
+    const value = {
+      folders: {
+        INBOX: { uidBaseline: "120", nextCursor: "80" },
+        SENT: { uidCursor: "900", uidNextCursor: "950" },
+      },
+    };
+    assert.deepEqual(parseEmailSyncProgress(JSON.stringify(value)), value);
+  });
+
   it("preserves opaque per-folder provider cursors", () => {
     const value = {
       folders: {
