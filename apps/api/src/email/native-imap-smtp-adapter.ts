@@ -199,10 +199,12 @@ export class NativeImapSmtpAdapter implements EmailProviderAdapter {
     return this.withImap(account, async (client) => {
       const lock = await client.getMailboxLock(folder);
       try {
+        const metadata = await client.fetchOne(uid, { size: true }, { uid: true });
+        if (!metadata || typeof metadata !== "object") throw new Error("IMAP message was not found");
+        if ((metadata.size ?? 0) > 15 * 1024 * 1024) throw new Error("IMAP message exceeds the 15 MiB parsing limit");
         const full = await client.fetchOne(uid, { source: true }, { uid: true });
         if (!full || typeof full !== "object") throw new Error("IMAP message was not found");
         if (!full.source) throw new Error("IMAP message source is unavailable");
-        if (full.source.byteLength > 15 * 1024 * 1024) throw new Error("IMAP message exceeds the 15 MiB parsing limit");
         return PostalMime.parse(full.source, {
           attachmentEncoding: "base64",
           maxNestingDepth: 64,
