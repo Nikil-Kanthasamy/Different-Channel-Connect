@@ -288,6 +288,7 @@ export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWor
           maxResults: 500,
         });
         const deletedIds = new Set(page.deletedMessageIds);
+        const missingDuringHydration: string[] = [];
         const changedIds = [...new Set([...page.addedMessageIds, ...page.changedMessageIds])]
           .filter((messageId) => !deletedIds.has(messageId));
         for (const messageId of changedIds) {
@@ -298,12 +299,14 @@ export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWor
             // A message can be deleted after its history event was read but before
             // hydration. Treat that race as a deletion; other provider failures retry.
             if (!isGmailHistoryMessageNotFound(error)) throw error;
+            missingDuringHydration.push(messageId);
           }
         }
-        if (page.deletedMessageIds.length) {
+        const deletedMessageIds = [...new Set([...page.deletedMessageIds, ...missingDuringHydration])];
+        if (deletedMessageIds.length) {
           await prisma.message.deleteMany({
             where: {
-              externalMessageId: { in: page.deletedMessageIds },
+              externalMessageId: { in: deletedMessageIds },
               conversation: { is: { channelAccountId: account.id } },
             },
           });
