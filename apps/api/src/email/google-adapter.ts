@@ -193,6 +193,15 @@ export class GmailAdapter implements EmailProviderAdapter {
     };
   }
 
+  async getMessageById(input: { account: ConnectedAccount; messageId: string }) {
+    if (input.account.provider !== "gmail") throw new Error("Gmail message lookup requires a Gmail account");
+    const message = await this.request<GmailMessage>(
+      input.account,
+      "/messages/" + encodeURIComponent(input.messageId) + "?format=full",
+    );
+    return toNormalized(message, input.account.address);
+  }
+
   async listThreads(input: { account: ConnectedAccount; folderId?: string; query?: string; cursor?: string; limit: number }) {
     const params = new URLSearchParams({ maxResults: String(Math.min(Math.max(input.limit, 1), 100)) });
     if (input.folderId) params.set("labelIds", input.folderId);
