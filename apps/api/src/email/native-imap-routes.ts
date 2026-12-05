@@ -65,6 +65,12 @@ export function createNativeImapRouter(prisma: PrismaClient, requireAuth: Reques
       return;
     }
     try {
+      decodeEncryptionKey();
+    } catch {
+      response.status(503).json({ error: "Native mailbox encryption is not configured correctly" });
+      return;
+    }
+    try {
       const imapTarget = await resolvePublicMailHost(String(imap!.host));
       const smtpTarget = await resolvePublicMailHost(String(smtp!.host));
       const credentials: NativeImapSmtpCredentials = {
