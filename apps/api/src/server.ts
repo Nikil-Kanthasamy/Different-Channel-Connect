@@ -314,10 +314,12 @@ const stopTelegramWebhookRecovery = startTelegramWebhookRecoveryWorker(prisma, r
 const stopEmailSync = startEmailSyncWorker(prisma, recoveryWorkerOptions);
 
 async function shutdown() {
-  stopWebhookRecovery();
-  stopWhatsAppWebhookRecovery();
-  stopTelegramWebhookRecovery();
-  stopEmailSync();
+  await Promise.all([
+    stopWebhookRecovery(),
+    stopWhatsAppWebhookRecovery(),
+    stopTelegramWebhookRecovery(),
+    stopEmailSync(),
+  ]);
   server.close();
   await prisma.$disconnect();
   if (redis) await redis.quit().catch(() => redis.disconnect());
