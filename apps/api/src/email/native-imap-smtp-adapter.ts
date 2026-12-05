@@ -123,9 +123,12 @@ export class NativeImapSmtpAdapter implements EmailProviderAdapter {
     const lock = await client.getMailboxLock(folder);
     try {
       const uids = await client.search({ all: true }, { uid: true });
-      if (!uids || !uids.length) return [];
+      if (!uids || !uids.length) return { items: [], nextCursor: undefined as string | undefined };
       const eligible = beforeUid === undefined ? uids : uids.filter((uid) => uid < beforeUid);
       const selected = eligible.slice(-Math.min(Math.max(limit, 1), 50));
+      const nextCursor = eligible.length > selected.length && selected.length
+        ? String(Math.min(...selected))
+        : undefined;
       const metadata = await client.fetchAll(selected, {
         uid: true, envelope: true, flags: true, internalDate: true, size: true,
       }, { uid: true });
@@ -148,7 +151,7 @@ export class NativeImapSmtpAdapter implements EmailProviderAdapter {
             : undefined,
         });
       }
-      return output;
+      return { items: output, nextCursor };
     } finally {
       lock.release();
     }
@@ -173,9 +176,9 @@ export class NativeImapSmtpAdapter implements EmailProviderAdapter {
     return this.withImap(input.account, async (client) => {
       const pageSize = Math.min(input.limit * 5, 50);
       const beforeUid = parseImapCursor(input.cursor);
-      const messages = await this.readMessages(client, folder, pageSize, beforeUid);
+      const page = await this.readMessages(client, folder, pageSize, beforeUid);
       const grouped = new Map<string, EmailThread>();
-      for (const item of messages) {
+      for (const item of page.items) {
         const email = item.parsed;
         const key = threadKey(email, item.uid);
         const from = mailboxAddress(email.from && "address" in email.from ? email.from : undefined);
@@ -209,9 +212,7 @@ export class NativeImapSmtpAdapter implements EmailProviderAdapter {
         items: [...grouped.values()].sort((a, b) => (b.lastMessageAt?.getTime() ?? 0) - (a.lastMessageAt?.getTime() ?? 0)).slice(0, input.limit),
         // IMAP UIDs are monotonic within a mailbox. The next page is strictly older
         // than the smallest UID fetched, avoiding duplicates across requests.
-        nextCursor: messages.length === pageSize && messages.length
-          ? String(Math.min(...messages.map((item) => item.uid)))
-          : undefined,
+        nextCursor: page.nextCursor,
       };
     });
   }
@@ -221,9 +222,9 @@ export class NativeImapSmtpAdapter implements EmailProviderAdapter {
     return this.withImap(input.account, async (client) => {
       const pageSize = Math.min(Math.max(input.limit, 1), 50);
       const beforeUid = parseImapCursor(input.cursor);
-      const messages = await this.readMessages(client, folder, pageSize, beforeUid);
+      const page = await this.readMessages(client, folder, pageSize, beforeUid);
       const owner = input.account.address?.toLowerCase();
-      const items: NormalizedMessage[] = messages
+      const items: NormalizedMessage[] = page.items
         .filter((item) => threadKey(item.parsed, item.uid) === key)
         .slice(-pageSize)
         .map((item) => {
@@ -253,9 +254,7 @@ export class NativeImapSmtpAdapter implements EmailProviderAdapter {
         });
       return {
         items,
-        nextCursor: messages.length === pageSize && messages.length
-          ? String(Math.min(...messages.map((item) => item.uid)))
-          : undefined,
+        nextCursor: page.nextCursor,
       };
     });
   }
@@ -418,7 +417,7 @@ export class NativeImapSmtpAdapter implements EmailProviderAdapter {
       if (!archive) throw new Error("No Archive or All Mail folder is available");
       for (const thread of threads) {
         const messages = await this.readMessages(client, thread.folder, 50);
-        const uids = messages.filter((item) => threadKey(item.parsed, item.uid) === thread.key).map((item) => item.uid);
+        const uids = messages.items.filter((item) => threadKey(item.parsed, item.uid) === thread.key).map((item) => item.uid);
         if (!uids.length) continue;
         const lock = await client.getMailboxLock(thread.folder);
         try {
