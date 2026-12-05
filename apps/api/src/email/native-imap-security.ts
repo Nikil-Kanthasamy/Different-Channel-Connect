@@ -24,14 +24,18 @@ export function isPrivateMailAddress(address: string): boolean {
     (a === 203 && b === 0 && c === 113);
 }
 
-export function selectPublicMailTarget(
-  host: string,
-  addresses: Array<{ address: string; family: number }>,
-): { address: string; family: 4 | 6 } {
+function assertPublicHostname(host: string): void {
   if (isIP(host)) throw new Error("Mail server host must be a public DNS hostname, not an IP address");
   if (host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal")) {
     throw new Error("Private mail server hostnames are not allowed");
   }
+}
+
+export function selectPublicMailTarget(
+  host: string,
+  addresses: Array<{ address: string; family: number }>,
+): { address: string; family: 4 | 6 } {
+  assertPublicHostname(host);
   if (!addresses.length || addresses.some((item) => isPrivateMailAddress(item.address))) {
     throw new Error("Mail server host must resolve only to public IP addresses");
   }
@@ -40,5 +44,6 @@ export function selectPublicMailTarget(
 }
 
 export async function resolvePublicMailHost(host: string): Promise<{ address: string; family: 4 | 6 }> {
+  assertPublicHostname(host);
   return selectPublicMailTarget(host, await lookup(host, { all: true, verbatim: true }));
 }
