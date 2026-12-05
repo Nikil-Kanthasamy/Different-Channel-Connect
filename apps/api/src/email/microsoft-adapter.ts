@@ -244,7 +244,7 @@ export class MicrosoftGraphAdapter implements EmailProviderAdapter {
       "$top": String(Math.min(Math.max(input.limit, 1), 100)),
       "$filter": "conversationId eq '" + input.threadId.replace(/'/g, "''") + "'",
       "$select": "id,conversationId,subject,body,from,toRecipients,receivedDateTime,sentDateTime,isRead,hasAttachments,internetMessageId",
-      "$orderby": "receivedDateTime asc",
+      "$orderby": "receivedDateTime desc",
     });
     const path = graphCursorPath(input.cursor) ?? "/me/messages?" + params;
     const data = await this.request<{ value?: GraphMessage[]; "@odata.nextLink"?: string }>(input.account, path);
