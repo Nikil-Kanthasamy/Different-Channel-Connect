@@ -240,6 +240,33 @@ export function createEmailInboxRouter(prisma: PrismaClient, requireAuth: Reques
     await sendWithIdempotency(request, response, (input, adapter) => adapter.forward({ ...input, forwardedMessageId }));
   });
 
+  router.get(base + "/messages/:messageId/attachments/:attachmentId", requireAuth, async (request, response) => {
+    const mailbox = await loadMailbox(request, response);
+    if (!mailbox) return;
+    const parsed = z.object({
+      messageId: z.string().min(1).max(512),
+      attachmentId: z.string().min(1).max(512),
+    }).safeParse(request.params);
+    if (!parsed.success) {
+      response.status(400).json({ error: "Invalid attachment reference" });
+      return;
+    }
+    if (!mailbox.adapter.getAttachment) {
+      response.status(501).json({ error: "Attachment download is not supported by this email provider" });
+      return;
+    }
+    try {
+      const attachment = await mailbox.adapter.getAttachment({
+        account: mailbox.connected,
+        ...parsed.data,
+      });
+      response.json(attachment);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Could not download email attachment";
+      response.status(message.includes("10 MiB retrieval limit") ? 413 : 502).json({ error: message });
+    }
+  });
+
   router.post(base + "/mark-read", requireAuth, async (request, response) => {
     const mailbox = await loadMailbox(request, response);
     if (!mailbox) return;
