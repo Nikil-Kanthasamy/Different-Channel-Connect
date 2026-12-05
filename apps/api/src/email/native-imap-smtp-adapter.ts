@@ -26,6 +26,17 @@ function parseThreadId(value: string): { folder: string; key: string } {
   const split = value.indexOf("::");
   return split < 0 ? { folder: "INBOX", key: value } : { folder: value.slice(0, split), key: value.slice(split + 2) };
 }
+function safeHeaderValue(value: string | undefined): string | undefined {
+  return value?.replace(/[\\r\\n\\0]/g, " ").slice(0, 998);
+}
+function safeAttachmentName(value: string): string {
+  return value.replace(/[\\r\\n\\0/\\\\]/g, "_").slice(0, 255) || "attachment";
+}
+function safeMimeType(value: string | undefined): string {
+  return value && /^[a-z0-9!#function attachmentToBase64(content: string | ArrayBuffer | Uint8Array): string {^_.+-]+\\/[a-z0-9!#function attachmentToBase64(content: string | ArrayBuffer | Uint8Array): string {^_.+-]+$/i.test(value)
+    ? value
+    : "application/octet-stream";
+}
 function attachmentToBase64(content: string | ArrayBuffer | Uint8Array): string {
   if (typeof content === "string") return content;
   const bytes = content instanceof ArrayBuffer
@@ -254,14 +265,14 @@ export class NativeImapSmtpAdapter implements EmailProviderAdapter {
         subject: input.subject,
         text: input.textBody,
         html: input.htmlBody,
-        inReplyTo: input.inReplyToHeader,
-        references: input.referencesHeader,
+        inReplyTo: safeHeaderValue(input.inReplyToHeader),
+        references: safeHeaderValue(input.referencesHeader),
         messageId: "<" + createHash("sha256")
           .update(input.account.externalAccountId + "\\0" + input.idempotencyKey)
           .digest("hex") + "@different-channel-connect.local>",
         attachments: (input.attachments ?? []).map((attachment) => ({
-          filename: attachment.fileName,
-          contentType: attachment.mimeType,
+          filename: safeAttachmentName(attachment.fileName),
+          contentType: safeMimeType(attachment.mimeType),
           content: Buffer.from(attachment.contentBase64, "base64"),
         })),
       });
@@ -323,8 +334,8 @@ export class NativeImapSmtpAdapter implements EmailProviderAdapter {
       original.text ?? "",
     ].join("\\n");
     const forwardedAttachments = original.attachments.map((attachment) => ({
-      fileName: attachment.filename || "attachment",
-      mimeType: attachment.mimeType,
+      fileName: safeAttachmentName(attachment.filename || "attachment"),
+      mimeType: safeMimeType(attachment.mimeType),
       contentBase64: attachmentToBase64(attachment.content),
     }));
     const combinedAttachments = [...(input.attachments ?? []), ...forwardedAttachments];
