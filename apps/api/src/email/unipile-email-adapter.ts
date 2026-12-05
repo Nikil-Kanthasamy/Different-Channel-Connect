@@ -1,5 +1,5 @@
 import type { ConnectedAccount, NormalizedMessage } from "../channels/adapter.js";
-import { unipileRequest } from "../channels/unipile-client.js";
+import { unipileApiKey, unipileOrigin, unipileRequest } from "../channels/unipile-client.js";
 import type {
   EmailAddress,
   EmailComposeInput,
@@ -135,6 +135,39 @@ export class UnipileEmailAdapter implements EmailProviderAdapter {
       };
     });
     return { items, nextCursor: page.next_cursor ?? page.cursor ?? undefined };
+  }
+
+  async getAttachment(input: { account: ConnectedAccount; messageId: string; attachmentId: string }) {
+    const url = unipileOrigin() + "/v2/" + encodeURIComponent(input.account.externalAccountId) +
+      "/emails/" + encodeURIComponent(input.messageId) +
+      "/attachments/" + encodeURIComponent(input.attachmentId);
+    const response = await this.fetcher(url, {
+      headers: { "X-API-KEY": unipileApiKey(), Accept: "application/octet-stream, application/json" },
+    });
+    if (!response.ok) {
+      const detail = (await response.text()).slice(0, 500);
+      throw new Error("Unipile API " + response.status + ": " + detail);
+    }
+    if (!response.body) throw new Error("Unipile returned an empty attachment response");
+    const reader = response.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let byteSize = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        byteSize += value.byteLength;
+        if (byteSize > 10 * 1024 * 1024) {
+          await reader.cancel();
+          throw new Error("Unipile attachment exceeds the 10 MiB retrieval limit");
+        }
+        chunks.push(value);
+      }
+    } finally {
+      reader.releaseLock();
+    }
+    const bytes = Buffer.concat(chunks.map((chunk) => Buffer.from(chunk)));
+    return { contentBase64: bytes.toString("base64"), byteSize };
   }
 
   async sendEmail(input: EmailComposeInput) {
