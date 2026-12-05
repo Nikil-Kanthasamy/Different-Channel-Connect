@@ -4,6 +4,7 @@ import { getProvider } from "../channels/catalog.js";
 import { createEmailAdapterRegistry } from "./registry.js";
 import { resolveEmailAccessToken, resolveNativeImapSmtpCredentials } from "./token-resolver.js";
 import type { EmailProviderAdapter, EmailThread } from "./types.js";
+import { runWithRedisLease, type RedisLeaseClient } from "./distributed-lease.js";
 
 type FolderProgress = { nextCursor?: string; deltaCursor?: string };
 type AccountProgress = { folders: Record<string, FolderProgress>; gmailHistoryId?: string; gmailInitialHistoryId?: string; gmailPageToken?: string; gmailTargetHistoryId?: string };
@@ -214,6 +215,8 @@ export interface EmailSyncWorkerOptions {
   accountIntervalMs?: number;
   pageSize?: number;
   onError?: (accountId: string, error: unknown) => void;
+  leaseClient?: RedisLeaseClient;
+  leaseTtlMs?: number;
 }
 
 export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWorkerOptions = {}) {
@@ -480,7 +483,20 @@ export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWor
       for (const account of accounts) {
         if (stopped) break;
         try {
-          await syncAccount(account);
+          if (options.leaseClient) {
+            const acquired = await runWithRedisLease(
+              options.leaseClient,
+              "email-sync:account:" + account.id,
+              () => syncAccount(account),
+              {
+                ttlMs: options.leaseTtlMs ?? 5 * 60_000,
+                onLeaseLost: (error) => options.onError?.(account.id, error),
+              },
+            );
+            if (!acquired) continue;
+          } else {
+            await syncAccount(account);
+          }
         } catch (error) {
           options.onError?.(account.id, error);
           const message = error instanceof Error ? error.message : String(error);
