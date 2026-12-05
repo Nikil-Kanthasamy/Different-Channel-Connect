@@ -1,5 +1,3 @@
-import { lookup } from "node:dns/promises";
-import { isIP } from "node:net";
 import { Router, type RequestHandler } from "express";
 import { Prisma, PrismaClient } from "@prisma/client";
 import { ImapFlow } from "imapflow";
@@ -7,6 +5,7 @@ import nodemailer from "nodemailer";
 import { evaluateAccountCapacity } from "../channels/capacity.js";
 import { decodeEncryptionKey, encryptSecret } from "../security/token-crypto.js";
 import type { NativeImapSmtpCredentials } from "./native-imap-smtp-adapter.js";
+import { assertPublicMailHost } from "./native-imap-security.js";
 
 const serverSchema = (ports: number[]) => ({
   host: (value: unknown): value is string => typeof value === "string" &&
@@ -15,31 +14,6 @@ const serverSchema = (ports: number[]) => ({
   port: (value: unknown): value is number => typeof value === "number" &&
     Number.isInteger(value) && ports.includes(value),
 });
-
-function isPrivateAddress(address: string): boolean {
-  if (address.includes(":")) {
-    const value = address.toLowerCase();
-    return value === "::1" || value === "::" || value.startsWith("fc") ||
-      value.startsWith("fd") || value.startsWith("fe80:") || value.startsWith("::ffff:127.");
-  }
-  const parts = address.split(".").map(Number);
-  if (parts.length !== 4 || parts.some((part) => !Number.isInteger(part) || part < 0 || part > 255)) return true;
-  return parts[0] === 10 || parts[0] === 127 || parts[0] === 0 ||
-    (parts[0] === 169 && parts[1] === 254) ||
-    (parts[0] === 172 && parts[1]! >= 16 && parts[1]! <= 31) ||
-    (parts[0] === 192 && parts[1] === 168) || parts[0]! >= 224;
-}
-
-async function assertPublicMailHost(host: string): Promise<void> {
-  if (isIP(host)) throw new Error("Mail server host must be a public DNS hostname, not an IP address");
-  if (host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal")) {
-    throw new Error("Private mail server hostnames are not allowed");
-  }
-  const addresses = await lookup(host, { all: true, verbatim: true });
-  if (!addresses.length || addresses.some((item) => isPrivateAddress(item.address))) {
-    throw new Error("Mail server host must resolve only to public IP addresses");
-  }
-}
 
 function seal(value: string): Uint8Array<ArrayBuffer> {
   const encrypted = encryptSecret(
