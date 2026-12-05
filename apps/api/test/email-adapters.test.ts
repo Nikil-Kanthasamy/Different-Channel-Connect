@@ -489,7 +489,7 @@ describe("MicrosoftGraphAdapter", () => {  it("reads one page of Outlook folder 
       threadId: "conversation-1",
       limit: 50,
     });
-    assert.match(requested, /\$orderby=receivedDateTime\+desc/);
+    assert.match(requested, /%24orderby=receivedDateTime\+desc/);
     assert.deepEqual(page.items.map((item) => item.externalMessageId), ["newer", "older"]);
     assert.equal(page.nextCursor, "https://graph.microsoft.com/v1.0/me/messages?$skiptoken=older");
   });
