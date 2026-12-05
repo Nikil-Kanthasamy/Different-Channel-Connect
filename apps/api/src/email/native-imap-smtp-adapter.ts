@@ -42,6 +42,7 @@ export class NativeImapSmtpAdapter implements EmailProviderAdapter {
       host: credentials.imap.host,
       port: credentials.imap.port,
       secure: credentials.imap.secure,
+      doSTARTTLS: credentials.imap.port === 143,
       auth: { user: credentials.imap.username, pass: credentials.imap.password },
       tls: { rejectUnauthorized: true },
       logger: false,
@@ -206,6 +207,7 @@ export class NativeImapSmtpAdapter implements EmailProviderAdapter {
       host: credentials.smtp.host,
       port: credentials.smtp.port,
       secure: credentials.smtp.secure,
+      requireTLS: !credentials.smtp.secure,
       auth: { user: credentials.smtp.username, pass: credentials.smtp.password },
       tls: { rejectUnauthorized: true },
     });
