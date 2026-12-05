@@ -75,12 +75,12 @@ Inbound Unipile message/email events are checked against the account's rule befo
 
 ## Email inbox and delivery
 
-All paths below are scoped to an authenticated tenant and agent and require a connected Gmail, Outlook, or transitional Unipile-backed IMAP account.
+All paths below are scoped to an authenticated tenant and agent and require a connected Gmail, Outlook, native IMAP/SMTP, or transitional Unipile-backed IMAP account.
 
 - `GET /agents/:agentId/email/accounts/:accountId/folders`
 - `GET /agents/:agentId/email/accounts/:accountId/threads?folderId=&query=&cursor=&limit=`
 - `GET /agents/:agentId/email/accounts/:accountId/threads/:threadId/messages?cursor=&limit=`
-- `GET /agents/:agentId/email/accounts/:accountId/messages/:messageId/attachments/:attachmentId` — tenant-scoped Gmail attachment content retrieval; response contains base64 content and decoded byte size, limited to 10 MiB.
+- `GET /agents/:agentId/email/accounts/:accountId/messages/:messageId/attachments/:attachmentId` — tenant-scoped attachment content retrieval for Gmail, Outlook, native IMAP/SMTP, and Unipile; response contains base64 content and decoded byte size, limited to 10 MiB.
 - `POST /agents/:agentId/email/accounts/:accountId/send`
 - `POST /agents/:agentId/email/accounts/:accountId/reply`
 - `POST /agents/:agentId/email/accounts/:accountId/reply-all`
@@ -92,4 +92,4 @@ Send/reply/forward bodies include `to`, optional `cc`/`bcc`, `subject`, `textBod
 
 ## Not yet implemented
 
-Unipile webhook-to-agent automation workers, email background sync/initial IMAP sync, inbound email attachment previews (Gmail, Outlook and Unipile attachment downloads are implemented; all three message reads expose file metadata), native IMAP/SMTP transport, attachment previews for remaining channel UIs, folder picker, production UI polish, and robust production rate limiting/monitoring remain outstanding. Instagram inbound media is downloaded from allowlisted Meta CDN hosts, stored server-side, and exposed to the authenticated message UI through tenant-scoped attachment URLs. This API is still a development branch; review security controls and deploy migrations before public use.
+Unipile webhook-to-agent automation workers, email background synchronization and initial mailbox indexing, attachment previews for remaining channel UIs, folder picker, production UI polish, live provider integration verification, and robust production rate limiting/monitoring remain outstanding. Instagram inbound media is downloaded from allowlisted Meta CDN hosts, stored server-side, and exposed to the authenticated message UI through tenant-scoped attachment URLs. This API is still a development branch; review security controls and deploy migrations before public use.
