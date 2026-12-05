@@ -85,7 +85,7 @@ export function parseNativeImapUidCheckpoint(value: string): NativeImapUidCheckp
   try {
     const parsed = JSON.parse(value) as { uidValidity?: unknown; uid?: unknown };
     if (parsed && typeof parsed === "object" && typeof parsed.uid === "string" &&
-        /^(?:0|[1-9][0-9]{0,9})$/.test(parsed.uid) &&
+        /^(?:0|[1-9][0-9]{0,9})$/.test(parsed.uid) && Number(parsed.uid) <= 0xffff_ffff &&
         (parsed.uidValidity === undefined || typeof parsed.uidValidity === "string")) {
       return {
         uid: parsed.uid,
