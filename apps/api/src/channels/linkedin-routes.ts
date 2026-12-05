@@ -1,8 +1,10 @@
+import { createHash } from "node:crypto";
 import { Router, type RequestHandler } from "express";
 import { Prisma, PrismaClient, Provider } from "@prisma/client";
 import { z } from "zod";
 import { evaluateAccountCapacity } from "./capacity.js";
-import { createLinkedInMemberPost, getLinkedInProfile } from "./linkedin-cloud.js";
+import { buildLinkedInAuthorizationUrl, createLinkedInMemberPost, exchangeLinkedInCode, getLinkedInOAuthConfig, getLinkedInProfile } from "./linkedin-cloud.js";
+import { createOAuthState, verifyOAuthState } from "../email/oauth.js";
 import { decodeEncryptionKey, decryptSecret, encryptSecret } from "../security/token-crypto.js";
 
 function seal(token: string): Uint8Array<ArrayBuffer> {
@@ -25,7 +27,7 @@ export function createLinkedInRouter(
 ): Router {
   const router = Router();
 
-  router.post("/agents/:agentId/providers/linkedin/connect", requireAuth, async (request, response) => {
+  router.post("/agents/:agentId/providers/linkedin/connect-token", requireAuth, async (request, response) => {
     const auth = request.auth;
     if (!auth) { response.status(401).json({ error: "Authentication required" }); return; }
     const parsed = z.object({ accessToken: z.string().trim().min(20).max(4096) }).safeParse(request.body);
@@ -115,6 +117,166 @@ export function createLinkedInRouter(
       response.status(201).json({ account: { id: saved.id, provider: "linkedin", externalAccountId: profile.id, displayName: saved.displayName } });
     } catch (error) {
       response.status(409).json({ error: error instanceof Error ? error.message : "Could not connect LinkedIn" });
+    }
+  });
+
+
+  router.post("/agents/:agentId/providers/linkedin/connect", requireAuth, async (request, response) => {
+    const auth = request.auth;
+    if (!auth) { response.status(401).json({ error: "Authentication required" }); return; }
+    const agent = await prisma.agent.findFirst({
+      where: { id: String(request.params.agentId), tenantId: auth.tenantId },
+      select: { id: true },
+    });
+    if (!agent) { response.status(404).json({ error: "Agent not found" }); return; }
+    const config = getLinkedInOAuthConfig();
+    const stateSecret = process.env.OAUTH_STATE_SECRET;
+    if (!config || !stateSecret || stateSecret.length < 32) {
+      response.status(503).json({ error: "LinkedIn OAuth configuration is incomplete" });
+      return;
+    }
+    const provider = Provider.LINKEDIN;
+    const count = await prisma.channelAccount.count({
+      where: { tenantId: auth.tenantId, agentId: agent.id, provider, status: { not: "DISCONNECTED" } },
+    });
+    const capacity = evaluateAccountCapacity({
+      providerId: "linkedin", currentCount: count, requestedCount: 1,
+      configuredMaximum: Number(process.env.MAX_ACCOUNTS_PER_PROVIDER_PER_AGENT) || 10,
+    });
+    if (!capacity?.allowed) { response.status(409).json({ error: "LinkedIn provider account capacity reached", capacity }); return; }
+    try {
+      const { state } = createOAuthState({ tenantId: auth.tenantId, agentId: agent.id }, stateSecret);
+      await prisma.oAuthAttempt.create({
+        data: {
+          tenantId: auth.tenantId, agentId: agent.id, provider,
+          stateHash: createHash("sha256").update(state).digest("hex"),
+          // The shared OAuthAttempt model requires this field. LinkedIn's confidential
+          // web-app flow uses client_secret; PKCE is documented for native loopback apps.
+          codeVerifierCipher: seal("linkedin-standard-web-oauth"),
+          expiresAt: new Date(Date.now() + 10 * 60 * 1000),
+        },
+      });
+      response.json({ provider: "linkedin", authorizationUrl: buildLinkedInAuthorizationUrl({ state }) });
+    } catch (error) {
+      response.status(503).json({ error: error instanceof Error ? error.message : "LinkedIn OAuth is not configured" });
+    }
+  });
+
+  router.get("/oauth/linkedin/callback", async (request, response) => {
+    const appUrl = new URL("/", process.env.APP_BASE_URL || "http://localhost:5173");
+    const state = typeof request.query.state === "string" ? request.query.state : "";
+    const code = typeof request.query.code === "string" ? request.query.code : "";
+    if (typeof request.query.error === "string") {
+      appUrl.searchParams.set("error", "LinkedIn authorization was cancelled or denied.");
+      response.redirect(303, appUrl.toString());
+      return;
+    }
+    if (!state || !code) {
+      response.status(400).json({ error: "LinkedIn OAuth callback is missing state or authorization code" });
+      return;
+    }
+    try {
+      const secret = process.env.OAUTH_STATE_SECRET;
+      if (!secret) throw new Error("OAuth state signing secret is not configured");
+      const payload = verifyOAuthState(state, secret);
+      const stateHash = createHash("sha256").update(state).digest("hex");
+      const attempt = await prisma.oAuthAttempt.findFirst({
+        where: {
+          stateHash, tenantId: payload.tenantId, agentId: payload.agentId,
+          provider: Provider.LINKEDIN, usedAt: null, expiresAt: { gt: new Date() },
+        },
+      });
+      if (!attempt) {
+        response.status(400).json({ error: "LinkedIn OAuth attempt is invalid, expired, or already used" });
+        return;
+      }
+      const claimed = await prisma.oAuthAttempt.updateMany({
+        where: { id: attempt.id, usedAt: null, expiresAt: { gt: new Date() } },
+        data: { usedAt: new Date() },
+      });
+      if (claimed.count !== 1) {
+        response.status(409).json({ error: "LinkedIn OAuth callback has already been processed" });
+        return;
+      }
+      const tokens = await exchangeLinkedInCode({ code });
+      const profile = await getLinkedInProfile(tokens.access_token, fetcher);
+      const existing = await prisma.channelAccount.findUnique({
+        where: { provider_externalAccountId: { provider: Provider.LINKEDIN, externalAccountId: profile.id } },
+        select: { id: true, tenantId: true, agentId: true, status: true },
+      });
+      if (existing && (existing.tenantId !== payload.tenantId || existing.agentId !== payload.agentId)) {
+        appUrl.searchParams.set("error", "This LinkedIn member is already connected to another agent.");
+        response.redirect(303, appUrl.toString());
+        return;
+      }
+      const account = await prisma.$transaction(async (tx) => {
+        if (!existing || existing.status === "DISCONNECTED") {
+          const lockKey = payload.tenantId + ":" + payload.agentId + ":linkedin";
+          await tx.$queryRawUnsafe("SELECT pg_advisory_xact_lock(hashtext($1))", lockKey);
+          const activeCount = await tx.channelAccount.count({
+            where: { tenantId: payload.tenantId, agentId: payload.agentId, provider: Provider.LINKEDIN, status: { not: "DISCONNECTED" } },
+          });
+          if (activeCount >= (Number(process.env.MAX_ACCOUNTS_PER_PROVIDER_PER_AGENT) || 10)) {
+            throw new Error("LinkedIn provider account capacity reached");
+          }
+        }
+        const saved = existing
+          ? await tx.channelAccount.update({
+              where: { id: existing.id },
+              data: {
+                status: "CONNECTED",
+                displayName: profile.name ?? profile.email ?? profile.id,
+                emailAddress: profile.email,
+                metadata: { authType: "linkedin_member_oauth", postCapability: "w_member_social" } as Prisma.InputJsonValue,
+                capabilities: ["publish_member_posts"] as Prisma.InputJsonValue,
+                connectedAt: new Date(),
+              },
+            })
+          : await tx.channelAccount.create({
+              data: {
+                tenantId: payload.tenantId, agentId: payload.agentId, provider: Provider.LINKEDIN,
+                externalAccountId: profile.id,
+                displayName: profile.name ?? profile.email ?? profile.id,
+                emailAddress: profile.email, status: "CONNECTED",
+                metadata: { authType: "linkedin_member_oauth", postCapability: "w_member_social" } as Prisma.InputJsonValue,
+                capabilities: ["publish_member_posts"] as Prisma.InputJsonValue,
+                connectedAt: new Date(),
+              },
+            });
+        await tx.encryptedCredential.upsert({
+          where: { channelAccountId: saved.id },
+          create: {
+            channelAccountId: saved.id, accessTokenCipher: seal(tokens.access_token),
+            refreshTokenCipher: tokens.refresh_token ? seal(tokens.refresh_token) : null,
+            encryptionKeyId: process.env.TOKEN_ENCRYPTION_KEY_ID || "local-v1",
+            expiresAt: tokens.expires_in ? new Date(Date.now() + tokens.expires_in * 1000) : null,
+            scopes: (tokens.scope ?? "openid profile email w_member_social").split(" ").filter(Boolean),
+          },
+          update: {
+            accessTokenCipher: seal(tokens.access_token),
+            refreshTokenCipher: tokens.refresh_token ? seal(tokens.refresh_token) : null,
+            encryptionKeyId: process.env.TOKEN_ENCRYPTION_KEY_ID || "local-v1",
+            expiresAt: tokens.expires_in ? new Date(Date.now() + tokens.expires_in * 1000) : null,
+            scopes: (tokens.scope ?? "openid profile email w_member_social").split(" ").filter(Boolean),
+          },
+        });
+        await tx.auditLog.create({
+          data: {
+            tenantId: payload.tenantId, agentId: payload.agentId, action: "channel.connected",
+            resourceType: "channel_account", resourceId: saved.id,
+            metadata: { provider: "linkedin", authType: "linkedin_member_oauth" },
+          },
+        });
+        return saved;
+      });
+      appUrl.searchParams.set("connected", "linkedin");
+      appUrl.searchParams.set("account", account.id);
+      response.redirect(303, appUrl.toString());
+    } catch (error) {
+      appUrl.searchParams.set("error", error instanceof Error && error.message.includes("capacity")
+        ? "LinkedIn account capacity reached."
+        : "LinkedIn connection failed. Check app permissions and OAuth configuration.");
+      response.redirect(303, appUrl.toString());
     }
   });
 
