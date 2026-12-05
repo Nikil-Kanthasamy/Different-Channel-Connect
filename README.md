@@ -3,7 +3,7 @@
 A multi-account communications workspace for agent-scoped messaging and email channels.
 
 ## Provider catalog
-- WhatsApp, Instagram, and Telegram use native provider APIs; LinkedIn still uses the transitional Unipile adapter.
+- WhatsApp, Instagram, and Telegram use native provider APIs; LinkedIn supports native member-profile OAuth and text publishing. Existing Unipile-linked LinkedIn accounts remain on the transitional adapter.
 - Gmail — Google OAuth and Gmail API.
 - Outlook / Microsoft 365 — Microsoft OAuth and Microsoft Graph.
 - Other email providers — IMAP mailboxes through Unipile Hosted Auth and its email API.
@@ -28,7 +28,7 @@ The capacity policy supports a minimum baseline of four connected accounts per p
 - Unit tests, CI, local PostgreSQL/Redis Compose setup, Redis-backed shared authentication rate limiting (with fail-closed behavior when Redis is configured but unavailable), and provider/API/architecture documentation.
 
 ## Not production-ready yet
-Telegram inbound photos, documents, videos, audio, voice notes, animations, stickers and channel posts are downloaded to a size-limited local media directory and exposed through tenant-authenticated attachment URLs; configure persistent volumes for TELEGRAM_MEDIA_DIR and WHATSAPP_MEDIA_DIR. Live provider account tests require the user's own Google and Microsoft OAuth app credentials. Native Instagram media/reactions and token refresh, LinkedIn and IMAP/SMTP connectors; richer Telegram update support; live provider verification; broader background sync; a true cross-account unified inbox; distributed rate limiting outside authentication; generation and review of the initial migration SQL; automated migration deployment; deployment hardening; and end-to-end tests remain outstanding. The current Unipile adapter is transitional and is not the target architecture. The current inbox UI can select and view one connected email account at a time. The provider readiness endpoint checks configuration presence only; it does not verify provider connectivity.
+Telegram inbound photos, documents, videos, audio, voice notes, animations, stickers and channel posts are downloaded to a size-limited local media directory and exposed through tenant-authenticated attachment URLs; configure persistent volumes for TELEGRAM_MEDIA_DIR and WHATSAPP_MEDIA_DIR. Live provider account tests require the user's own Google and Microsoft OAuth app credentials. Native Instagram media/reactions and token refresh, LinkedIn organization posting/media upload and token refresh, and native IMAP/SMTP connectors; richer Telegram update support; live provider verification; broader background sync; a true cross-account unified inbox; distributed rate limiting outside authentication; generation and review of the initial migration SQL; automated migration deployment; deployment hardening; and end-to-end tests remain outstanding. The current Unipile adapter is transitional and is not the target architecture. The current inbox UI can select and view one connected email account at a time. The provider readiness endpoint checks configuration presence only; it does not verify provider connectivity.
 
 Do not expose this development branch publicly or connect production mailboxes until the remaining security and operational controls are reviewed.
 
