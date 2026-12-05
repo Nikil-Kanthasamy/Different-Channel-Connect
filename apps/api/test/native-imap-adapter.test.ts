@@ -51,7 +51,7 @@ describe("native IMAP MIME parsing", () => {
       Buffer.alloc(10 * 1024 * 1024 + 1).toString("base64").replace(/.{1,76}/g, "$&\r\n"),
       "--limit-boundary--",
       "",
-    ].join("\r\n")));
+    ].join("\r\n"));
     assert.throws(() => extractNativeAttachment(parsed, "-1"), /Invalid IMAP attachment reference/);
     assert.throws(() => extractNativeAttachment(parsed, "not-a-number"), /Invalid IMAP attachment reference/);
     assert.throws(() => extractNativeAttachment(parsed, "1"), /IMAP attachment was not found/);
