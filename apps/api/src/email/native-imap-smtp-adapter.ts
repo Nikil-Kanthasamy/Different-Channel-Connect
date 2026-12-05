@@ -123,7 +123,7 @@ export class NativeImapSmtpAdapter implements EmailProviderAdapter {
     const lock = await client.getMailboxLock(folder);
     try {
       const uids = await client.search({ all: true }, { uid: true });
-      if (!uids || !uids.length) return { items: [], nextCursor: undefined as string | undefined };
+      if (!uids || !uids.length) return { items: [], nextCursor: undefined as string | undefined, highestUid: undefined as string | undefined };
       const eligible = afterUid !== undefined
         ? uids.filter((uid) => uid > afterUid)
         : beforeUid === undefined ? uids : uids.filter((uid) => uid < beforeUid);
@@ -154,7 +154,7 @@ export class NativeImapSmtpAdapter implements EmailProviderAdapter {
             : undefined,
         });
       }
-      return { items: output, nextCursor };
+      return { items: output, nextCursor, highestUid: selected.length ? String(Math.max(...selected)) : undefined };
     } finally {
       lock.release();
     }
@@ -189,6 +189,7 @@ export class NativeImapSmtpAdapter implements EmailProviderAdapter {
   async syncFolderSinceUid(input: { account: ConnectedAccount; folderId: string; afterUid: string; limit: number }): Promise<{
     items: NormalizedMessage[];
     nextCursor?: string;
+    hasMore: boolean;
   }> {
     if (!/^(?:0|[1-9][0-9]{0,9})$/.test(input.afterUid)) throw new Error("Invalid IMAP UID checkpoint");
     const afterUid = Number(input.afterUid);
@@ -220,7 +221,7 @@ export class NativeImapSmtpAdapter implements EmailProviderAdapter {
           metadata: { unread: !item.flags.has("\\Seen"), messageId: email.messageId },
         };
       });
-      return { items, nextCursor: page.nextCursor };
+      return { items, nextCursor: page.highestUid ?? input.afterUid, hasMore: Boolean(page.nextCursor) };
     });
   }
 
