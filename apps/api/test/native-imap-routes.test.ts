@@ -1,0 +1,66 @@
+import assert from "node:assert/strict";
+import { once } from "node:events";
+import express, { type RequestHandler } from "express";
+import type { PrismaClient } from "@prisma/client";
+import { describe, it } from "node:test";
+import { createNativeImapRouter } from "../src/email/native-imap-routes.js";
+
+async function postConnect(body: unknown, agentExists = true) {
+  const prisma = {
+    agent: {
+      findFirst: async () => agentExists ? { id: "agent-1" } : null,
+    },
+  } as unknown as PrismaClient;
+  const auth: RequestHandler = (request, _response, next) => {
+    Object.assign(request, {
+      auth: { userId: "user-1", tenantId: "tenant-1", sessionId: "session-1", email: "owner@example.test" },
+    });
+    next();
+  };
+  const app = express();
+  app.use(express.json());
+  app.use(createNativeImapRouter(prisma, auth));
+  const server = app.listen(0);
+  await once(server, "listening");
+  try {
+    const address = server.address();
+    assert.ok(address && typeof address === "object");
+    return await fetch("http://127.0.0.1:" + address.port + "/agents/agent-1/providers/imap_smtp/connect-native", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+}
+
+const validShape = {
+  emailAddress: "owner@example.test",
+  imap: { host: "imap.example.test", port: 993, secure: true, username: "owner", password: "secret" },
+  smtp: { host: "smtp.example.test", port: 587, secure: false, username: "owner", password: "secret" },
+};
+
+describe("native IMAP/SMTP connection route validation", () => {
+  it("rejects unsupported mail ports and TLS combinations before attempting connections", async () => {
+    const response = await postConnect({
+      ...validShape,
+      imap: { ...validShape.imap, port: 143, secure: true },
+    });
+    assert.equal(response.status, 400);
+  });
+
+  it("rejects malformed mailbox addresses and missing credentials", async () => {
+    const response = await postConnect({
+      ...validShape,
+      emailAddress: "not-an-email",
+      smtp: { ...validShape.smtp, password: "" },
+    });
+    assert.equal(response.status, 400);
+  });
+
+  it("requires the agent to belong to the authenticated tenant", async () => {
+    const response = await postConnect(validShape, false);
+    assert.equal(response.status, 404);
+  });
+});
