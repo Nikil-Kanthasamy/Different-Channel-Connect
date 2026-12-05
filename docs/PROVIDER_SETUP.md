@@ -104,7 +104,7 @@ The API can connect directly to an IMAP mailbox and SMTP submission server witho
 - Set `TOKEN_ENCRYPTION_KEY` to a base64-encoded 32-byte key and optionally `TOKEN_ENCRYPTION_KEY_ID`. Native mail connections require no Unipile account or API token.
 - Native accounts use the direct IMAP/SMTP adapter; legacy IMAP accounts created through Unipile Hosted Auth remain on the Unipile adapter.
 
-The native adapter supports folder listing, recent message/thread reads, SMTP sending, IMAP read-state updates, archive moves, and attachment downloads. It caps parsed raw messages at 5 MiB during inbox reads, caps attachment retrieval at 10 MiB, and does not yet provide durable background mailbox synchronization, provider push notifications, or full reply-all/forwarded-attachment fidelity. Use a mail provider with TLS/STARTTLS enabled; do not disable certificate verification.
+The native adapter supports folder listing, recent message/thread reads, SMTP sending, IMAP read-state updates, archive moves, and attachment downloads. It caps parsed raw messages at 5 MiB each and 20 MiB combined per inbox read, caps attachment retrieval at 10 MiB, and does not yet provide durable background mailbox synchronization, provider push notifications, or full reply-all/forwarded-attachment fidelity. Use a mail provider with TLS/STARTTLS enabled; do not disable certificate verification.
 
 ## Native LinkedIn member publishing (OAuth)
 
