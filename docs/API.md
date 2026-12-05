@@ -98,3 +98,8 @@ Unipile webhook-to-agent automation workers, email background synchronization an
 ### Outlook folder delta synchronization
 
 The Outlook adapter exposes `syncFolderDelta` for Microsoft Graph per-folder message delta queries. Call it once per folder. During an incomplete round, persist and replay `nextCursor` exactly as returned. When `deltaCursor` is returned, the round is complete; persist it and use it on the next sync cycle. Apply `deletedMessageIds` as tombstones/removals in the local message store. The adapter returns one page at a time; a durable worker, transactional persistence, and scheduling are separate responsibilities and are not yet enabled by this method.
+
+
+### Gmail incremental history synchronization
+
+The Gmail adapter exposes `syncHistory` using the Gmail History API. Store the latest `historyId` from a completed sync round as the next `startHistoryId`. If `nextPageToken` is returned, continue the same round with that token before advancing the stored history checkpoint. Reconcile `addedMessageIds`, `changedMessageIds`, and `deletedMessageIds` against message records; fetch current message content for additions/changes before persisting. The adapter provides one history page only; scheduling, durable checkpoints, message hydration, and database transactions remain worker responsibilities.
