@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { Prisma, PrismaClient, Provider } from "@prisma/client";
 import type { ConnectedAccount } from "../channels/adapter.js";
 import { getProvider } from "../channels/catalog.js";
@@ -15,7 +16,8 @@ export function buildSyncedAttachmentId(
   index: number,
 ): string {
   const key = attachment.providerFileId ?? (attachment.fileName + ":" + index);
-  return "sync:" + messageId + ":" + key.slice(0, 180);
+  const digest = createHash("sha256").update(key).digest("hex");
+  return "sync:" + messageId + ":" + digest;
 }
 
 export function isGmailHistoryMessageNotFound(error: unknown): boolean {
