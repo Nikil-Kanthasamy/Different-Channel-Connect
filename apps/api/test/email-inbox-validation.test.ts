@@ -31,7 +31,7 @@ async function postSend(body: unknown) {
     next();
   };
   const app = express();
-  app.use(express.json());
+  app.use(express.json({ limit: "14mb" }));
   app.use(createEmailInboxRouter(prisma, auth));
   const server = app.listen(0);
   await once(server, "listening");
