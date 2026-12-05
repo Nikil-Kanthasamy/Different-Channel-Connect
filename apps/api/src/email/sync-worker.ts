@@ -197,6 +197,13 @@ export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWor
       } else {
         delete progress.folders[folder.id];
       }
+      // Commit each folder checkpoint independently so a later folder failure
+      // cannot force already-indexed folders to replay from their first page.
+      await prisma.syncCursor.upsert({
+        where: { channelAccountId: account.id },
+        create: { channelAccountId: account.id, cursor: JSON.stringify(progress) },
+        update: { cursor: JSON.stringify(progress) },
+      });
     }
     await prisma.syncCursor.upsert({
       where: { channelAccountId: account.id },
@@ -227,6 +234,13 @@ export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWor
           await syncAccount(account);
         } catch (error) {
           options.onError?.(account.id, error);
+          const message = error instanceof Error ? error.message : String(error);
+          if (/^(?:Gmail API|Microsoft Graph) 401:/.test(message)) {
+            await prisma.channelAccount.updateMany({
+              where: { id: account.id, status: "CONNECTED" },
+              data: { status: "RECONNECT_REQUIRED" },
+            }).catch(() => undefined);
+          }
           console.error("Email background sync failed", { accountId: account.id, error });
         }
       }
