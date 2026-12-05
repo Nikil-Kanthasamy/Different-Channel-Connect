@@ -74,6 +74,7 @@ All paths below are scoped to an authenticated tenant and agent and require a co
 - `GET /agents/:agentId/email/accounts/:accountId/folders`
 - `GET /agents/:agentId/email/accounts/:accountId/threads?folderId=&query=&cursor=&limit=`
 - `GET /agents/:agentId/email/accounts/:accountId/threads/:threadId/messages?cursor=&limit=`
+- `GET /agents/:agentId/email/accounts/:accountId/messages/:messageId/attachments/:attachmentId` — tenant-scoped Gmail attachment content retrieval; response contains base64 content and decoded byte size, limited to 10 MiB.
 - `POST /agents/:agentId/email/accounts/:accountId/send`
 - `POST /agents/:agentId/email/accounts/:accountId/reply`
 - `POST /agents/:agentId/email/accounts/:accountId/reply-all`
@@ -85,4 +86,4 @@ Send/reply/forward bodies include `to`, optional `cc`/`bcc`, `subject`, `textBod
 
 ## Not yet implemented
 
-Unipile webhook-to-agent automation workers, email background sync/initial IMAP sync, inbound email attachment binary retrieval and previews (Gmail message responses expose attachment metadata only), native IMAP/SMTP transport, attachment previews for remaining channel UIs, folder picker, production UI polish, and robust production rate limiting/monitoring remain outstanding. Instagram inbound media is downloaded from allowlisted Meta CDN hosts, stored server-side, and exposed to the authenticated message UI through tenant-scoped attachment URLs. This API is still a development branch; review security controls and deploy migrations before public use.
+Unipile webhook-to-agent automation workers, email background sync/initial IMAP sync, inbound email attachment previews and binary retrieval for Outlook/Unipile (Gmail retrieval is implemented), native IMAP/SMTP transport, attachment previews for remaining channel UIs, folder picker, production UI polish, and robust production rate limiting/monitoring remain outstanding. Instagram inbound media is downloaded from allowlisted Meta CDN hosts, stored server-side, and exposed to the authenticated message UI through tenant-scoped attachment URLs. This API is still a development branch; review security controls and deploy migrations before public use.
