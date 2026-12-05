@@ -37,10 +37,6 @@ function safeMimeType(value: string | undefined): string {
     ? value
     : "application/octet-stream";
 }
-function attachmentToBase64(content: string | ArrayBuffer | Uint8Array): string {^_.+-]+$/i.test(value)
-    ? value
-    : "application/octet-stream";
-}
 function attachmentToBase64(content: string | ArrayBuffer | Uint8Array): string {
   if (typeof content === "string") return content;
   const bytes = content instanceof ArrayBuffer
