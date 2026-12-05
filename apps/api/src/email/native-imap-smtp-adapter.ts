@@ -179,7 +179,8 @@ export class NativeImapSmtpAdapter implements EmailProviderAdapter {
       const lock = await client.getMailboxLock(input.folderId);
       try {
         const uids = await client.search({ all: true }, { uid: true });
-        return String(uids?.length ? Math.max(...uids) : 0);
+        if (!uids || uids.length === 0) return "0";
+        return String(uids.reduce((maximum, uid) => Math.max(maximum, uid), 0));
       } finally {
         lock.release();
       }
