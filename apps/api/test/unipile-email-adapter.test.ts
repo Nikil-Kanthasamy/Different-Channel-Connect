@@ -113,6 +113,38 @@ describe("UnipileEmailAdapter", () => {
     assert.equal(Buffer.from(attachments[0]!.content, "base64").toString(), "sample file");
   });
 
+  it("uses multipart upload for Unipile email attachments", async () => {
+    process.env.UNIPILE_DSN = "api.unipile.com";
+    process.env.UNIPILE_ACCESS_TOKEN = "test-key";
+    let requestForm: FormData | undefined;
+    let contentType: string | null = null;
+    const adapter = new UnipileEmailAdapter(async (_input, init) => {
+      assert.ok(init?.body instanceof FormData);
+      requestForm = init.body;
+      contentType = new Headers(init.headers).get("Content-Type");
+      return new Response(JSON.stringify({ id: "sent-with-file" }), { status: 200 });
+    });
+    const result = await adapter.sendEmail({
+      account,
+      to: [{ address: "recipient@example.com", name: "Recipient" }],
+      subject: "File",
+      textBody: "See attached",
+      idempotencyKey: "send-file-1",
+      attachments: [{
+        fileName: "notes.txt",
+        mimeType: "text/plain",
+        contentBase64: Buffer.from("sample file").toString("base64"),
+      }],
+    });
+    assert.equal(result.externalMessageId, "sent-with-file");
+    assert.equal(contentType, null);
+    assert.equal(requestForm?.get("to[0][email]"), "recipient@example.com");
+    const file = requestForm?.get("attachments[0]") as File | null;
+    assert.ok(file);
+    assert.equal(file.name, "notes.txt");
+    assert.equal(Buffer.from(await file.arrayBuffer()).toString(), "sample file");
+  });
+
   it("includes original participants in Unipile reply-all without duplicating the mailbox owner", async () => {
     process.env.UNIPILE_DSN = "api.unipile.com";
     process.env.UNIPILE_ACCESS_TOKEN = "test-key";
