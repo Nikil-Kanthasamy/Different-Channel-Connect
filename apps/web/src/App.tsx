@@ -135,7 +135,7 @@ export default function App() {
   }, [token, agentId, accountId, accounts]);
 
   useEffect(() => {
-    if (!token || !agentId || !accountId) { setThreads([]); setMessages([]); return; }
+    if (!token || !agentId || !accountId) { setThreads([]); setThreadCursor(undefined); setMessages([]); setMessageCursor(undefined); return; }
     let live = true;
     const isSocial = ["WHATSAPP", "INSTAGRAM", "LINKEDIN", "TELEGRAM"].includes(accounts.find((a) => a.id === accountId)?.provider ?? "");
     setThreadCursor(undefined);
@@ -149,7 +149,7 @@ export default function App() {
   }, [token, agentId, accountId, folderId]);
 
   useEffect(() => {
-    if (!token || !agentId || !accountId || !threadId) { setMessages([]); return; }
+    if (!token || !agentId || !accountId || !threadId) { setMessages([]); setMessageCursor(undefined); return; }
     let live = true;
     const isSocial = ["WHATSAPP", "INSTAGRAM", "LINKEDIN", "TELEGRAM"].includes(accounts.find((a) => a.id === accountId)?.provider ?? "");
     setMessageCursor(undefined);
