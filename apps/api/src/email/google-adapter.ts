@@ -53,7 +53,9 @@ function findBody(payload: GmailMessage["payload"], mime: string): string | unde
   }
   return undefined;
 }
-function collectAttachments(payload: GmailMessage["payload"]): NonNullable<ReturnType<typeof toNormalized>["attachments"]> {
+function collectAttachments(payload: GmailMessage["payload"]): Array<{
+  fileName: string; mimeType?: string; byteSize?: number; providerFileId?: string;
+}> {
   if (!payload) return [];
   const current = payload.filename && payload.body?.attachmentId
     ? [{
