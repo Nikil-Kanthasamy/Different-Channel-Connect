@@ -46,6 +46,25 @@ type GraphMessage = {
   internetMessageId?: string;
   attachments?: GraphAttachment[];
 };
+function graphCursorPath(cursor?: string): string | undefined {
+  if (!cursor) return undefined;
+  try {
+    const url = new URL(cursor);
+    if (
+      url.origin !== "https://graph.microsoft.com" ||
+      !url.pathname.startsWith("/v1.0/") ||
+      url.username ||
+      url.password ||
+      url.hash
+    ) {
+      throw new Error("Invalid Microsoft Graph pagination cursor");
+    }
+    return url.pathname.slice("/v1.0".length) + url.search;
+  } catch {
+    throw new Error("Invalid Microsoft Graph pagination cursor");
+  }
+}
+
 function graphAddresses(items: GraphAddress[] = []): EmailAddress[] {
   return items.flatMap((item) => item.emailAddress?.address
     ? [{ address: item.emailAddress.address, name: item.emailAddress.name }]
@@ -123,12 +142,11 @@ export class MicrosoftGraphAdapter implements EmailProviderAdapter {
       "$orderby": "receivedDateTime desc",
     });
     if (input.query) params.set("$search", '"' + input.query.replace(/"/g, "") + '"');
-    if (input.cursor) {
-      const separator = input.cursor.includes("?") ? "&" : "?";
-      const page = await this.request<{ value?: GraphMessage[]; "@odata.nextLink"?: string }>(input.account, input.cursor.startsWith("http") ? input.cursor.replace("https://graph.microsoft.com/v1.0", "") : folder + separator + params);
-      return this.groupThreads(page);
-    }
-    const page = await this.request<{ value?: GraphMessage[]; "@odata.nextLink"?: string }>(input.account, folder + "?" + params);
+    const cursorPath = graphCursorPath(input.cursor);
+    const page = await this.request<{ value?: GraphMessage[]; "@odata.nextLink"?: string }>(
+      input.account,
+      cursorPath ?? folder + "?" + params,
+    );
     return this.groupThreads(page);
   }
 
@@ -168,9 +186,7 @@ export class MicrosoftGraphAdapter implements EmailProviderAdapter {
       "$select": "id,conversationId,subject,body,from,toRecipients,receivedDateTime,sentDateTime,isRead,hasAttachments,internetMessageId",
       "$orderby": "receivedDateTime asc",
     });
-    const path = input.cursor?.startsWith("http")
-      ? input.cursor.replace("https://graph.microsoft.com/v1.0", "")
-      : "/me/messages?" + params;
+    const path = graphCursorPath(input.cursor) ?? "/me/messages?" + params;
     const data = await this.request<{ value?: GraphMessage[]; "@odata.nextLink"?: string }>(input.account, path);
     const items = await mapWithConcurrency(data.value ?? [], 4, async (message) => {
       if (!message.hasAttachments) return graphMessage(message, input.account.address);
