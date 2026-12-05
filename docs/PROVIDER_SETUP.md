@@ -100,7 +100,7 @@ The API can connect directly to an IMAP mailbox and SMTP submission server witho
 - `POST /api/v1/agents/:agentId/providers/imap_smtp/connect-native`
 - Body includes `emailAddress`, optional `displayName`, and `imap` / `smtp` objects with `host`, `port`, `secure`, `username`, and `password`.
 - Supported secure configurations are IMAP TLS on port 993 or IMAP STARTTLS on port 143, and SMTP TLS on port 465 or SMTP STARTTLS on port 587.
-- The API resolves both hostnames and rejects private/reserved address ranges, verifies both connections, and encrypts credentials in the existing AES-256-GCM `secretCipher` field. The API never returns the password.
+- The API resolves both hostnames, rejects private/reserved address ranges, pins each connection to the validated public IP while preserving the DNS hostname for TLS certificate verification, verifies both connections, and encrypts credentials in the existing AES-256-GCM `secretCipher` field. The API never returns the password.
 - Set `TOKEN_ENCRYPTION_KEY` to a base64-encoded 32-byte key and optionally `TOKEN_ENCRYPTION_KEY_ID`. Native mail connections require no Unipile account or API token.
 - Native accounts use the direct IMAP/SMTP adapter; legacy IMAP accounts created through Unipile Hosted Auth remain on the Unipile adapter.
 
