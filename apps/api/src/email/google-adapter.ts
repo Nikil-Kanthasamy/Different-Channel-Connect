@@ -153,7 +153,7 @@ export class GmailAdapter implements EmailProviderAdapter {
     historyId?: string;
   }> {
     if (input.account.provider !== "gmail") throw new Error("Gmail history sync requires a Gmail account");
-    if (!/^\\d{1,30}$/.test(input.startHistoryId)) throw new Error("Invalid Gmail start history ID");
+    if (!/^\d{1,30}$/.test(input.startHistoryId)) throw new Error("Invalid Gmail start history ID");
     if (input.pageToken && input.pageToken.length > 2048) throw new Error("Invalid Gmail history page token");
     const params = new URLSearchParams({
       startHistoryId: input.startHistoryId,
