@@ -86,6 +86,22 @@ function toNormalized(message: GmailMessage, ownerAddress?: string) {
   };
 }
 
+async function mapWithConcurrency<T, R>(
+  items: T[],
+  concurrency: number,
+  mapper: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let nextIndex = 0;
+  await Promise.all(Array.from({ length: Math.min(concurrency, items.length) }, async () => {
+    while (nextIndex < items.length) {
+      const index = nextIndex++;
+      results[index] = await mapper(items[index]!, index);
+    }
+  }));
+  return results;
+}
+
 export class GmailAdapter implements EmailProviderAdapter {
   constructor(
     private readonly accessToken: (account: ConnectedAccount) => Promise<string>,
@@ -126,7 +142,7 @@ export class GmailAdapter implements EmailProviderAdapter {
     if (input.query) params.set("q", input.query);
     if (input.cursor) params.set("pageToken", input.cursor);
     const data = await this.request<{ threads?: Array<{ id: string }>; nextPageToken?: string }>(input.account, "/threads?" + params);
-    const items: EmailThread[] = await Promise.all((data.threads ?? []).map(async (thread) => {
+    const items: EmailThread[] = await mapWithConcurrency(data.threads ?? [], 4, async (thread) => {
       const full = await this.request<GmailThread>(input.account, "/threads/" + encodeURIComponent(thread.id) + "?format=metadata&metadataHeaders=Subject&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Cc&metadataHeaders=Date");
       const first = full.messages?.[0];
       const last = full.messages?.at(-1);
@@ -145,7 +161,7 @@ export class GmailAdapter implements EmailProviderAdapter {
         participants: [...participants.values()],
         lastMessageAt: last?.internalDate ? new Date(Number(last.internalDate)) : undefined,
       };
-    }));
+    });
     return { items, nextCursor: data.nextPageToken };
   }
 
