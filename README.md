@@ -6,7 +6,7 @@ A multi-account communications workspace for agent-scoped messaging and email ch
 - WhatsApp, Instagram, and Telegram use native provider APIs; LinkedIn supports native member-profile OAuth and text publishing. Existing Unipile-linked LinkedIn accounts remain on the transitional adapter.
 - Gmail — Google OAuth and Gmail API.
 - Outlook / Microsoft 365 — Microsoft OAuth and Microsoft Graph.
-- Other email providers — IMAP mailboxes through Unipile Hosted Auth and its email API.
+- Other email providers — direct native IMAP/SMTP with encrypted credentials, or transitional Unipile Hosted Auth for legacy accounts.
 
 The capacity policy supports a minimum baseline of four connected accounts per provider per agent. The configured maximum is adjustable.
 
@@ -16,8 +16,9 @@ The capacity policy supports a minimum baseline of four connected accounts per p
 - Persistent tenant-scoped authentication: scrypt password hashes, random bearer sessions, SHA-256 session-token digests, logout/revocation, and tenant-scoped agent/account endpoints.
 - Gmail and Outlook OAuth start/callback flow with authorization code + PKCE, signed expiring state, one-time persisted attempts, mailbox identity lookup, tenant/agent ownership checks, and AES-256-GCM credential encryption.
 - Encrypted token refresh resolver for Google and Microsoft OAuth.
-- Gmail API and Microsoft Graph adapters for folders, conversation listing, message reading, sending, replying, reply-all, forwarding, mark-read and archive.
-- Legacy Unipile IMAP email adapter for folder-scoped inbox listing, reading threads, sending/replying, mark-read and archive.
+- Gmail API and Microsoft Graph adapters for folders, conversation listing, message reading, sending, replying, reply-all, forwarding, mark-read and archive. Gmail, Outlook and Unipile-backed email now expose inbound attachment metadata and authenticated attachment downloads with a 10 MiB per-download cap.
+- Legacy Unipile IMAP email adapter for folder-scoped inbox listing, reading threads, sending/replying, mark-read, archive and attachment download.
+- Native IMAP/SMTP mailbox connection endpoint with public-DNS validation, IMAP/SMTP connection verification, AES-256-GCM encrypted credentials, direct folder/message reads, SMTP sends, read-state changes, archive moves and bounded attachment downloads. Legacy Unipile accounts remain on the Unipile adapter.
 - Authenticated email and social conversation/message endpoints, outbound delivery idempotency records, and the first workspace UI for both provider families.
 - Provider-neutral messaging adapter registry: API routes now depend on our own adapter contract, with the existing Unipile integration isolated as a replaceable legacy implementation.
 - Native Instagram Login messaging: encrypted professional-account token connection, Graph API text replies, webhook signature and challenge verification, inbound DM normalization and persistence, and standard 24-hour reply-window enforcement. Requires Instagram Business/Creator accounts and Meta app permissions; configure the Instagram webhook fields in the Meta App Dashboard.
