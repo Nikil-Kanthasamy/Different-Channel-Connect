@@ -48,7 +48,7 @@ describe("native IMAP MIME parsing", () => {
       'Content-Disposition: attachment; filename="large.bin"',
       "Content-Transfer-Encoding: base64",
       "",
-      Buffer.alloc(10 * 1024 * 1024 + 1).toString("base64").replace(/.{1,76}/g, "      Buffer.alloc(10 * 1024 * 1024 + 1).toString("base64"),\\r\\n"),
+      Buffer.alloc(10 * 1024 * 1024 + 1).toString("base64").replace(/.{1,76}/g, "$&\r\n"),
       "--limit-boundary--",
       "",
     ].join("\r\n");
