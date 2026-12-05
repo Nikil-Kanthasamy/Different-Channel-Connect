@@ -30,7 +30,42 @@ describe("email adapter registry", () => {
   });
 });
 
-describe("GmailAdapter", () => {
+describe("GmailAdapter", () => {  it("returns deduplicated Gmail history changes and opaque page tokens", async () => {
+    let requested = "";
+    const adapter = new GmailAdapter(async () => "test-token", async (input) => {
+      requested = String(input);
+      return new Response(JSON.stringify({
+        historyId: "9002",
+        nextPageToken: "opaque-next",
+        history: [{
+          messagesAdded: [{ message: { id: "new-1" } }],
+          messagesDeleted: [{ message: { id: "deleted-1" } }],
+          labelsAdded: [{ message: { id: "changed-1" } }],
+          messages: [{ id: "new-1" }, { id: "changed-1" }],
+        }],
+      }), { status: 200 });
+    });
+    const result = await adapter.syncHistory({ account, startHistoryId: "9000", pageToken: "prior", maxResults: 20 });
+    assert.match(requested, /history\?startHistoryId=9000/);
+    assert.match(requested, /pageToken=prior/);
+    assert.deepEqual(result.addedMessageIds, ["new-1"]);
+    assert.deepEqual(result.changedMessageIds, ["changed-1"]);
+    assert.deepEqual(result.deletedMessageIds, ["deleted-1"]);
+    assert.equal(result.nextPageToken, "opaque-next");
+    assert.equal(result.historyId, "9002");
+  });
+
+  it("validates Gmail history IDs before making provider requests", async () => {
+    let calls = 0;
+    const adapter = new GmailAdapter(async () => "test-token", async () => {
+      calls += 1;
+      return new Response("{}", { status: 200 });
+    });
+    await assert.rejects(adapter.syncHistory({ account, startHistoryId: "not-a-number" }), /Invalid Gmail start history ID/);
+    assert.equal(calls, 0);
+  });
+
+
   it("lists labels as email folders", async () => {
     const adapter = new GmailAdapter(async () => "test-token", async (input) => {
       assert.match(String(input), /gmail\.googleapis\.com/);
