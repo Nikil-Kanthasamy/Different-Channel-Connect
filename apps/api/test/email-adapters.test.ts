@@ -314,6 +314,45 @@ describe("MicrosoftGraphAdapter", () => {
     assert.equal(result.items[1]?.sentAt, undefined);
   });
 
+  it("loads Outlook file attachment metadata for inbound messages", async () => {
+    let call = 0;
+    const adapter = new MicrosoftGraphAdapter(async () => "test-token", async (input) => {
+      call += 1;
+      if (call === 1) {
+        assert.match(String(input), /\/me\/messages\?/);
+        return new Response(JSON.stringify({
+          value: [{
+            id: "outlook-message-1",
+            conversationId: "conversation-files",
+            hasAttachments: true,
+            from: { emailAddress: { address: "sender@example.com" } },
+          }],
+        }), { status: 200 });
+      }
+      assert.match(String(input), /\/me\/messages\/outlook-message-1\/attachments\?/);
+      return new Response(JSON.stringify({
+        value: [{
+          id: "graph-file-1",
+          name: "report.xlsx",
+          contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+          size: 4096,
+          "@odata.type": "#microsoft.graph.fileAttachment",
+        }],
+      }), { status: 200 });
+    });
+    const result = await adapter.listThreadMessages({
+      account: { ...account, provider: "outlook" },
+      threadId: "conversation-files",
+      limit: 10,
+    });
+    assert.deepEqual(result.items[0]?.attachments, [{
+      fileName: "report.xlsx",
+      mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      byteSize: 4096,
+      providerFileId: "graph-file-1",
+    }]);
+  });
+
   it("sends Outlook mail through Microsoft Graph", async () => {
     let requestBody = "";
     const adapter = new MicrosoftGraphAdapter(async () => "test-token", async (input, init) => {
