@@ -76,6 +76,35 @@ function attachmentToBase64(content: string | ArrayBuffer | Uint8Array): string 
     : Array.from(content as Uint8Array);
   return Buffer.from(bytes).toString("base64");
 }
+export interface NativeImapUidCheckpoint {
+  uidValidity?: string;
+  uid: string;
+}
+
+export function parseNativeImapUidCheckpoint(value: string): NativeImapUidCheckpoint {
+  try {
+    const parsed = JSON.parse(value) as { uidValidity?: unknown; uid?: unknown };
+    if (parsed && typeof parsed === "object" && typeof parsed.uid === "string" &&
+        /^(?:0|[1-9][0-9]{0,9})$/.test(parsed.uid) &&
+        (parsed.uidValidity === undefined || typeof parsed.uidValidity === "string")) {
+      return {
+        uid: parsed.uid,
+        ...(typeof parsed.uidValidity === "string" && parsed.uidValidity ? { uidValidity: parsed.uidValidity } : {}),
+      };
+    }
+  } catch {
+    // Older releases stored only the numeric UID; accept that checkpoint format.
+  }
+  if (/^(?:0|[1-9][0-9]{0,9})$/.test(value) && Number(value) <= 0xffff_ffff) {
+    return { uid: value };
+  }
+  throw new Error("Invalid IMAP UID checkpoint");
+}
+
+export function serializeNativeImapUidCheckpoint(checkpoint: NativeImapUidCheckpoint): string {
+  return JSON.stringify(checkpoint);
+}
+
 export function parseImapCursor(value: string | undefined): number | undefined {
   if (value === undefined) return undefined;
   if (!/^[1-9][0-9]{0,15}$/.test(value)) throw new Error("Invalid IMAP pagination cursor");
@@ -206,9 +235,9 @@ export class NativeImapSmtpAdapter implements EmailProviderAdapter {
         const result = await client.search({ all: true }, { uid: true, returnOptions: ["MAX"] });
         if (result === false || result === undefined) throw new Error("IMAP UID checkpoint search failed");
         if (Array.isArray(result)) {
-          return String(result.reduce((maximum, uid) => Math.max(maximum, uid), 0));
+          return serializeNativeImapUidCheckpoint({ uidValidity: String(client.mailbox.uidValidity ?? ""), uid: String(result.reduce((maximum, uid) => Math.max(maximum, uid), 0)) });
         }
-        return String(result.max ?? 0);
+        return serializeNativeImapUidCheckpoint({ uidValidity: String(client.mailbox.uidValidity ?? ""), uid: String(result.max ?? 0) });
       } finally {
         lock.release();
       }
@@ -219,11 +248,16 @@ export class NativeImapSmtpAdapter implements EmailProviderAdapter {
     items: NormalizedMessage[];
     nextCursor?: string;
     hasMore: boolean;
+    resetRequired?: boolean;
   }> {
-    if (!/^(?:0|[1-9][0-9]{0,9})$/.test(input.afterUid)) throw new Error("Invalid IMAP UID checkpoint");
-    const afterUid = Number(input.afterUid);
+    const checkpoint = parseNativeImapUidCheckpoint(input.afterUid);
+    const afterUid = Number(checkpoint.uid);
     if (!Number.isSafeInteger(afterUid) || afterUid > 0xffff_ffff) throw new Error("Invalid IMAP UID checkpoint");
     return this.withImap(input.account, async (client) => {
+      const currentUidValidity = String(client.mailbox.uidValidity ?? "");
+      if (checkpoint.uidValidity && currentUidValidity && checkpoint.uidValidity !== currentUidValidity) {
+        return { items: [], nextCursor: input.afterUid, hasMore: false, resetRequired: true };
+      }
       const page = await this.readMessages(client, input.folderId, input.limit, undefined, afterUid);
       const owner = input.account.address?.toLowerCase();
       const items: NormalizedMessage[] = page.items.map((item) => {
@@ -250,7 +284,11 @@ export class NativeImapSmtpAdapter implements EmailProviderAdapter {
           metadata: { unread: !item.flags.has("\\Seen"), messageId: email.messageId },
         };
       });
-      return { items, nextCursor: page.highestUid ?? input.afterUid, hasMore: Boolean(page.nextCursor) };
+      return {
+        items,
+        nextCursor: serializeNativeImapUidCheckpoint({ uidValidity: currentUidValidity, uid: page.highestUid ?? checkpoint.uid }),
+        hasMore: Boolean(page.nextCursor),
+      };
     });
   }
 
