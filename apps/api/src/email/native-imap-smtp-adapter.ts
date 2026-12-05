@@ -143,7 +143,15 @@ export class NativeImapSmtpAdapter implements EmailProviderAdapter {
   private async readMessages(client: ImapFlow, folder: string, limit: number, beforeUid?: number, afterUid?: number) {
     const lock = await client.getMailboxLock(folder);
     try {
-      const uids = await client.search({ all: true }, { uid: true });
+      if (afterUid === 0xffff_ffff || (beforeUid !== undefined && beforeUid <= 1)) {
+        return { items: [], nextCursor: undefined as string | undefined, highestUid: undefined as string | undefined };
+      }
+      const uidRange = afterUid !== undefined
+        ? { uid: String(afterUid + 1) + ":*" }
+        : beforeUid !== undefined
+          ? { uid: "1:" + String(beforeUid - 1) }
+          : { all: true };
+      const uids = await client.search(uidRange, { uid: true });
       if (!uids || !uids.length) return { items: [], nextCursor: undefined as string | undefined, highestUid: undefined as string | undefined };
       const uidPage = selectImapUidPage(uids, limit, beforeUid, afterUid);
       const selected = uidPage.selected;
@@ -194,9 +202,12 @@ export class NativeImapSmtpAdapter implements EmailProviderAdapter {
     return this.withImap(input.account, async (client) => {
       const lock = await client.getMailboxLock(input.folderId);
       try {
-        const uids = await client.search({ all: true }, { uid: true });
-        if (!uids || uids.length === 0) return "0";
-        return String(uids.reduce((maximum, uid) => Math.max(maximum, uid), 0));
+        const result = await client.search({ all: true }, { uid: true, returnOptions: ["MAX"] });
+        if (!result) return "0";
+        if (Array.isArray(result)) {
+          return String(result.reduce((maximum, uid) => Math.max(maximum, uid), 0));
+        }
+        return String(result.max ?? 0);
       } finally {
         lock.release();
       }
