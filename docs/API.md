@@ -9,7 +9,7 @@ Base path: `/api/v1`. JSON requests and responses unless noted. The provider cat
 - `GET /auth/me` — current user and tenant.
 - `POST /auth/logout` — revoke current session.
 
-Passwords are scrypt-hashed. Only SHA-256 digests of random bearer tokens are stored in the session table. Sessions expire after 30 days.
+Passwords are scrypt-hashed. Only SHA-256 digests of random bearer tokens are stored in the session table. Sessions expire after 30 days. Authentication endpoints have a separate limit of 10 requests per 15 minutes per source IP. Other API routes are limited to 300 requests per minute per source IP; when `REDIS_URL` is configured, counters are shared across API instances and requests fail closed if Redis is unavailable. Without Redis, the API uses bounded per-process counters, so production multi-instance deployments should configure Redis.
 
 ## Agents and providers
 
