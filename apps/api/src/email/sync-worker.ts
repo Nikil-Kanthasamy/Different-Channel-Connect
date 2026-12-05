@@ -171,7 +171,7 @@ export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWor
     let allFoldersComplete = true;
     for (const folder of folders) {
       const folderProgress = progress.folders[folder.id] ?? {};
-      let page;
+      let page: Awaited<ReturnType<EmailProviderAdapter["listThreads"]>>;
       try {
         page = await adapter.listThreads({
           account: connected,
