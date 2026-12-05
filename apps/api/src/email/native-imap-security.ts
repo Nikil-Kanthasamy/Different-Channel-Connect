@@ -10,7 +10,8 @@ export function isPrivateMailAddress(address: string): boolean {
       return true;
     }
     return value === "::1" || value === "::" || value.startsWith("fc") ||
-      value.startsWith("fd") || /^fe[89ab]/.test(value);
+      value.startsWith("fd") || value.startsWith("ff") || value.startsWith("2001:db8:") ||
+      value.startsWith("2001:10:") || /^fe[89ab]/.test(value);
   }
   const parts = address.split(".").map(Number);
   if (parts.length !== 4 || parts.some((part) => !Number.isInteger(part) || part < 0 || part > 255)) return true;
