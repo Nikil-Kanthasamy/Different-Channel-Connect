@@ -330,8 +330,13 @@ export function createLinkedInRouter(
         });
       }
     } catch (error) {
-      if (error instanceof LinkedInApiError && error.status >= 429) {
+      if (error instanceof LinkedInApiError && ![400, 401, 403].includes(error.status)) {
         response.status(error.status === 429 ? 429 : 502).json({ error: error.message });
+        return;
+      }
+      if (!(error instanceof LinkedInApiError) &&
+        !(error instanceof Error && error.message.includes("LinkedIn refresh token is unavailable"))) {
+        response.status(502).json({ error: "LinkedIn token refresh failed temporarily. Please retry." });
         return;
       }
       await prisma.channelAccount.update({ where: { id: account.id }, data: { status: "RECONNECT_REQUIRED" } });
