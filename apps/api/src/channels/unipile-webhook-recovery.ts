@@ -1,5 +1,6 @@
 import { createHash, createHmac } from "node:crypto";
 import { PrismaClient } from "@prisma/client";
+import { runWithRedisLease, type RedisLeaseClient } from "../email/distributed-lease.js";
 import { handleUnipileWebhook, resolveUnipileProvider } from "./unipile-webhook.js";
 
 type RecoveryOptions = {
@@ -7,6 +8,7 @@ type RecoveryOptions = {
   pollIntervalMs?: number;
   minimumAgeMs?: number;
   now?: () => Date;
+  leaseClient?: RedisLeaseClient;
 };
 
 function signStoredPayload(payload: unknown, secret: string, now: Date): { body: Buffer; signature: string } {
@@ -77,9 +79,14 @@ export function startUnipileWebhookRecoveryWorker(
   const poll = async () => {
     if (stopped) return;
     try {
-      const result = await recoverUnprocessedUnipileWebhooks(prisma, options);
-      if (result.examined > 0) {
-        console.info("Unipile webhook recovery batch", result);
+      const recover = async () => {
+        const result = await recoverUnprocessedUnipileWebhooks(prisma, options);
+        if (result.examined > 0) console.info("Unipile webhook recovery batch", result);
+      };
+      if (options.leaseClient) {
+        await runWithRedisLease(options.leaseClient, "webhook-recovery:unipile", recover);
+      } else {
+        await recover();
       }
     } catch (error) {
       console.error("Unipile webhook recovery worker failed", error);
