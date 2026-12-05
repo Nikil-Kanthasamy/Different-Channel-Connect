@@ -13,6 +13,10 @@ export function isGmailHistoryMessageNotFound(error: unknown): boolean {
   return /^Gmail API 404:/.test(error instanceof Error ? error.message : String(error));
 }
 
+export function isOutlookDeltaCursorExpired(error: unknown): boolean {
+  return /^Microsoft Graph 410:/.test(error instanceof Error ? error.message : String(error));
+}
+
 export function parseEmailSyncProgress(value: string | null | undefined): AccountProgress {
   if (!value) return { folders: {} };
   try {
@@ -355,12 +359,51 @@ export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWor
             deltaCursor?: string;
           }>;
         };
-        const page = await deltaAdapter.syncFolderDelta({
-          account: connected,
-          folderId: folder.id,
-          cursor: folderProgress.nextCursor ?? folderProgress.deltaCursor,
-          pageSize: pageSize,
-        });
+        let page: Awaited<ReturnType<typeof deltaAdapter.syncFolderDelta>>;
+        try {
+          page = await deltaAdapter.syncFolderDelta({
+            account: connected,
+            folderId: folder.id,
+            cursor: folderProgress.nextCursor ?? folderProgress.deltaCursor,
+            pageSize,
+          });
+        } catch (error) {
+          if (!isOutlookDeltaCursorExpired(error) || !folderProgress.deltaCursor) throw error;
+          // Microsoft Graph can invalidate an old delta token. Remove only this
+          // folder's known membership, then establish a fresh full delta baseline.
+          const savedMessages = await prisma.message.findMany({
+            where: { conversation: { is: { channelAccountId: account.id } } },
+            select: { id: true, metadata: true },
+          });
+          for (const saved of savedMessages) {
+            const metadata = saved.metadata && typeof saved.metadata === "object" && !Array.isArray(saved.metadata)
+              ? saved.metadata as Record<string, unknown>
+              : {};
+            if (!Array.isArray(metadata.folderIds)) continue;
+            const folderIds = metadata.folderIds.filter((value): value is string => typeof value === "string");
+            if (!folderIds.includes(folder.id)) continue;
+            const remainingFolders = folderIds.filter((value) => value !== folder.id);
+            if (remainingFolders.length === 0) {
+              await prisma.message.delete({ where: { id: saved.id } });
+            } else {
+              await prisma.message.update({
+                where: { id: saved.id },
+                data: { metadata: jsonValue({ ...metadata, folderIds: remainingFolders }) },
+              });
+            }
+          }
+          delete progress.folders[folder.id];
+          await prisma.syncCursor.upsert({
+            where: { channelAccountId: account.id },
+            create: { channelAccountId: account.id, cursor: JSON.stringify(progress) },
+            update: { cursor: JSON.stringify(progress) },
+          });
+          page = await deltaAdapter.syncFolderDelta({
+            account: connected,
+            folderId: folder.id,
+            pageSize,
+          });
+        }
         for (const message of page.items) {
           await persistNormalizedMessage(prisma, account.id, message, folder.id);
         }
