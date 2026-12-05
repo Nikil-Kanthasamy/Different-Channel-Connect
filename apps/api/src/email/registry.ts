@@ -2,21 +2,30 @@ import type { ConnectedAccount } from "../channels/adapter.js";
 import { GmailAdapter } from "./google-adapter.js";
 import { MicrosoftGraphAdapter } from "./microsoft-adapter.js";
 import { UnipileEmailAdapter } from "./unipile-email-adapter.js";
+import { NativeImapSmtpAdapter } from "./native-imap-smtp-adapter.js";
+import type { NativeImapSmtpCredentials } from "./native-imap-smtp-adapter.js";
 import type { EmailProviderAdapter } from "./types.js";
 
 export interface EmailAccessTokenResolver {
   (account: ConnectedAccount): Promise<string>;
 }
 
-export function createEmailAdapterRegistry(resolveAccessToken: EmailAccessTokenResolver) {
-  const adapters: Record<"gmail" | "outlook" | "imap_smtp", EmailProviderAdapter> = {
+export function createEmailAdapterRegistry(
+  resolveAccessToken: EmailAccessTokenResolver,
+  resolveNativeCredentials?: (account: ConnectedAccount) => Promise<NativeImapSmtpCredentials>,
+) {
+  const unipile = new UnipileEmailAdapter();
+  const native = resolveNativeCredentials ? new NativeImapSmtpAdapter(resolveNativeCredentials) : undefined;
+  const adapters: Record<"gmail" | "outlook", EmailProviderAdapter> = {
     gmail: new GmailAdapter(resolveAccessToken),
     outlook: new MicrosoftGraphAdapter(resolveAccessToken),
-    imap_smtp: new UnipileEmailAdapter(),
   };
   return {
-    get(provider: string): EmailProviderAdapter | undefined {
-      if (provider === "gmail" || provider === "outlook" || provider === "imap_smtp") return adapters[provider];
+    get(provider: string, account?: ConnectedAccount): EmailProviderAdapter | undefined {
+      if (provider === "gmail" || provider === "outlook") return adapters[provider];
+      if (provider === "imap_smtp") {
+        return account?.metadata?.transport === "native" ? native : unipile;
+      }
       return undefined;
     },
   };
