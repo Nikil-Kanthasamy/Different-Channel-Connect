@@ -228,7 +228,44 @@ export class UnipileEmailAdapter implements EmailProviderAdapter {
       "",
       original.body_plain ?? original.body ?? "",
     ].join("\n");
-    return this.send({ ...input, textBody: forwarded, subject: input.subject || "Fwd: " + (original.subject ?? "") });
+    const forwardedAttachments: NonNullable<EmailComposeInput["attachments"]> = [];
+    let totalBytes = 0;
+    for (const attachment of original.attachments ?? []) {
+      if (!attachment.id) continue;
+      const downloaded = await this.getAttachment({
+        account: input.account,
+        messageId: input.forwardedMessageId,
+        attachmentId: attachment.id,
+      });
+      if (downloaded.byteSize > 3 * 1024 * 1024) {
+        throw new Error("Forwarded attachments exceed the native email attachment limits");
+      }
+      totalBytes += downloaded.byteSize;
+      if (totalBytes > 9 * 1024 * 1024) {
+        throw new Error("Forwarded attachments exceed the native email attachment limits");
+      }
+      forwardedAttachments.push({
+        fileName: attachment.name ?? "attachment",
+        mimeType: attachment.mime,
+        contentBase64: downloaded.contentBase64,
+      });
+    }
+    const combinedAttachments = [...(input.attachments ?? []), ...forwardedAttachments];
+    const combinedBytes = combinedAttachments.reduce(
+      (sum, attachment) => sum + Buffer.from(attachment.contentBase64, "base64").byteLength,
+      0,
+    );
+    if (combinedAttachments.length > 10 || combinedAttachments.some((attachment) =>
+      Buffer.from(attachment.contentBase64, "base64").byteLength > 3 * 1024 * 1024) ||
+      combinedBytes > 9 * 1024 * 1024) {
+      throw new Error("Forwarded attachments exceed the native email attachment limits");
+    }
+    return this.send({
+      ...input,
+      textBody: forwarded,
+      subject: input.subject || "Fwd: " + (original.subject ?? ""),
+      attachments: combinedAttachments,
+    });
   }
 
   async markRead(input: { account: ConnectedAccount; messageIds: string[]; read: boolean }) {
