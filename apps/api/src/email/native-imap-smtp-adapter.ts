@@ -27,13 +27,17 @@ function parseThreadId(value: string): { folder: string; key: string } {
   return split < 0 ? { folder: "INBOX", key: value } : { folder: value.slice(0, split), key: value.slice(split + 2) };
 }
 function safeHeaderValue(value: string | undefined): string | undefined {
-  return value?.replace(/[\\r\\n\\0]/g, " ").slice(0, 998);
+  return value?.replace(/[\r\n\0]/g, " ").slice(0, 998);
 }
 function safeAttachmentName(value: string): string {
-  return value.replace(/[\\r\\n\\0/\\\\]/g, "_").slice(0, 255) || "attachment";
+  return value.replace(/[\r\n\0/\\]/g, "_").slice(0, 255) || "attachment";
 }
 function safeMimeType(value: string | undefined): string {
-  return value && /^[a-z0-9!#function attachmentToBase64(content: string | ArrayBuffer | Uint8Array): string {^_.+-]+\\/[a-z0-9!#function attachmentToBase64(content: string | ArrayBuffer | Uint8Array): string {^_.+-]+$/i.test(value)
+  return value && /^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/i.test(value)
+    ? value
+    : "application/octet-stream";
+}
+function attachmentToBase64(content: string | ArrayBuffer | Uint8Array): string {^_.+-]+\\/[a-z0-9!#function attachmentToBase64(content: string | ArrayBuffer | Uint8Array): string {^_.+-]+$/i.test(value)
     ? value
     : "application/octet-stream";
 }
