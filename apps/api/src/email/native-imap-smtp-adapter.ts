@@ -3,6 +3,7 @@ import nodemailer from "nodemailer";
 import PostalMime from "postal-mime";
 import type { ConnectedAccount, NormalizedMessage } from "../channels/adapter.js";
 import type { EmailAddress, EmailComposeInput, EmailFolder, EmailProviderAdapter, EmailThread } from "./types.js";
+import { assertPublicMailHost } from "./native-imap-security.js";
 
 export interface NativeImapSmtpCredentials {
   imap: { host: string; port: number; secure: boolean; username: string; password: string };
@@ -38,6 +39,7 @@ export class NativeImapSmtpAdapter implements EmailProviderAdapter {
 
   private async withImap<T>(account: ConnectedAccount, action: (client: ImapFlow) => Promise<T>): Promise<T> {
     const credentials = await this.resolveCredentials(account);
+    await assertPublicMailHost(credentials.imap.host);
     const client = new ImapFlow({
       host: credentials.imap.host,
       port: credentials.imap.port,
@@ -205,6 +207,7 @@ export class NativeImapSmtpAdapter implements EmailProviderAdapter {
 
   async sendEmail(input: EmailComposeInput) {
     const credentials = await this.resolveCredentials(input.account);
+    await assertPublicMailHost(credentials.smtp.host);
     const transporter = nodemailer.createTransport({
       host: credentials.smtp.host,
       port: credentials.smtp.port,
