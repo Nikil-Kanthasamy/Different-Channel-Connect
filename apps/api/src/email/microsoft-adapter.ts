@@ -167,6 +167,24 @@ export class MicrosoftGraphAdapter implements EmailProviderAdapter {
     return { items, nextCursor: data["@odata.nextLink"] };
   }
 
+  async getAttachment(input: { account: ConnectedAccount; messageId: string; attachmentId: string }) {
+    const token = await this.accessToken(input.account);
+    const response = await this.fetcher(
+      "https://graph.microsoft.com/v1.0/me/messages/" + encodeURIComponent(input.messageId) +
+        "/attachments/" + encodeURIComponent(input.attachmentId) + "/$value",
+      { headers: { Authorization: "Bearer " + token } },
+    );
+    if (!response.ok) {
+      const detail = await response.text();
+      throw new Error("Microsoft Graph " + response.status + ": " + detail.slice(0, 500));
+    }
+    const bytes = Buffer.from(await response.arrayBuffer());
+    if (bytes.byteLength > 10 * 1024 * 1024) {
+      throw new Error("Outlook attachment exceeds the 10 MiB retrieval limit");
+    }
+    return { contentBase64: bytes.toString("base64"), byteSize: bytes.byteLength };
+  }
+
   async sendEmail(input: EmailComposeInput) {
     const graphRecipients = (items: EmailAddress[] = []) => items.map((item) => ({
       emailAddress: { address: item.address, name: item.name },
