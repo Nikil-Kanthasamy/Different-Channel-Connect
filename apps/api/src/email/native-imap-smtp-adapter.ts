@@ -89,7 +89,7 @@ export function selectImapUidPage(
   beforeUid?: number,
   afterUid?: number,
 ): { selected: number[]; nextCursor?: string; highestUid?: string } {
-  const available = Array.isArray(uids) ? uids : [];
+  const available = Array.isArray(uids) ? [...uids].sort((a, b) => a - b) : [];
   const eligible = afterUid !== undefined
     ? available.filter((uid) => uid > afterUid)
     : beforeUid === undefined ? available : available.filter((uid) => uid < beforeUid);
