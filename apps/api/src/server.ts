@@ -11,6 +11,7 @@ import { evaluateAccountCapacity } from "./channels/capacity.js";
 import { emailOAuthReadiness } from "./email/oauth-config.js";
 import { createEmailOAuthRouter } from "./email/oauth-routes.js";
 import { createEmailInboxRouter } from "./email/inbox-routes.js";
+import { createNativeImapRouter } from "./email/native-imap-routes.js";
 import { createUnipileRouter } from "./channels/unipile-routes.js";
 import { createMessagingRouter } from "./channels/messaging-routes.js";
 import { createWhatsAppRouter } from "./channels/whatsapp-routes.js";
@@ -190,6 +191,7 @@ app.use("/api/v1", createLinkedInRouter(prisma, requireAuth));
 app.use("/api/v1", createTelegramRouter(prisma, requireAuth));
 app.use("/api/v1", createMessagingRouter(prisma, requireAuth, createLegacyMessagingAdapterRegistry(prisma)));
 app.use("/api/v1", createSenderRuleRouter(prisma, requireAuth));
+app.use("/api/v1", createNativeImapRouter(prisma, requireAuth));
 app.use("/api/v1", createEmailOAuthRouter(prisma, requireAuth));
 app.use("/api/v1", createEmailInboxRouter(prisma, requireAuth));
 app.get("/api/v1/auth/me", requireAuth, async (request, response) => {
