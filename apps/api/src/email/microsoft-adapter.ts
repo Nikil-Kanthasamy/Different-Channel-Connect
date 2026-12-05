@@ -8,6 +8,22 @@ import type {
 } from "./types.js";
 
 type GraphAddress = { emailAddress?: { name?: string; address?: string } };
+async function mapWithConcurrency<T, R>(
+  items: T[],
+  concurrency: number,
+  mapper: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let nextIndex = 0;
+  await Promise.all(Array.from({ length: Math.min(concurrency, items.length) }, async () => {
+    while (nextIndex < items.length) {
+      const index = nextIndex++;
+      results[index] = await mapper(items[index]!, index);
+    }
+  }));
+  return results;
+}
+
 type GraphAttachment = {
   id: string;
   name?: string;
@@ -156,14 +172,14 @@ export class MicrosoftGraphAdapter implements EmailProviderAdapter {
       ? input.cursor.replace("https://graph.microsoft.com/v1.0", "")
       : "/me/messages?" + params;
     const data = await this.request<{ value?: GraphMessage[]; "@odata.nextLink"?: string }>(input.account, path);
-    const items = await Promise.all((data.value ?? []).map(async (message) => {
+    const items = await mapWithConcurrency(data.value ?? [], 4, async (message) => {
       if (!message.hasAttachments) return graphMessage(message, input.account.address);
       const attachmentPage = await this.request<{ value?: GraphAttachment[] }>(
         input.account,
         "/me/messages/" + encodeURIComponent(message.id) + "/attachments?$select=id,name,contentType,size",
       );
       return graphMessage({ ...message, attachments: attachmentPage.value ?? [] }, input.account.address);
-    }));
+    });
     return { items, nextCursor: data["@odata.nextLink"] };
   }
 
