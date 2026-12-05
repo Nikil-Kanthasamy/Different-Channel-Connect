@@ -176,25 +176,52 @@ export class UnipileEmailAdapter implements EmailProviderAdapter {
   }
 
   private async send(input: EmailComposeInput, replyToProviderId?: string) {
+    const payload = {
+      to: input.to.map((item) => ({ email: item.address, display_name: item.name })),
+      cc: (input.cc ?? []).map((item) => ({ email: item.address, display_name: item.name })),
+      bcc: (input.bcc ?? []).map((item) => ({ email: item.address, display_name: item.name })),
+      subject: input.subject,
+      plain_text: input.textBody,
+      html: input.htmlBody,
+      reply_to_provider_id: replyToProviderId,
+      attachments: (input.attachments ?? []).map((item) => ({
+        filename: item.fileName,
+        content_type: item.mimeType,
+        content: item.contentBase64,
+      })),
+    };
+    let body: BodyInit = JSON.stringify(payload);
+    if (input.attachments?.length) {
+      const form = new FormData();
+      const appendRecipients = (field: "to" | "cc" | "bcc", recipients: EmailAddress[]) => {
+        recipients.forEach((recipient, index) => {
+          form.append(field + "[" + index + "][email]", recipient.address);
+          if (recipient.name) form.append(field + "[" + index + "][display_name]", recipient.name);
+        });
+      };
+      appendRecipients("to", input.to);
+      appendRecipients("cc", input.cc ?? []);
+      appendRecipients("bcc", input.bcc ?? []);
+      if (input.subject) form.append("subject", input.subject);
+      if (input.textBody) form.append("plain_text", input.textBody);
+      if (input.htmlBody) form.append("html", input.htmlBody);
+      if (replyToProviderId) form.append("reply_to_provider_id", replyToProviderId);
+      input.attachments.forEach((attachment, index) => {
+        const bytes = Uint8Array.from(Buffer.from(attachment.contentBase64, "base64"));
+        form.append(
+          "attachments[" + index + "]",
+          new Blob([bytes], { type: attachment.mimeType || "application/octet-stream" }),
+          attachment.fileName,
+        );
+      });
+      body = form;
+    }
     const result = await this.request<{ id?: string; thread_id?: string; date?: string }>(
       "/v2/" + encodeURIComponent(input.account.externalAccountId) + "/emails/send",
       {
         method: "POST",
         headers: { "Idempotency-Key": input.idempotencyKey },
-        body: JSON.stringify({
-          to: input.to.map((item) => ({ email: item.address, display_name: item.name })),
-          cc: (input.cc ?? []).map((item) => ({ email: item.address, display_name: item.name })),
-          bcc: (input.bcc ?? []).map((item) => ({ email: item.address, display_name: item.name })),
-          subject: input.subject,
-          plain_text: input.textBody,
-          html: input.htmlBody,
-          reply_to_provider_id: replyToProviderId,
-          attachments: (input.attachments ?? []).map((item) => ({
-            filename: item.fileName,
-            content_type: item.mimeType,
-            content: item.contentBase64,
-          })),
-        }),
+        body,
       },
     );
     return {
