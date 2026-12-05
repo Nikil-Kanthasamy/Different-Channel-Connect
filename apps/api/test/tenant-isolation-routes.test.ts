@@ -39,6 +39,7 @@ async function exerciseScopedRoute(
     Object.assign(request, { auth: authContext });
     next();
   };
+  app.use(express.json());
   app.use(routerFactory(prisma, auth));
   const server = app.listen(0);
   await once(server, "listening");
