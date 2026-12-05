@@ -314,6 +314,54 @@ describe("GmailAdapter", () => {
 });
 
 describe("MicrosoftGraphAdapter", () => {
+  it("follows only Microsoft Graph pagination URLs for Outlook threads", async () => {
+    let requested = "";
+    const adapter = new MicrosoftGraphAdapter(async () => "test-token", async (input) => {
+      requested = String(input);
+      return new Response(JSON.stringify({ value: [] }), { status: 200 });
+    });
+    await adapter.listThreads({
+      account: { ...account, provider: "outlook" },
+      cursor: "https://graph.microsoft.com/v1.0/me/messages?$skip=25",
+      limit: 10,
+    });
+    assert.equal(requested, "https://graph.microsoft.com/v1.0/me/messages?$skip=25");
+    await assert.rejects(
+      adapter.listThreads({
+        account: { ...account, provider: "outlook" },
+        cursor: "https://graph.microsoft.com.evil.example/v1.0/me/messages?$skip=25",
+        limit: 10,
+      }),
+      /Invalid Microsoft Graph pagination cursor/,
+    );
+    await assert.rejects(
+      adapter.listThreads({
+        account: { ...account, provider: "outlook" },
+        cursor: "https://attacker.example/v1.0/me/messages",
+        limit: 10,
+      }),
+      /Invalid Microsoft Graph pagination cursor/,
+    );
+  });
+
+  it("rejects untrusted pagination URLs when loading Outlook thread messages", async () => {
+    let calls = 0;
+    const adapter = new MicrosoftGraphAdapter(async () => "test-token", async () => {
+      calls += 1;
+      return new Response(JSON.stringify({ value: [] }), { status: 200 });
+    });
+    await assert.rejects(
+      adapter.listThreadMessages({
+        account: { ...account, provider: "outlook" },
+        threadId: "conversation-1",
+        cursor: "https://attacker.example/v1.0/me/messages",
+        limit: 10,
+      }),
+      /Invalid Microsoft Graph pagination cursor/,
+    );
+    assert.equal(calls, 0);
+  });
+
   it("lists Outlook folders", async () => {
     const adapter = new MicrosoftGraphAdapter(async () => "test-token", async (input) => {
       assert.match(String(input), /graph\.microsoft\.com\/v1\.0\/me\/mailFolders/);
