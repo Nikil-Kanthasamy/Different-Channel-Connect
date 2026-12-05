@@ -121,6 +121,7 @@ async function persistNormalizedMessage(
   prisma: PrismaClient,
   accountId: string,
   message: import("../channels/adapter.js").NormalizedMessage,
+  folderId?: string,
 ) {
   const conversation = await prisma.conversation.upsert({
     where: { channelAccountId_externalThreadId: { channelAccountId: accountId, externalThreadId: message.externalThreadId } },
@@ -136,6 +137,24 @@ async function persistNormalizedMessage(
     },
     select: { id: true },
   });
+  const existing = await prisma.message.findUnique({
+    where: { conversationId_externalMessageId: { conversationId: conversation.id, externalMessageId: message.externalMessageId } },
+    select: { metadata: true },
+  });
+  const existingMetadata = existing?.metadata && typeof existing.metadata === "object" && !Array.isArray(existing.metadata)
+    ? existing.metadata as Record<string, unknown>
+    : {};
+  const messageMetadata = message.metadata && typeof message.metadata === "object" && !Array.isArray(message.metadata)
+    ? message.metadata as Record<string, unknown>
+    : {};
+  const existingFolderIds = Array.isArray(existingMetadata.folderIds)
+    ? existingMetadata.folderIds.filter((value): value is string => typeof value === "string")
+    : [];
+  const mergedMetadata = {
+    ...existingMetadata,
+    ...messageMetadata,
+    ...(folderId ? { folderIds: [...new Set([...existingFolderIds, folderId])] } : {}),
+  };
   const saved = await prisma.message.upsert({
     where: { conversationId_externalMessageId: { conversationId: conversation.id, externalMessageId: message.externalMessageId } },
     create: {
@@ -324,76 +343,32 @@ export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWor
           pageSize: pageSize,
         });
         for (const message of page.items) {
-          const conversation = await prisma.conversation.upsert({
-            where: { channelAccountId_externalThreadId: { channelAccountId: account.id, externalThreadId: message.externalThreadId } },
-            create: {
-              channelAccountId: account.id,
-              externalThreadId: message.externalThreadId,
-              subject: message.subject,
-              lastMessageAt: message.sentAt ?? message.receivedAt,
-            },
-            update: {
-              subject: message.subject,
-              lastMessageAt: message.sentAt ?? message.receivedAt,
-            },
-            select: { id: true },
-          });
-          const saved = await prisma.message.upsert({
-            where: { conversationId_externalMessageId: { conversationId: conversation.id, externalMessageId: message.externalMessageId } },
-            create: {
-              conversationId: conversation.id,
-              externalMessageId: message.externalMessageId,
-              direction: message.direction,
-              senderExternalId: message.sender?.externalId ?? message.sender?.address,
-              senderDisplayName: message.sender?.displayName,
-              subject: message.subject,
-              textBody: message.textBody,
-              htmlBody: message.htmlBody,
-              sentAt: message.sentAt,
-              receivedAt: message.receivedAt,
-              metadata: jsonValue(message.metadata),
-            },
-            update: {
-              direction: message.direction,
-              senderExternalId: message.sender?.externalId ?? message.sender?.address,
-              senderDisplayName: message.sender?.displayName,
-              subject: message.subject,
-              textBody: message.textBody,
-              htmlBody: message.htmlBody,
-              sentAt: message.sentAt,
-              receivedAt: message.receivedAt,
-              metadata: jsonValue(message.metadata),
-            },
-            select: { id: true },
-          });
-          for (const attachment of message.attachments ?? []) {
-            const attachmentId = "sync:" + saved.id + ":" + (attachment.providerFileId ?? attachment.fileName).slice(0, 180);
-            await prisma.messageAttachment.upsert({
-              where: { id: attachmentId },
-              create: {
-                id: attachmentId,
-                messageId: saved.id,
-                fileName: attachment.fileName,
-                mimeType: attachment.mimeType,
-                byteSize: attachment.byteSize === undefined ? undefined : BigInt(attachment.byteSize),
-                providerFileId: attachment.providerFileId,
-              },
-              update: {
-                fileName: attachment.fileName,
-                mimeType: attachment.mimeType,
-                byteSize: attachment.byteSize === undefined ? undefined : BigInt(attachment.byteSize),
-                providerFileId: attachment.providerFileId,
-              },
-            });
-          }
+          await persistNormalizedMessage(prisma, account.id, message, folder.id);
         }
         if (page.deletedMessageIds.length) {
-          await prisma.message.deleteMany({
+          const removed = await prisma.message.findMany({
             where: {
               externalMessageId: { in: page.deletedMessageIds },
               conversation: { is: { channelAccountId: account.id } },
             },
+            select: { id: true, metadata: true },
           });
+          for (const saved of removed) {
+            const metadata = saved.metadata && typeof saved.metadata === "object" && !Array.isArray(saved.metadata)
+              ? saved.metadata as Record<string, unknown>
+              : {};
+            if (!Array.isArray(metadata.folderIds)) continue;
+            const remainingFolders = metadata.folderIds.filter((value): value is string => typeof value === "string" && value !== folder.id);
+            if (remainingFolders.length === metadata.folderIds.length) continue;
+            if (remainingFolders.length === 0) {
+              await prisma.message.delete({ where: { id: saved.id } });
+            } else {
+              await prisma.message.update({
+                where: { id: saved.id },
+                data: { metadata: jsonValue({ ...metadata, folderIds: remainingFolders }) },
+              });
+            }
+          }
         }
         if (page.nextCursor) {
           progress.folders[folder.id] = { nextCursor: page.nextCursor };
