@@ -168,7 +168,7 @@ async function persistNormalizedMessage(
       htmlBody: message.htmlBody,
       sentAt: message.sentAt,
       receivedAt: message.receivedAt,
-      metadata: jsonValue(message.metadata),
+      metadata: jsonValue(mergedMetadata),
     },
     update: {
       direction: message.direction,
@@ -179,7 +179,7 @@ async function persistNormalizedMessage(
       htmlBody: message.htmlBody,
       sentAt: message.sentAt,
       receivedAt: message.receivedAt,
-      metadata: jsonValue(message.metadata),
+      metadata: jsonValue(mergedMetadata),
     },
     select: { id: true },
   });
