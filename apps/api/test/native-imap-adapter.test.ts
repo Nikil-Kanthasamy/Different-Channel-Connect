@@ -64,8 +64,8 @@ describe("native IMAP MIME parsing", () => {
   it("validates native IMAP UID cursors and accepts only positive safe integers", () => {
     assert.equal(parseImapCursor(undefined), undefined);
     assert.equal(parseImapCursor("1"), 1);
-    assert.equal(parseImapCursor("9007199254740991"), Number.MAX_SAFE_INTEGER);
-    for (const cursor of ["", "0", "-1", "1.5", "1e3", " 1", "9007199254740992", "x".repeat(16)]) {
+    assert.equal(parseImapCursor("4294967295"), 0xffff_ffff);
+    for (const cursor of ["", "0", "-1", "1.5", "1e3", " 1", "4294967296", "9007199254740991", "x".repeat(16)]) {
       assert.throws(() => parseImapCursor(cursor), /Invalid IMAP pagination cursor/);
     }
   });
