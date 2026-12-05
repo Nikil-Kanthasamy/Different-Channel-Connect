@@ -49,6 +49,37 @@ describe("GmailAdapter", () => {
     ]);
   });
 
+  it("exposes nested Gmail attachment metadata on inbound messages", async () => {
+    const adapter = new GmailAdapter(async () => "test-token", async () => new Response(JSON.stringify({
+      id: "thread-files",
+      messages: [{
+        id: "message-files",
+        threadId: "thread-files",
+        payload: {
+          mimeType: "multipart/mixed",
+          parts: [
+            { mimeType: "text/plain", body: { data: Buffer.from("hello").toString("base64url") } },
+            {
+              mimeType: "multipart/related",
+              parts: [{
+                mimeType: "application/pdf",
+                filename: "report.pdf",
+                body: { attachmentId: "gmail-attachment-1", size: 1234 },
+              }],
+            },
+          ],
+        },
+      }],
+    }), { status: 200 }));
+    const result = await adapter.listThreadMessages({ account, threadId: "thread-files", limit: 10 });
+    assert.deepEqual(result.items[0]?.attachments, [{
+      fileName: "report.pdf",
+      mimeType: "application/pdf",
+      byteSize: 1234,
+      providerFileId: "gmail-attachment-1",
+    }]);
+  });
+
   it("sends a Gmail message using the messages send endpoint", async () => {
     let requestBody = "";
     const adapter = new GmailAdapter(async () => "test-token", async (input, init) => {
