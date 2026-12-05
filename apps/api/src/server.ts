@@ -306,7 +306,11 @@ const server = app.listen(port, () => {
 const stopWebhookRecovery = startUnipileWebhookRecoveryWorker(prisma);
 const stopWhatsAppWebhookRecovery = startWhatsAppWebhookRecoveryWorker(prisma);
 const stopTelegramWebhookRecovery = startTelegramWebhookRecoveryWorker(prisma);
-const stopEmailSync = startEmailSyncWorker(prisma, redis ? { leaseClient: redis } : {});
+const emailSyncLeaseClient = redis ? {
+  set: (key: string, value: string, px: "PX", ttlMs: number, nx: "NX") => redis.set(key, value, px, ttlMs, nx),
+  eval: (script: string, numberOfKeys: number, ...args: string[]) => redis.eval(script, numberOfKeys, ...args),
+} : undefined;
+const stopEmailSync = startEmailSyncWorker(prisma, emailSyncLeaseClient ? { leaseClient: emailSyncLeaseClient } : {});
 
 async function shutdown() {
   stopWebhookRecovery();
