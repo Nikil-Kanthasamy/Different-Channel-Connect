@@ -171,12 +171,25 @@ export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWor
     let allFoldersComplete = true;
     for (const folder of folders) {
       const folderProgress = progress.folders[folder.id] ?? {};
-      const page = await adapter.listThreads({
-        account: connected,
-        folderId: folder.id,
-        cursor: folderProgress.nextCursor,
-        limit: pageSize,
-      });
+      let page;
+      try {
+        page = await adapter.listThreads({
+          account: connected,
+          folderId: folder.id,
+          cursor: folderProgress.nextCursor,
+          limit: pageSize,
+        });
+      } catch (error) {
+        if (!folderProgress.nextCursor) throw error;
+        // Expired provider cursors must not strand an account permanently; restart
+        // this folder from its first page. Upserts make replay safe.
+        delete progress.folders[folder.id];
+        page = await adapter.listThreads({
+          account: connected,
+          folderId: folder.id,
+          limit: pageSize,
+        });
+      }
       await persistThreadPage(prisma, account.id, connected, adapter, page.items);
       if (page.nextCursor) {
         progress.folders[folder.id] = { nextCursor: page.nextCursor };
