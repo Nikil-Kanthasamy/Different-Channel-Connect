@@ -8,6 +8,13 @@ import type {
 } from "./types.js";
 
 type GraphAddress = { emailAddress?: { name?: string; address?: string } };
+type GraphAttachment = {
+  id: string;
+  name?: string;
+  contentType?: string;
+  size?: number;
+  "@odata.type"?: string;
+};
 type GraphMessage = {
   id: string;
   conversationId: string;
@@ -21,6 +28,7 @@ type GraphMessage = {
   isRead?: boolean;
   hasAttachments?: boolean;
   internetMessageId?: string;
+  attachments?: GraphAttachment[];
 };
 function graphAddresses(items: GraphAddress[] = []): EmailAddress[] {
   return items.flatMap((item) => item.emailAddress?.address
@@ -44,6 +52,14 @@ function graphMessage(message: GraphMessage, ownerAddress?: string) {
     receivedAt: !outbound && (message.receivedDateTime ?? message.sentDateTime)
       ? new Date(message.receivedDateTime ?? message.sentDateTime!)
       : undefined,
+    attachments: (message.attachments ?? [])
+      .filter((attachment) => !attachment["@odata.type"] || attachment["@odata.type"] === "#microsoft.graph.fileAttachment")
+      .map((attachment) => ({
+        fileName: attachment.name ?? "attachment",
+        mimeType: attachment.contentType,
+        byteSize: attachment.size,
+        providerFileId: attachment.id,
+      })),
     metadata: { isRead: message.isRead, hasAttachments: message.hasAttachments, internetMessageId: message.internetMessageId },
   };
 }
@@ -140,7 +156,15 @@ export class MicrosoftGraphAdapter implements EmailProviderAdapter {
       ? input.cursor.replace("https://graph.microsoft.com/v1.0", "")
       : "/me/messages?" + params;
     const data = await this.request<{ value?: GraphMessage[]; "@odata.nextLink"?: string }>(input.account, path);
-    return { items: (data.value ?? []).map((message) => graphMessage(message, input.account.address)), nextCursor: data["@odata.nextLink"] };
+    const items = await Promise.all((data.value ?? []).map(async (message) => {
+      if (!message.hasAttachments) return graphMessage(message, input.account.address);
+      const attachmentPage = await this.request<{ value?: GraphAttachment[] }>(
+        input.account,
+        "/me/messages/" + encodeURIComponent(message.id) + "/attachments?$select=id,name,contentType,size",
+      );
+      return graphMessage({ ...message, attachments: attachmentPage.value ?? [] }, input.account.address);
+    }));
+    return { items, nextCursor: data["@odata.nextLink"] };
   }
 
   async sendEmail(input: EmailComposeInput) {
