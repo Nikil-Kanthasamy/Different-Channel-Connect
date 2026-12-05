@@ -208,7 +208,13 @@ export function createLinkedInRouter(
           const activeCount = await tx.channelAccount.count({
             where: { tenantId: payload.tenantId, agentId: payload.agentId, provider: Provider.LINKEDIN, status: { not: "DISCONNECTED" } },
           });
-          if (activeCount >= (Number(process.env.MAX_ACCOUNTS_PER_PROVIDER_PER_AGENT) || 10)) {
+          const capacity = evaluateAccountCapacity({
+            providerId: "linkedin",
+            currentCount: activeCount,
+            requestedCount: 1,
+            configuredMaximum: Number(process.env.MAX_ACCOUNTS_PER_PROVIDER_PER_AGENT) || 10,
+          });
+          if (!capacity?.allowed) {
             throw new Error("LinkedIn provider account capacity reached");
           }
         }
