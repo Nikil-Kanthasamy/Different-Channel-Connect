@@ -314,16 +314,17 @@ export class NativeImapSmtpAdapter implements EmailProviderAdapter {
       mimeType: attachment.mimeType,
       contentBase64: attachmentToBase64(attachment.content),
     }));
-    const totalBytes = forwardedAttachments.reduce((sum, item) => sum + Buffer.from(item.contentBase64, "base64").byteLength, 0);
-    if (forwardedAttachments.some((item) => Buffer.from(item.contentBase64, "base64").byteLength > 3 * 1024 * 1024) ||
-      totalBytes > 9 * 1024 * 1024) {
+    const combinedAttachments = [...(input.attachments ?? []), ...forwardedAttachments];
+    const attachmentSizes = combinedAttachments.map((item) => Buffer.from(item.contentBase64, "base64").byteLength);
+    const totalBytes = attachmentSizes.reduce((sum, size) => sum + size, 0);
+    if (attachmentSizes.some((size) => size > 3 * 1024 * 1024) || totalBytes > 9 * 1024 * 1024) {
       throw new Error("Forwarded attachments exceed the native email attachment limits");
     }
     return this.sendEmail({
       ...input,
       textBody: forwardedText,
       subject: input.subject || "Fwd: " + (original.subject ?? ""),
-      attachments: [...(input.attachments ?? []), ...forwardedAttachments],
+      attachments: combinedAttachments,
     });
   }
 
