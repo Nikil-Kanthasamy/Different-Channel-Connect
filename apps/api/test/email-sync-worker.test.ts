@@ -17,6 +17,7 @@ describe("email sync checkpoint parsing", () => {
       folders: {
         INBOX: { nextCursor: "https://graph.microsoft.com/v1.0/opaque?skip=1" },
         SENT: { nextCursor: "gmail-page-token" },
+        ARCHIVE: { deltaCursor: "https://graph.microsoft.com/v1.0/me/mailFolders/archive/messages/delta?$deltatoken=opaque" },
       },
     };
     assert.deepEqual(parseEmailSyncProgress(JSON.stringify(value)), value);
