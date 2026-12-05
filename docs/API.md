@@ -42,7 +42,7 @@ The callback exchanges the code with PKCE, retrieves the mailbox identity, enfor
 
 - `POST /agents/:agentId/providers/linkedin/connect` — begin native LinkedIn member OAuth and return the authorization URL.
 - `GET /oauth/linkedin/callback` — validate one-time signed state, exchange the authorization code, verify the member through OpenID Connect, and store encrypted credentials.
-- `POST /agents/:agentId/channels/:accountId/linkedin/posts` — publish a text-only post to the connected member profile. The account lookup is scoped to the authenticated tenant and agent.
+- `POST /agents/:agentId/channels/:accountId/linkedin/posts` — publish a text-only post to the connected member profile. Expiring access tokens are refreshed under an account lock when LinkedIn has granted a refresh token; rotated refresh tokens are encrypted and persisted. Without an eligible refresh token, an expired account is marked reconnect-required. The account lookup is scoped to the authenticated tenant and agent.
 
 Requires LinkedIn app credentials, the exact registered redirect URI, `OAUTH_STATE_SECRET`, `TOKEN_ENCRYPTION_KEY`, and `LINKEDIN_API_VERSION`. This does not provide LinkedIn inbox messaging, organization publishing, or media publishing.
 
