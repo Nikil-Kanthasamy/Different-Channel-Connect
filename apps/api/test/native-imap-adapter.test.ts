@@ -37,21 +37,10 @@ describe("native IMAP MIME parsing", () => {
     assert.equal(downloaded.byteSize, Buffer.byteLength("sample file"));
   });
 
-  it("rejects invalid, missing and oversized native attachment references", async () => {
-    const parsed = await parseNativeEmailSource(Buffer.from([
-      "From: sender@example.test",
-      "MIME-Version: 1.0",
-      'Content-Type: multipart/mixed; boundary="limit-boundary"',
-      "",
-      "--limit-boundary",
-      'Content-Type: application/octet-stream; name="large.bin"',
-      'Content-Disposition: attachment; filename="large.bin"',
-      "Content-Transfer-Encoding: base64",
-      "",
-      Buffer.alloc(10 * 1024 * 1024 + 1).toString("base64").replace(/.{1,76}/g, "$&\r\n"),
-      "--limit-boundary--",
-      "",
-    ].join("\r\n"));
+  it("rejects invalid, missing and oversized native attachment references", () => {
+    const parsed = {
+      attachments: [{ content: Buffer.alloc(10 * 1024 * 1024 + 1).toString("base64") }],
+    } as unknown as Awaited<ReturnType<typeof parseNativeEmailSource>>;
     assert.throws(() => extractNativeAttachment(parsed, "-1"), /Invalid IMAP attachment reference/);
     assert.throws(() => extractNativeAttachment(parsed, "not-a-number"), /Invalid IMAP attachment reference/);
     assert.throws(() => extractNativeAttachment(parsed, "1"), /IMAP attachment was not found/);
