@@ -5,7 +5,7 @@ import type { ConnectedAccount } from "../channels/adapter.js";
 import type { ProviderId } from "../channels/catalog.js";
 import { getProvider } from "../channels/catalog.js";
 import { createEmailAdapterRegistry } from "./registry.js";
-import { resolveEmailAccessToken } from "./token-resolver.js";
+import { resolveEmailAccessToken, resolveNativeImapSmtpCredentials } from "./token-resolver.js";
 import type { EmailComposeInput, EmailProviderAdapter } from "./types.js";
 
 const addressSchema = z.object({
@@ -79,9 +79,20 @@ export function createEmailInboxRouter(prisma: PrismaClient, requireAuth: Reques
       displayName: account.displayName ?? undefined,
       address: account.emailAddress ?? undefined,
       capabilities: definition.capabilities,
-      metadata: { channelAccountId: account.id },
+      metadata: {
+        channelAccountId: account.id,
+        ...(account.metadata && typeof account.metadata === "object" && !Array.isArray(account.metadata)
+          ? account.metadata as Record<string, unknown>
+          : {}),
+      },
     };
-    const adapter = createEmailAdapterRegistry(() => resolveEmailAccessToken(prisma, account.id)).get(providerId);
+    const adapter = createEmailAdapterRegistry(
+      () => resolveEmailAccessToken(prisma, account.id),
+      (nativeAccount) => resolveNativeImapSmtpCredentials(
+        prisma,
+        String(nativeAccount.metadata?.channelAccountId ?? ""),
+      ),
+    ).get(providerId, connected);
     if (!adapter) {
       response.status(501).json({ error: "Email adapter is not available" });
       return undefined;
