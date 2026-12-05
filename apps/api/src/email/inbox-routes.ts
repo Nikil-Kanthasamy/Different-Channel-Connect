@@ -20,12 +20,8 @@ const composeSchema = z.object({
   textBody: z.string().max(1_000_000).optional(),
   htmlBody: z.string().max(1_000_000).optional(),
   attachments: z.array(z.object({
-    fileName: z.string().min(1).max(255).refine((value) => !/[\\r\\n\\x00-\\x1f\\x7f]/.test(value), "Attachment filename contains invalid characters"),
-    mimeType: z.string().regex(/^[a-z0-9!#  htmlBody: z.string().max(1_000_000).optional(),
-  threadId: z.string().max(512).optional(),
-^_.+-]+\\/[a-z0-9!#  htmlBody: z.string().max(1_000_000).optional(),
-  threadId: z.string().max(512).optional(),
-^_.+-]+$/i).max(127),
+    fileName: z.string().min(1).max(255).refine((value) => !/[\r\n\x00-\x1f\x7f]/.test(value), "Attachment filename contains invalid characters"),
+    mimeType: z.string().regex(/^[a-z0-9!#\$&^_.+-]+\/[a-z0-9!#\$&^_.+-]+$/i).max(127),
     // Cap each attachment at 3 MiB decoded; larger Microsoft Graph files require an upload session.
     contentBase64: z.string().min(4).max(4_194_304).regex(/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/),
   })).max(10).optional(),
