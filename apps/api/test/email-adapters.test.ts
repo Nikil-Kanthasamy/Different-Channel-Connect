@@ -369,6 +369,27 @@ describe("MicrosoftGraphAdapter", () => {
     assert.equal(result.byteSize, expected.byteLength);
   });
 
+  it("stops reading Outlook attachment downloads above 10 MiB", async () => {
+    const adapter = new MicrosoftGraphAdapter(async () => "test-token", async () => new Response(
+      new ReadableStream({
+        start(controller) {
+          controller.enqueue(new Uint8Array(6 * 1024 * 1024));
+          controller.enqueue(new Uint8Array(5 * 1024 * 1024));
+          controller.close();
+        },
+      }),
+      { status: 200 },
+    ));
+    await assert.rejects(
+      adapter.getAttachment({
+        account: { ...account, provider: "outlook" },
+        messageId: "message-1",
+        attachmentId: "large-file",
+      }),
+      /10 MiB retrieval limit/,
+    );
+  });
+
   it("sends Outlook mail through Microsoft Graph", async () => {
     let requestBody = "";
     const adapter = new MicrosoftGraphAdapter(async () => "test-token", async (input, init) => {
