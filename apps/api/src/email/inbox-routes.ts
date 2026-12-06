@@ -109,15 +109,19 @@ export function createEmailInboxRouter(prisma: PrismaClient, requireAuth: Reques
       return;
     }
     const agentId = String(request.params.agentId);
-    const limit = Math.min(Math.max(Number(request.query.limit) || 30, 1), 100);
+    const limit = Math.min(Math.max(Math.trunc(Number(request.query.limit) || 30), 1), 100);
     const cursorValue = typeof request.query.cursor === "string" ? request.query.cursor : undefined;
     let cursor: { lastMessageAt: string | null; id: string } | undefined;
+    if (cursorValue && cursorValue.length > 1024) {
+      response.status(400).json({ error: "Invalid inbox cursor" });
+      return;
+    }
     if (cursorValue) {
       try {
         const decoded = JSON.parse(Buffer.from(cursorValue, "base64url").toString("utf8")) as unknown;
         if (
           typeof decoded !== "object" || decoded === null ||
-          !("id" in decoded) || typeof decoded.id !== "string" || decoded.id.length > 128 ||
+          !("id" in decoded) || typeof decoded.id !== "string" || decoded.id.length < 1 || decoded.id.length > 128 ||
           !("lastMessageAt" in decoded) ||
           (decoded.lastMessageAt !== null && typeof decoded.lastMessageAt !== "string") ||
           (typeof decoded.lastMessageAt === "string" && !Number.isFinite(Date.parse(decoded.lastMessageAt)))
