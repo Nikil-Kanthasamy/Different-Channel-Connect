@@ -29,13 +29,8 @@ describe("Instagram automatic token refresh worker", () => {
         findMany: async (args: { where: Record<string, unknown> }) => {
           assert.deepEqual(args.where, {
             expiresAt: { gt: now, lte: new Date(now.getTime() + 14 * 24 * 60 * 60 * 1000) },
-            channelAccount: { provider: "INSTAGRAM", status: "CONNECTED" },
           });
-          return [{
-            channelAccountId: "account-1",
-            accessTokenCipher: cipher,
-            channelAccount: { id: "account-1", tenantId: "tenant-1", agentId: "agent-1", status: "CONNECTED" },
-          }];
+          return [{ channelAccountId: "account-1", accessTokenCipher: cipher }];
         },
         findUnique: async () => ({ accessTokenCipher: cipher, expiresAt }),
         updateMany: async (args: { where: Record<string, unknown>; data: Record<string, unknown> }) => {
@@ -44,6 +39,7 @@ describe("Instagram automatic token refresh worker", () => {
           return { count: 1 };
         },
       },
+      channelAccount: { findMany: async () => [{ id: "account-1", tenantId: "tenant-1", agentId: "agent-1" }] },
       auditLog: { create: async (args: { data: Record<string, unknown> }) => { audit = args.data; return {}; } },
     } as unknown as PrismaClient;
     const result = await refreshDueInstagramTokens(prisma, {
@@ -86,14 +82,11 @@ describe("Instagram automatic token refresh worker", () => {
     let auditWrites = 0;
     const prisma = {
       encryptedCredential: {
-        findMany: async () => [{
-          channelAccountId: "account-race",
-          accessTokenCipher: cipher,
-          channelAccount: { id: "account-race", tenantId: "tenant-1", agentId: "agent-1", status: "CONNECTED" },
-        }],
+        findMany: async () => [{ channelAccountId: "account-race", accessTokenCipher: cipher }],
         findUnique: async () => ({ accessTokenCipher: cipher, expiresAt }),
         updateMany: async () => ({ count: 0 }),
       },
+      channelAccount: { findMany: async () => [{ id: "account-race", tenantId: "tenant-1", agentId: "agent-1" }] },
       auditLog: { create: async () => { auditWrites++; return {}; } },
     } as unknown as PrismaClient;
     const result = await refreshDueInstagramTokens(prisma, {
