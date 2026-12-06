@@ -6,7 +6,7 @@ import { createEmailAdapterRegistry } from "./registry.js";
 import { resolveEmailAccessToken, resolveNativeImapSmtpCredentials } from "./token-resolver.js";
 import type { EmailProviderAdapter, EmailThread } from "./types.js";
 import { runWithRedisLease, type RedisLeaseClient } from "./distributed-lease.js";
-import { findMissingImapMessageIds } from "./native-imap-smtp-adapter.js";
+import { findMissingImapMessageIds, parseNativeImapUidCheckpoint } from "./native-imap-smtp-adapter.js";
 
 type FolderProgress = { nextCursor?: string; deltaCursor?: string; uidCursor?: string; uidBaseline?: string; uidNextCursor?: string; uidAuditAt?: string };
 type AccountProgress = { folders: Record<string, FolderProgress>; gmailHistoryId?: string; gmailInitialHistoryId?: string; gmailPageToken?: string; gmailTargetHistoryId?: string };
@@ -529,6 +529,27 @@ export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWor
           // the incremental checkpoint. A daily inventory pass reconciles those
           // deletions without resetting the mailbox's incremental sync cursor.
           const inventory = await imapAdapter.getFolderUidInventory({ account: connected, folderId: folder.id });
+          const checkpointValue = currentFolderProgress.uidNextCursor ?? currentFolderProgress.uidCursor ?? currentFolderProgress.uidBaseline;
+          const knownUidValidity = checkpointValue ? parseNativeImapUidCheckpoint(checkpointValue).uidValidity : undefined;
+          if (knownUidValidity && inventory.uidValidity && knownUidValidity !== inventory.uidValidity) {
+            // UIDVALIDITY invalidates every UID in the folder. Clear the account
+            // snapshot and rebuild from fresh per-folder baselines.
+            await prisma.conversation.deleteMany({ where: { channelAccountId: account.id } });
+            progress.folders = {};
+            for (const currentFolder of folders) {
+              progress.folders[currentFolder.id] = {
+                uidBaseline: await imapAdapter.getFolderUidCheckpoint({ account: connected, folderId: currentFolder.id }),
+              };
+            }
+            await prisma.syncCursor.upsert({
+              where: { channelAccountId: account.id },
+              create: { channelAccountId: account.id, cursor: JSON.stringify(progress) },
+              update: { cursor: JSON.stringify(progress) },
+            });
+            await prisma.channelAccount.update({ where: { id: account.id }, data: { lastSyncAt: null } });
+            retryState.delete(account.id);
+            return;
+          }
           const indexed = await prisma.message.findMany({
             where: {
               externalMessageId: { startsWith: folder.id + "::" },
