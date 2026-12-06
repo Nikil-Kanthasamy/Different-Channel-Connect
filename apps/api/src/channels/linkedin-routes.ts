@@ -195,6 +195,12 @@ export function createLinkedInRouter(
       }
       const tokens = await exchangeLinkedInCode({ code });
       const profile = await getLinkedInProfile(tokens.access_token, fetcher);
+      const grantedScopes = (tokens.scope ?? "openid profile email w_member_social").split(" ").filter(Boolean);
+      const organizationPublishingGranted = grantedScopes.includes("w_organization_social");
+      const accountCapabilities = [
+        "publish_member_posts",
+        ...(organizationPublishingGranted ? ["publish_organization_posts", "upload_organization_media"] : []),
+      ];
       const existing = await prisma.channelAccount.findUnique({
         where: { provider_externalAccountId: { provider: Provider.LINKEDIN, externalAccountId: profile.id } },
         select: { id: true, tenantId: true, agentId: true, status: true },
@@ -228,8 +234,8 @@ export function createLinkedInRouter(
                 status: "CONNECTED",
                 displayName: profile.name ?? profile.email ?? profile.id,
                 emailAddress: profile.email,
-                metadata: { authType: "linkedin_member_oauth", postCapability: "w_member_social", organizationPostCapability: "w_organization_social" } as Prisma.InputJsonValue,
-                capabilities: ["publish_member_posts", "publish_organization_posts", "upload_organization_media"] as Prisma.InputJsonValue,
+                metadata: { authType: "linkedin_member_oauth", postCapability: "w_member_social", ...(organizationPublishingGranted ? { organizationPostCapability: "w_organization_social" } : {}) } as Prisma.InputJsonValue,
+                capabilities: accountCapabilities as Prisma.InputJsonValue,
                 connectedAt: new Date(),
               },
             })
@@ -239,8 +245,8 @@ export function createLinkedInRouter(
                 externalAccountId: profile.id,
                 displayName: profile.name ?? profile.email ?? profile.id,
                 emailAddress: profile.email, status: "CONNECTED",
-                metadata: { authType: "linkedin_member_oauth", postCapability: "w_member_social", organizationPostCapability: "w_organization_social" } as Prisma.InputJsonValue,
-                capabilities: ["publish_member_posts", "publish_organization_posts", "upload_organization_media"] as Prisma.InputJsonValue,
+                metadata: { authType: "linkedin_member_oauth", postCapability: "w_member_social", ...(organizationPublishingGranted ? { organizationPostCapability: "w_organization_social" } : {}) } as Prisma.InputJsonValue,
+                capabilities: accountCapabilities as Prisma.InputJsonValue,
                 connectedAt: new Date(),
               },
             });
@@ -255,14 +261,14 @@ export function createLinkedInRouter(
             refreshTokenCipher: tokens.refresh_token ? seal(tokens.refresh_token) : null,
             encryptionKeyId: process.env.TOKEN_ENCRYPTION_KEY_ID || "local-v1",
             expiresAt: tokens.expires_in ? new Date(Date.now() + tokens.expires_in * 1000) : null,
-            scopes: (tokens.scope ?? "openid profile email w_member_social w_organization_social").split(" ").filter(Boolean),
+            scopes: grantedScopes,
           },
           update: {
             accessTokenCipher: seal(tokens.access_token),
             refreshTokenCipher: tokens.refresh_token ? seal(tokens.refresh_token) : previousCredential?.refreshTokenCipher ?? null,
             encryptionKeyId: process.env.TOKEN_ENCRYPTION_KEY_ID || "local-v1",
             expiresAt: tokens.expires_in ? new Date(Date.now() + tokens.expires_in * 1000) : null,
-            scopes: (tokens.scope ?? "openid profile email w_member_social w_organization_social").split(" ").filter(Boolean),
+            scopes: grantedScopes,
           },
         });
         await tx.auditLog.create({
