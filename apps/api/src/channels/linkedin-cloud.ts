@@ -36,12 +36,14 @@ export function buildLinkedInAuthorizationUrl(input: {
 }): string {
   const config = getLinkedInOAuthConfig(input.env);
   if (!config) throw new Error("LinkedIn OAuth is not configured");
+  const scopes = ["openid", "profile", "email", "w_member_social"];
+  if (input.env?.LINKEDIN_ORGANIZATION_PUBLISHING_ENABLED === "true") scopes.push("w_organization_social");
   const params = new URLSearchParams({
     response_type: "code",
     client_id: config.clientId,
     redirect_uri: config.redirectUri,
     state: input.state,
-    scope: "openid profile email w_member_social w_organization_social",
+    scope: scopes.join(" "),
   });
   return "https://www.linkedin.com/oauth/v2/authorization?" + params;
 }
