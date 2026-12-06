@@ -262,7 +262,7 @@ export function createLinkedInRouter(
             refreshTokenCipher: tokens.refresh_token ? seal(tokens.refresh_token) : previousCredential?.refreshTokenCipher ?? null,
             encryptionKeyId: process.env.TOKEN_ENCRYPTION_KEY_ID || "local-v1",
             expiresAt: tokens.expires_in ? new Date(Date.now() + tokens.expires_in * 1000) : null,
-            scopes: (tokens.scope ?? "openid profile email w_member_social").split(" ").filter(Boolean),
+            scopes: (tokens.scope ?? "openid profile email w_member_social w_organization_social").split(" ").filter(Boolean),
           },
         });
         await tx.auditLog.create({
