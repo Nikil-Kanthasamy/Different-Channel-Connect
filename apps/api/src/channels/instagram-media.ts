@@ -2,7 +2,8 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { Router, type RequestHandler } from "express";
-import { PrismaClient, Provider } from "@prisma/client";
+import { Prisma, PrismaClient, Provider } from "@prisma/client";
+import { runWithRedisLease, type RedisLeaseClient } from "../email/distributed-lease.js";
 
 export const INSTAGRAM_MAX_MEDIA_BYTES = 20 * 1024 * 1024;
 const STORAGE_DIR = path.resolve(process.env.INSTAGRAM_MEDIA_DIR || "./var/instagram-media");
@@ -128,4 +129,83 @@ export function createInstagramMediaRouter(
     }
   });
   return router;
+}
+
+
+export interface InstagramMediaRetentionOptions {
+  retentionDays?: number;
+  batchSize?: number;
+  directory?: string;
+}
+
+/** Deletes expired local media blobs but preserves message and attachment metadata. */
+export async function purgeExpiredInstagramMedia(
+  prisma: PrismaClient,
+  options: InstagramMediaRetentionOptions = {},
+): Promise<{ examined: number; deleted: number; failed: number }> {
+  const retentionDays = Math.min(Math.max(options.retentionDays ?? Number(process.env.INSTAGRAM_MEDIA_RETENTION_DAYS) || 30, 1), 3650);
+  const cutoff = new Date(Date.now() - retentionDays * 24 * 60 * 60 * 1000);
+  const attachments = await prisma.messageAttachment.findMany({
+    where: {
+      storageKey: { not: null },
+      createdAt: { lt: cutoff },
+      message: { conversation: { account: { provider: Provider.INSTAGRAM } } },
+    },
+    orderBy: { createdAt: "asc" },
+    take: Math.min(Math.max(options.batchSize ?? 100, 1), 500),
+    select: { id: true, storageKey: true },
+  });
+  let deleted = 0;
+  let failed = 0;
+  for (const attachment of attachments) {
+    if (!attachment.storageKey) continue;
+    try {
+      await removeInstagramAttachment(attachment.storageKey, options.directory ?? STORAGE_DIR);
+      await prisma.messageAttachment.updateMany({
+        where: { id: attachment.id, storageKey: attachment.storageKey },
+        data: { storageKey: null },
+      });
+      deleted += 1;
+    } catch (error) {
+      failed += 1;
+      console.warn("Could not purge expired Instagram media", attachment.id, error);
+    }
+  }
+  return { examined: attachments.length, deleted, failed };
+}
+
+export function startInstagramMediaRetentionWorker(
+  prisma: PrismaClient,
+  options: InstagramMediaRetentionOptions & { leaseClient?: RedisLeaseClient; pollIntervalMs?: number } = {},
+): () => Promise<void> {
+  const interval = Math.max(options.pollIntervalMs ?? 6 * 60 * 60 * 1000, 60_000);
+  let stopped = false;
+  let polling = false;
+  let resolveIdle: (() => void) | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const poll = async () => {
+    if (stopped) return;
+    polling = true;
+    try {
+      const purge = async () => {
+        const result = await purgeExpiredInstagramMedia(prisma, options);
+        if (result.examined) console.info("Instagram media retention batch", result);
+      };
+      if (options.leaseClient) await runWithRedisLease(options.leaseClient, "media-retention:instagram", purge);
+      else await purge();
+    } catch (error) {
+      console.error("Instagram media retention worker failed", error);
+    } finally {
+      polling = false;
+      resolveIdle?.();
+      resolveIdle = undefined;
+      if (!stopped) { timer = setTimeout(() => void poll(), interval); timer.unref?.(); }
+    }
+  };
+  void poll();
+  return async () => {
+    stopped = true;
+    if (timer) clearTimeout(timer);
+    if (polling) await new Promise<void>((resolve) => { resolveIdle = resolve; });
+  };
 }
