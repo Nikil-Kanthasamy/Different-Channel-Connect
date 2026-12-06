@@ -85,8 +85,8 @@ export function createLinkedInRouter(
                 displayName: profile.name ?? profile.email ?? profile.id,
                 emailAddress: profile.email,
                 status: "CONNECTED",
-                metadata: { authType: "linkedin_member_oauth", postCapability: "w_member_social", organizationPostCapability: "w_organization_social" } as Prisma.InputJsonValue,
-                capabilities: ["publish_member_posts", "publish_organization_posts", "upload_organization_media"] as Prisma.InputJsonValue,
+                metadata: { authType: "linkedin_member_oauth", postCapability: "w_member_social" } as Prisma.InputJsonValue,
+                capabilities: ["publish_member_posts"] as Prisma.InputJsonValue,
                 connectedAt: new Date(),
               },
             });
@@ -239,8 +239,8 @@ export function createLinkedInRouter(
                 externalAccountId: profile.id,
                 displayName: profile.name ?? profile.email ?? profile.id,
                 emailAddress: profile.email, status: "CONNECTED",
-                metadata: { authType: "linkedin_member_oauth", postCapability: "w_member_social" } as Prisma.InputJsonValue,
-                capabilities: ["publish_member_posts"] as Prisma.InputJsonValue,
+                metadata: { authType: "linkedin_member_oauth", postCapability: "w_member_social", organizationPostCapability: "w_organization_social" } as Prisma.InputJsonValue,
+                capabilities: ["publish_member_posts", "publish_organization_posts", "upload_organization_media"] as Prisma.InputJsonValue,
                 connectedAt: new Date(),
               },
             });
