@@ -58,6 +58,9 @@ export default function App() {
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [instagramAccessToken, setInstagramAccessToken] = useState("");
   const [linkedinPostText, setLinkedInPostText] = useState("");
+  const [linkedinOrganizationId, setLinkedInOrganizationId] = useState("");
+  const [linkedinOrganizationText, setLinkedInOrganizationText] = useState("");
+  const [linkedinOrganizationImage, setLinkedInOrganizationImage] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -290,6 +293,44 @@ export default function App() {
     finally { setBusy(false); }
   }
 
+  async function publishLinkedInOrganizationPost(event: FormEvent) {
+    event.preventDefault();
+    if (!token || !agentId || !accountId || !linkedinOrganizationId.trim() || !linkedinOrganizationText.trim()) return;
+    if (linkedinOrganizationImage && (
+      linkedinOrganizationImage.size > 8 * 1024 * 1024 ||
+      !["image/jpeg", "image/png", "image/gif"].includes(linkedinOrganizationImage.type)
+    )) {
+      setError("Choose a JPEG, PNG, or GIF image no larger than 8 MiB.");
+      return;
+    }
+    setBusy(true); setError("");
+    try {
+      let imageUrn: string | undefined;
+      if (linkedinOrganizationImage) {
+        const uploaded = await api<{ imageUrn: string }>(
+          "/api/v1/agents/" + agentId + "/channels/" + accountId +
+            "/linkedin/organizations/" + encodeURIComponent(linkedinOrganizationId.trim()) + "/media",
+          token,
+          { method: "POST", body: JSON.stringify({
+            imageBase64: await fileToBase64(linkedinOrganizationImage),
+            mimeType: linkedinOrganizationImage.type,
+          }) },
+        );
+        imageUrn = uploaded.imageUrn;
+      }
+      const result = await api<{ postId: string }>(
+        "/api/v1/agents/" + agentId + "/channels/" + accountId +
+          "/linkedin/organizations/" + encodeURIComponent(linkedinOrganizationId.trim()) + "/posts",
+        token,
+        { method: "POST", body: JSON.stringify({ text: linkedinOrganizationText.trim(), ...(imageUrn ? { imageUrn } : {}) }) },
+      );
+      setLinkedInOrganizationText("");
+      setLinkedInOrganizationImage(null);
+      setNotice("LinkedIn organization post published: " + result.postId);
+    } catch (e) { setError(e instanceof Error ? e.message : "Could not publish LinkedIn organization post"); }
+    finally { setBusy(false); }
+  }
+
   async function send(event: FormEvent) {
     event.preventDefault(); setBusy(true); setError("");
     try {
@@ -401,7 +442,7 @@ export default function App() {
           <button className="secondary-button" disabled={busy} onClick={saveSenderRules}>Save sender rules</button>
         </div>}
       </section>
-      <section className="section"><div className="section-heading"><div><p className="eyebrow">MESSAGING</p><h3>Social and chat channels</h3></div><span>{messaging.length} providers</span></div><div className="provider-grid">{messaging.map((p) => <ProviderCard key={p.id} provider={p} ready={readiness[p.id] ?? false} onConnect={() => connect(p.id)} busy={busy} />)}</div>{messaging.some((p) => p.id === "instagram") && <form className="compose-form provider-connect-form" onSubmit={connectInstagram}><h4>Connect Instagram professional account</h4><p className="muted">Paste an Instagram Login access token with instagram_business_basic and instagram_business_manage_messages permissions. The token is encrypted before storage.</p><input type="password" autoComplete="off" value={instagramAccessToken} onChange={(e) => setInstagramAccessToken(e.target.value)} placeholder="Instagram access token" required /><button className="primary-button" disabled={busy || !readiness.instagram || !instagramAccessToken.trim()}>{busy ? "Connecting…" : "Verify and connect Instagram"}</button></form>}{messaging.some((p) => p.id === "linkedin") && <p className="muted small">LinkedIn connects through its secure OAuth consent screen. This enables member posts only; inbox DMs are not available through the public API.</p>}</section>
+      <section className="section"><div className="section-heading"><div><p className="eyebrow">MESSAGING</p><h3>Social and chat channels</h3></div><span>{messaging.length} providers</span></div><div className="provider-grid">{messaging.map((p) => <ProviderCard key={p.id} provider={p} ready={readiness[p.id] ?? false} onConnect={() => connect(p.id)} busy={busy} />)}</div>{messaging.some((p) => p.id === "instagram") && <form className="compose-form provider-connect-form" onSubmit={connectInstagram}><h4>Connect Instagram professional account</h4><p className="muted">Paste an Instagram Login access token with instagram_business_basic and instagram_business_manage_messages permissions. The token is encrypted before storage.</p><input type="password" autoComplete="off" value={instagramAccessToken} onChange={(e) => setInstagramAccessToken(e.target.value)} placeholder="Instagram access token" required /><button className="primary-button" disabled={busy || !readiness.instagram || !instagramAccessToken.trim()}>{busy ? "Connecting…" : "Verify and connect Instagram"}</button></form>}{messaging.some((p) => p.id === "linkedin") && <p className="muted small">LinkedIn connects through its secure OAuth consent screen. Member and organization publishing are supported when LinkedIn grants the required permissions and the member has an eligible organization Page role; inbox DMs are not available through the public API.</p>}</section>
       <section className="section"><div className="section-heading"><div><p className="eyebrow">EMAIL</p><h3>Email accounts</h3></div><span>{emailProviders.length} providers</span></div><div className="provider-grid">{emailProviders.map((p) => <ProviderCard key={p.id} provider={p} ready={p.id === "imap_smtp" ? Boolean(readiness.imap_smtp_native || readiness.imap_smtp_unipile) : (readiness[p.id] ?? false)} onConnect={() => connect(p.id)} busy={busy} />)}</div>
         {emailProviders.some((p) => p.id === "imap_smtp") && <NativeImapConnectForm
           agentId={agentId}
@@ -412,6 +453,7 @@ export default function App() {
       </section>
       {accountId && <section className="inbox-panel">
         <div className="section-heading"><div><p className="eyebrow">UNIFIED EMAIL</p><h3>Inbox · {["GMAIL", "OUTLOOK", "IMAP_SMTP"].includes(accounts.find((a) => a.id === accountId)?.provider ?? "") ? "All connected email accounts" : (accounts.find((a) => a.id === accountId)?.emailAddress || "Channel inbox")}</h3></div><span>{threads.length} conversations</span></div>{accounts.find((a) => a.id === accountId)?.provider === "LINKEDIN" && <form className="compose-form" onSubmit={publishLinkedInPost}><h4>Publish a LinkedIn member post</h4><p className="muted">Text-only post to the connected member profile. This does not send DMs.</p>{accounts.find((a) => a.id === accountId)?.status === "RECONNECT_REQUIRED" && <div className="notice warning" role="status"><p>LinkedIn authorization needs renewal. Reconnect your member account to publish again.</p><button type="button" className="connect-button" disabled={busy || !readiness.linkedin} onClick={() => connect("linkedin")}>Reconnect LinkedIn</button></div>}<textarea rows={4} maxLength={3000} value={linkedinPostText} onChange={(e) => setLinkedInPostText(e.target.value)} placeholder="Write a public LinkedIn post…" required /><button className="primary-button" disabled={busy || !linkedinPostText.trim() || accounts.find((a) => a.id === accountId)?.status === "RECONNECT_REQUIRED"}>{busy ? "Publishing…" : "Publish post"}</button></form>}
+        {accounts.find((a) => a.id === accountId)?.provider === "LINKEDIN" && <form className="compose-form" onSubmit={publishLinkedInOrganizationPost}><h4>Publish a LinkedIn organization post</h4><p className="muted">Requires the w_organization_social permission, LinkedIn app approval, and an eligible role on the organization Page. You can publish text or one JPEG, PNG, or GIF image (8 MiB max).</p><input value={linkedinOrganizationId} onChange={(e) => setLinkedInOrganizationId(e.target.value)} placeholder="LinkedIn organization ID" inputMode="numeric" pattern="[0-9]+" required /><textarea rows={4} maxLength={3000} value={linkedinOrganizationText} onChange={(e) => setLinkedInOrganizationText(e.target.value)} placeholder="Write an organization announcement…" required /><label className="file-picker">Organization image (optional)<input type="file" accept="image/jpeg,image/png,image/gif" onChange={(e) => setLinkedInOrganizationImage(e.target.files?.[0] ?? null)} disabled={busy} />{linkedinOrganizationImage && <span>{linkedinOrganizationImage.name} · {(linkedinOrganizationImage.size / (1024 * 1024)).toFixed(2)} MB <button type="button" className="link-button" onClick={() => setLinkedInOrganizationImage(null)}>Remove</button></span>}</label><button className="primary-button" disabled={busy || !linkedinOrganizationId.trim() || !linkedinOrganizationText.trim() || accounts.find((a) => a.id === accountId)?.status === "RECONNECT_REQUIRED"}>{busy ? "Publishing…" : "Publish organization post"}</button></form>}
         {folders.length > 0 && !["GMAIL", "OUTLOOK", "IMAP_SMTP"].includes(accounts.find((a) => a.id === accountId)?.provider ?? "") && <label className="folder-picker">Folder<select value={folderId} onChange={(e) => { setFolderId(e.target.value); setThreadId(""); }} >{folders.map((folder) => <option key={folder.id} value={folder.id}>{folder.name}</option>)}</select></label>}
         <div className="inbox-layout">
           <div className="thread-list">{threads.map((t) => <button key={(t.accountId ?? accountId) + ":" + t.externalThreadId} className={"thread-item " + (threadId === t.externalThreadId && (t.accountId ?? accountId) === accountId ? "active" : "")} onClick={() => { if (t.accountId && t.accountId !== accountId) setAccountId(t.accountId); setThreadId(t.externalThreadId); }}><strong>{t.subject || "(No subject)"}</strong><span>{t.participants?.map((p) => p.name || p.displayName || p.address || p.externalId).join(", ")}</span>{t.accountAddress && <small>{t.accountAddress}</small>}{t.lastMessageAt && <small>{new Date(t.lastMessageAt).toLocaleString()}</small>}</button>)}{!threads.length && <p className="muted">No conversations in this mailbox.</p>}{threadCursor && <button type="button" className="secondary-button" disabled={loadingMoreThreads} onClick={loadMoreThreads}>{loadingMoreThreads ? "Loading…" : "Load older conversations"}</button>}</div>
