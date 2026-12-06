@@ -128,11 +128,24 @@ export function createEmailInboxRouter(prisma: PrismaClient, requireAuth: Reques
         return;
       }
     }
-    const providerFilter = { in: ["GMAIL", "OUTLOOK", "IMAP_SMTP"] as const };
     try {
+      const accounts = await prisma.channelAccount.findMany({
+        where: {
+          tenantId: auth.tenantId,
+          agentId,
+          status: "CONNECTED",
+          provider: { in: ["GMAIL", "OUTLOOK", "IMAP_SMTP"] },
+        },
+        select: { id: true, provider: true, emailAddress: true, displayName: true },
+      });
+      if (accounts.length === 0) {
+        response.json({ items: [], nextCursor: undefined });
+        return;
+      }
+      const accountById = new Map(accounts.map((account) => [account.id, account]));
       const items = await prisma.conversation.findMany({
         where: {
-          account: { tenantId: auth.tenantId, agentId, status: "CONNECTED", provider: providerFilter },
+          channelAccountId: { in: accounts.map((account) => account.id) },
           ...(cursor ? {
             OR: cursor.lastMessageAt === null
               ? [{ lastMessageAt: null, id: { lt: cursor.id } }]
@@ -147,12 +160,12 @@ export function createEmailInboxRouter(prisma: PrismaClient, requireAuth: Reques
         take: limit + 1,
         select: {
           id: true,
+          channelAccountId: true,
           externalThreadId: true,
           subject: true,
           participantSummary: true,
           lastMessageAt: true,
           unreadCount: true,
-          account: { select: { id: true, provider: true, emailAddress: true, displayName: true } },
         },
       });
       const hasMore = items.length > limit;
@@ -162,17 +175,21 @@ export function createEmailInboxRouter(prisma: PrismaClient, requireAuth: Reques
         ? Buffer.from(JSON.stringify({ id: last.id, lastMessageAt: last.lastMessageAt?.toISOString() ?? null })).toString("base64url")
         : undefined;
       response.json({
-        items: page.map((item) => ({
-          externalThreadId: item.externalThreadId,
-          subject: item.subject ?? undefined,
-          participants: Array.isArray(item.participantSummary) ? item.participantSummary : [],
-          lastMessageAt: item.lastMessageAt?.toISOString(),
-          unreadCount: item.unreadCount,
-          accountId: item.account.id,
-          provider: item.account.provider,
-          accountAddress: item.account.emailAddress,
-          accountName: item.account.displayName,
-        })),
+        items: page.flatMap((item) => {
+          const account = accountById.get(item.channelAccountId);
+          if (!account) return [];
+          return [{
+            externalThreadId: item.externalThreadId,
+            subject: item.subject ?? undefined,
+            participants: Array.isArray(item.participantSummary) ? item.participantSummary : [],
+            lastMessageAt: item.lastMessageAt?.toISOString(),
+            unreadCount: item.unreadCount,
+            accountId: account.id,
+            provider: account.provider,
+            accountAddress: account.emailAddress,
+            accountName: account.displayName,
+          }];
+        }),
         nextCursor,
       });
     } catch {
