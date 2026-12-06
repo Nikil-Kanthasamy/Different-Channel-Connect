@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { describe, it } from "node:test";
 import {
-  getInstagramProfile, normalizeInstagramWebhook, sendInstagramText, verifyInstagramWebhookSignature,
+  getInstagramProfile, normalizeInstagramWebhook, refreshInstagramLongLivedToken, sendInstagramText, verifyInstagramWebhookSignature,
 } from "../src/channels/instagram-cloud.js";
 
 describe("Instagram Login messaging", () => {
@@ -122,5 +122,42 @@ describe("Instagram Login messaging", () => {
     assert.equal(verifyInstagramWebhookSignature(body, "sha256=" + "0".repeat(64), "secret"), false);
     const valid = "sha256=" + createHmac("sha256", "secret").update(body).digest("hex");
     assert.equal(verifyInstagramWebhookSignature(body, valid, "secret"), true);
+  });
+});
+
+
+describe("Instagram long-lived token refresh", () => {
+  it("refreshes through the unversioned Instagram Login endpoint and returns the provider expiry", async () => {
+    const result = await refreshInstagramLongLivedToken("long-lived-instagram-token", async (url, init) => {
+      assert.equal(String(url), "https://graph.instagram.com/refresh_access_token?grant_type=ig_refresh_token&access_token=long-lived-instagram-token");
+      assert.equal(init?.method, "GET");
+      assert.equal(init?.redirect, "error");
+      return new Response(JSON.stringify({
+        access_token: "refreshed-instagram-access-token",
+        token_type: "bearer",
+        expires_in: 5_183_944,
+      }));
+    });
+    assert.deepEqual(result, { accessToken: "refreshed-instagram-access-token", expiresIn: 5_183_944 });
+  });
+
+  it("rejects malformed tokens and invalid refresh response lifetimes", async () => {
+    let calls = 0;
+    const fetcher = async () => {
+      calls += 1;
+      return new Response(JSON.stringify({ access_token: "refreshed-instagram-access-token", expires_in: 0 }));
+    };
+    await assert.rejects(() => refreshInstagramLongLivedToken(""), /access token is required/);
+    await assert.rejects(() => refreshInstagramLongLivedToken("valid-token", fetcher), /valid expiry lifetime/);
+    assert.equal(calls, 1);
+  });
+
+  it("rejects a non-bearer token type and a missing refreshed token", async () => {
+    await assert.rejects(() => refreshInstagramLongLivedToken("valid-token", async () =>
+      new Response(JSON.stringify({ access_token: "refreshed-instagram-access-token", token_type: "mac", expires_in: 3600 })),
+    ), /unsupported token type/);
+    await assert.rejects(() => refreshInstagramLongLivedToken("valid-token", async () =>
+      new Response(JSON.stringify({ expires_in: 3600 })),
+    ), /valid access token/);
   });
 });
