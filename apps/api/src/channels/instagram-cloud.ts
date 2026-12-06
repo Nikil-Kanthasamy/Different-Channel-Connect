@@ -153,3 +153,39 @@ export function verifyInstagramWebhookSignature(rawBody: Buffer, signature: stri
   const supplied = Buffer.from(signature);
   return expected.length === supplied.length && timingSafeEqual(expected, supplied);
 }
+
+
+export interface InstagramTokenRefreshResult {
+  accessToken: string;
+  expiresIn: number;
+}
+
+/**
+ * Refreshes an unexpired Instagram Login long-lived token.
+ * Meta requires the token to be at least 24 hours old and the
+ * instagram_business_basic permission to be granted.
+ */
+export async function refreshInstagramLongLivedToken(
+  accessToken: string,
+  fetcher: typeof fetch = fetch,
+): Promise<InstagramTokenRefreshResult> {
+  if (!accessToken.trim() || accessToken.length > 4096) {
+    throw new Error("Instagram access token is required");
+  }
+  const url = new URL("https://graph.instagram.com/refresh_access_token");
+  url.searchParams.set("grant_type", "ig_refresh_token");
+  url.searchParams.set("access_token", accessToken);
+  const data = await readJson<{ access_token?: string; token_type?: string; expires_in?: number }>(
+    await fetcher(url, { method: "GET", redirect: "error" }),
+  );
+  if (typeof data.access_token !== "string" || data.access_token.length < 20 || data.access_token.length > 4096) {
+    throw new Error("Instagram token refresh response did not include a valid access token");
+  }
+  if (typeof data.expires_in !== "number" || !Number.isSafeInteger(data.expires_in) || data.expires_in <= 0) {
+    throw new Error("Instagram token refresh response did not include a valid expiry lifetime");
+  }
+  if (data.token_type && data.token_type.toLowerCase() !== "bearer") {
+    throw new Error("Instagram token refresh returned an unsupported token type");
+  }
+  return { accessToken: data.access_token, expiresIn: data.expires_in };
+}
