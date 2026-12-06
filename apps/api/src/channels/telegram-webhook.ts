@@ -4,6 +4,7 @@ import { Prisma, PrismaClient, Provider } from "@prisma/client";
 import { runWithRedisLease, type RedisLeaseClient } from "../email/distributed-lease.js";
 import { decodeEncryptionKey, decryptSecret } from "../security/token-crypto.js";
 import { downloadTelegramAttachment, extractTelegramFile, removeTelegramAttachment, type TelegramMessage } from "./telegram-media.js";
+import { answerTelegramCallbackQuery } from "./telegram-bot.js";
 
 type TelegramInbound = {
   updateId: number;
@@ -90,11 +91,17 @@ export async function processTelegramWebhookReceipt(prisma: PrismaClient, receip
   });
   if (!account) throw new Error("Telegram bot account is not connected");
   let downloaded: { storageKey: string; byteSize: number } | undefined;
-  if (payload.attachment) {
+  let botToken: string | undefined;
+  if (payload.attachment || payload.callbackQueryId) {
     const tokenCipher = account.credential?.accessTokenCipher;
-    if (!tokenCipher) throw new Error("Telegram bot token is unavailable for media download");
-    const token = decryptSecret(JSON.parse(Buffer.from(tokenCipher).toString("utf8")), decodeEncryptionKey());
-    downloaded = await downloadTelegramAttachment(token, payload.attachment);
+    if (!tokenCipher) throw new Error("Telegram bot token is unavailable for this update");
+    botToken = decryptSecret(JSON.parse(Buffer.from(tokenCipher).toString("utf8")), decodeEncryptionKey());
+  }
+  if (payload.callbackQueryId && botToken) {
+    await answerTelegramCallbackQuery({ token: botToken, callbackQueryId: payload.callbackQueryId });
+  }
+  if (payload.attachment && botToken) {
+    downloaded = await downloadTelegramAttachment(botToken, payload.attachment);
   }
 
   let attachmentPersisted = false;
