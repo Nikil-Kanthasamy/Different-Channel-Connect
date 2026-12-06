@@ -3,7 +3,7 @@
 A multi-account communications workspace for agent-scoped messaging and email channels.
 
 
-## Instagram message reactions
+Subscribe the Instagram webhook object to both `messages` and `message_reactions`. Incoming customer reactions are stored on the corresponding outbound message metadata; they do not create new chat messages or increase unread counts.\n\n## Instagram message reactions
 
 The native Instagram Login messaging integration can react to an inbound customer message, change that reaction by sending another emoji, or remove the reaction. Use the tenant-scoped endpoint documented in `docs/API.md`; it accepts an inbound message ID from the same connected Instagram conversation. This uses the Instagram Messaging Send API's `sender_action=react` / `sender_action=unreact` actions and does not create a new chat message. Meta app review/advanced access and the `instagram_business_manage_messages` permission may be required for accounts outside the app's roles. A successful API response means Meta accepted the action; it is not a guarantee that the customer saw it.
 
