@@ -4,7 +4,7 @@ type Provider = { id: string; label: string; family: "messaging" | "email"; mini
 type Account = { id: string; provider: string; externalAccountId: string; emailAddress?: string; displayName?: string; status: string };
 type Folder = { id: string; name: string };
 type Agent = { id: string; name: string };
-type Thread = { externalThreadId: string; subject?: string; participants?: Array<{ name?: string; address?: string; displayName?: string; externalId?: string }>; lastMessageAt?: string };
+type Thread = { externalThreadId: string; subject?: string; participants?: Array<{ name?: string; address?: string; displayName?: string; externalId?: string }>; lastMessageAt?: string; accountId?: string; accountAddress?: string; accountName?: string; provider?: string };
 type Message = { externalMessageId: string; direction: string; receivedAt?: string; sender?: { externalId?: string; displayName?: string; address?: string }; subject?: string; textBody?: string; htmlBody?: string; sentAt?: string; attachments?: Array<{ fileName: string; mimeType?: string; byteSize?: number; providerFileId?: string; url?: string }> };
 const API = import.meta.env.VITE_API_BASE_URL ?? "http://localhost:4101";
 
@@ -141,7 +141,7 @@ export default function App() {
     setThreadCursor(undefined);
     const threadPath = isSocial
       ? "/api/v1/agents/" + agentId + "/channels/" + accountId + "/conversations?limit=50"
-      : "/api/v1/agents/" + agentId + "/email/accounts/" + accountId + "/threads?folderId=" + encodeURIComponent(folderId || "INBOX") + "&limit=50";
+      : "/api/v1/agents/" + agentId + "/inbox/threads?limit=50";
     api<{ items: Thread[]; nextCursor?: string }>(threadPath, token)
       .then((r) => { if (live) { setThreads(r.items); setThreadCursor(r.nextCursor); setThreadId((old) => r.items.some((t) => t.externalThreadId === old) ? old : r.items[0]?.externalThreadId || ""); } })
       .catch((e: unknown) => live && setError(e instanceof Error ? e.message : "Could not load inbox"));
@@ -195,8 +195,7 @@ export default function App() {
     if (!selected || ["WHATSAPP", "INSTAGRAM", "LINKEDIN", "TELEGRAM"].includes(selected.provider)) return;
     setLoadingMoreThreads(true);
     setError("");
-    const path = "/api/v1/agents/" + agentId + "/email/accounts/" + accountId + "/threads?folderId=" +
-      encodeURIComponent(folderId || "INBOX") + "&limit=50&cursor=" + encodeURIComponent(threadCursor);
+    const path = "/api/v1/agents/" + agentId + "/inbox/threads?limit=50&cursor=" + encodeURIComponent(threadCursor);
     try {
       const page = await api<{ items: Thread[]; nextCursor?: string }>(path, token);
       setThreads((current) => {
@@ -398,9 +397,9 @@ export default function App() {
       </section>
       {accountId && <section className="inbox-panel">
         <div className="section-heading"><div><p className="eyebrow">UNIFIED EMAIL</p><h3>Inbox · {accounts.find((a) => a.id === accountId)?.emailAddress}</h3></div><span>{threads.length} conversations</span></div>{accounts.find((a) => a.id === accountId)?.provider === "LINKEDIN" && <form className="compose-form" onSubmit={publishLinkedInPost}><h4>Publish a LinkedIn member post</h4><p className="muted">Text-only post to the connected member profile. This does not send DMs.</p>{accounts.find((a) => a.id === accountId)?.status === "RECONNECT_REQUIRED" && <div className="notice warning" role="status"><p>LinkedIn authorization needs renewal. Reconnect your member account to publish again.</p><button type="button" className="connect-button" disabled={busy || !readiness.linkedin} onClick={() => connect("linkedin")}>Reconnect LinkedIn</button></div>}<textarea rows={4} maxLength={3000} value={linkedinPostText} onChange={(e) => setLinkedInPostText(e.target.value)} placeholder="Write a public LinkedIn post…" required /><button className="primary-button" disabled={busy || !linkedinPostText.trim() || accounts.find((a) => a.id === accountId)?.status === "RECONNECT_REQUIRED"}>{busy ? "Publishing…" : "Publish post"}</button></form>}
-        {folders.length > 0 && <label className="folder-picker">Folder<select value={folderId} onChange={(e) => { setFolderId(e.target.value); setThreadId(""); }} >{folders.map((folder) => <option key={folder.id} value={folder.id}>{folder.name}</option>)}</select></label>}
+        {folders.length > 0 && !["GMAIL", "OUTLOOK", "IMAP_SMTP"].includes(accounts.find((a) => a.id === accountId)?.provider ?? "") && <label className="folder-picker">Folder<select value={folderId} onChange={(e) => { setFolderId(e.target.value); setThreadId(""); }} >{folders.map((folder) => <option key={folder.id} value={folder.id}>{folder.name}</option>)}</select></label>}
         <div className="inbox-layout">
-          <div className="thread-list">{threads.map((t) => <button key={t.externalThreadId} className={"thread-item " + (threadId === t.externalThreadId ? "active" : "")} onClick={() => setThreadId(t.externalThreadId)}><strong>{t.subject || "(No subject)"}</strong><span>{t.participants?.map((p) => p.name || p.displayName || p.address || p.externalId).join(", ")}</span>{t.lastMessageAt && <small>{new Date(t.lastMessageAt).toLocaleString()}</small>}</button>)}{!threads.length && <p className="muted">No conversations in this mailbox.</p>}{threadCursor && <button type="button" className="secondary-button" disabled={loadingMoreThreads} onClick={loadMoreThreads}>{loadingMoreThreads ? "Loading…" : "Load older conversations"}</button>}</div>
+          <div className="thread-list">{threads.map((t) => <button key={t.externalThreadId} className={"thread-item " + (threadId === t.externalThreadId ? "active" : "")} onClick={() => { if (t.accountId && t.accountId !== accountId) setAccountId(t.accountId); setThreadId(t.externalThreadId); }}><strong>{t.subject || "(No subject)"}</strong><span>{t.participants?.map((p) => p.name || p.displayName || p.address || p.externalId).join(", ")}</span>{t.accountAddress && <small>{t.accountAddress}</small>}{t.lastMessageAt && <small>{new Date(t.lastMessageAt).toLocaleString()}</small>}</button>)}{!threads.length && <p className="muted">No conversations in this mailbox.</p>}{threadCursor && <button type="button" className="secondary-button" disabled={loadingMoreThreads} onClick={loadMoreThreads}>{loadingMoreThreads ? "Loading…" : "Load older conversations"}</button>}</div>
           <div className="message-view">
             {messageCursor && <button type="button" className="secondary-button" disabled={loadingOlderMessages} onClick={loadOlderMessages}>{loadingOlderMessages ? "Loading…" : "Load older messages"}</button>}
             {messages.map((m) => <article key={m.externalMessageId} className={"message-card " + m.direction.toLowerCase()}><div className="message-meta"><strong>{m.sender?.displayName || m.sender?.address || m.sender?.externalId || m.direction}</strong><span>{(m.sentAt ?? m.receivedAt) ? new Date(m.sentAt ?? m.receivedAt!).toLocaleString() : ""}</span></div>{m.subject && <h4>{m.subject}</h4>}<p>{m.textBody || m.htmlBody?.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim() || (m.attachments?.length ? "" : "(No text body)")}</p>{m.attachments?.map((attachment, index) => <AttachmentPreview
