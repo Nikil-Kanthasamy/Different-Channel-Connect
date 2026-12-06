@@ -2,7 +2,7 @@ import { Router, type RequestHandler } from "express";
 import { Prisma, PrismaClient, Provider } from "@prisma/client";
 import { z } from "zod";
 import { evaluateAccountCapacity } from "./capacity.js";
-import { getInstagramProfile, refreshInstagramLongLivedToken } from "./instagram-cloud.js";
+import { getInstagramProfile, refreshInstagramLongLivedToken, sendInstagramReaction } from "./instagram-cloud.js";
 import { decodeEncryptionKey, decryptSecret, encryptSecret } from "../security/token-crypto.js";
 
 function sealAccessToken(token: string): Uint8Array<ArrayBuffer> {
@@ -186,5 +186,71 @@ export function createInstagramRouter(
       response.status(503).json({ error: "Could not save Instagram account connection" });
     }
   });
+
+  router.post("/agents/:agentId/providers/instagram/:accountId/conversations/:conversationId/messages/:messageId/reaction", requireAuth, async (request, response) => {
+    const auth = request.auth;
+    if (!auth) { response.status(401).json({ error: "Authentication required" }); return; }
+    const parsed = z.object({
+      action: z.enum(["react", "unreact"]),
+      emoji: z.string().min(1).max(16).optional(),
+    }).safeParse(request.body);
+    if (!parsed.success || (parsed.success && parsed.data.action === "react" && !parsed.data.emoji)) {
+      response.status(400).json({ error: "Provide action react with an emoji, or unreact" });
+      return;
+    }
+    const account = await prisma.channelAccount.findFirst({
+      where: {
+        id: String(request.params.accountId), agentId: String(request.params.agentId),
+        tenantId: auth.tenantId, provider: Provider.INSTAGRAM, status: "CONNECTED",
+      },
+      select: { id: true, externalAccountId: true, agentId: true },
+    });
+    if (!account) { response.status(404).json({ error: "Connected Instagram account not found" }); return; }
+    const conversation = await prisma.conversation.findFirst({
+      where: { id: String(request.params.conversationId), channelAccountId: account.id },
+      select: { id: true },
+    });
+    if (!conversation) { response.status(404).json({ error: "Instagram conversation not found" }); return; }
+    const message = await prisma.message.findFirst({
+      where: {
+        id: String(request.params.messageId), conversationId: conversation.id, direction: "INBOUND",
+        senderExternalId: { not: null },
+      },
+      select: { externalMessageId: true, senderExternalId: true },
+    });
+    if (!message?.senderExternalId) {
+      response.status(404).json({ error: "Inbound Instagram message not found" });
+      return;
+    }
+    const credential = await prisma.encryptedCredential.findUnique({
+      where: { channelAccountId: account.id }, select: { accessTokenCipher: true },
+    });
+    let acceptedAt: Date;
+    try {
+      const result = await sendInstagramReaction({
+        instagramUserId: account.externalAccountId,
+        accessToken: openAccessToken(credential?.accessTokenCipher ?? null),
+        recipientId: message.senderExternalId,
+        messageId: message.externalMessageId,
+        action: parsed.data.action,
+        emoji: parsed.data.emoji,
+        graphApiVersion: process.env.INSTAGRAM_GRAPH_API_VERSION || "",
+      }, fetcher);
+      acceptedAt = result.acceptedAt;
+    } catch (error) {
+      response.status(502).json({ error: error instanceof Error ? error.message : "Instagram reaction failed" });
+      return;
+    }
+    await prisma.auditLog.create({
+      data: {
+        tenantId: auth.tenantId, agentId: account.agentId,
+        action: parsed.data.action === "react" ? "instagram.message.reacted" : "instagram.message.unreacted",
+        resourceType: "message", resourceId: String(request.params.messageId),
+        metadata: { provider: "instagram", emoji: parsed.data.action === "react" ? parsed.data.emoji : undefined } as Prisma.InputJsonValue,
+      },
+    });
+    response.status(200).json({ acceptedAt });
+  });
+
   return router;
 }
