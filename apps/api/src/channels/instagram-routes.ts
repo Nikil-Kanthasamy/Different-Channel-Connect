@@ -207,16 +207,16 @@ export function createInstagramRouter(
     });
     if (!account) { response.status(404).json({ error: "Connected Instagram account not found" }); return; }
     const conversation = await prisma.conversation.findFirst({
-      where: { id: String(request.params.conversationId), channelAccountId: account.id },
+      where: { externalThreadId: String(request.params.conversationId), channelAccountId: account.id },
       select: { id: true },
     });
     if (!conversation) { response.status(404).json({ error: "Instagram conversation not found" }); return; }
     const message = await prisma.message.findFirst({
       where: {
-        id: String(request.params.messageId), conversationId: conversation.id, direction: "INBOUND",
+        externalMessageId: String(request.params.messageId), conversationId: conversation.id, direction: "INBOUND",
         senderExternalId: { not: null },
       },
-      select: { externalMessageId: true, senderExternalId: true },
+      select: { id: true, externalMessageId: true, senderExternalId: true },
     });
     if (!message?.senderExternalId) {
       response.status(404).json({ error: "Inbound Instagram message not found" });
@@ -245,7 +245,7 @@ export function createInstagramRouter(
       data: {
         tenantId: auth.tenantId, agentId: account.agentId,
         action: parsed.data.action === "react" ? "instagram.message.reacted" : "instagram.message.unreacted",
-        resourceType: "message", resourceId: String(request.params.messageId),
+        resourceType: "message", resourceId: message.id,
         metadata: { provider: "instagram", ...(parsed.data.action === "react" && parsed.data.emoji ? { emoji: parsed.data.emoji } : {}) } as Prisma.InputJsonValue,
       },
     });
