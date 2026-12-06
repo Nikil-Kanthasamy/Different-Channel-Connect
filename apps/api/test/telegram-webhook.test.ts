@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { normalizeTelegramUpdate } from "../src/channels/telegram-webhook.js";
+import { normalizeTelegramUpdate, processTelegramWebhookReceipt } from "../src/channels/telegram-webhook.js";
 import { setTelegramWebhook } from "../src/channels/telegram-bot.js";
 
 describe("Telegram webhook handling", () => {
@@ -93,6 +93,83 @@ describe("Telegram webhook handling", () => {
     assert.equal(normalizeTelegramUpdate({
       update_id: 2, message: { message_id: 1, date: "bad", chat: { id: 2 }, from: { id: 3 } },
     }), undefined);
+  });
+
+  it("applies edited Telegram updates to the existing message without incrementing unread count", async () => {
+    const timestamp = new Date("2026-12-05T12:00:00.000Z");
+    let messageUpdate: Record<string, unknown> | undefined;
+    let unreadUpdates = 0;
+    const tx = {
+      conversation: {
+        upsert: async () => ({ id: "conversation-1" }),
+        update: async () => { unreadUpdates++; return {}; },
+      },
+      message: {
+        findUnique: async () => ({ id: "message-1" }),
+        update: async (args: { data: Record<string, unknown> }) => { messageUpdate = args.data; return {}; },
+        create: async () => { throw new Error("edited message must not be recreated"); },
+      },
+      providerEvent: { update: async () => ({}) },
+    };
+    const prisma = {
+      providerEvent: {
+        findUnique: async () => ({
+          id: "receipt-1", provider: "TELEGRAM", processedAt: null, channelAccountId: "account-1",
+          payload: {
+            updateId: 90, chatId: "chat-1", messageId: 12, senderId: "user-1",
+            text: "corrected text", timestamp, edited: true,
+          },
+        }),
+      },
+      channelAccount: {
+        findFirst: async () => ({ id: "account-1", credential: null }),
+      },
+      $transaction: async (callback: (value: typeof tx) => Promise<unknown>) => callback(tx),
+    } as never;
+    await processTelegramWebhookReceipt(prisma, "receipt-1");
+    assert.equal(messageUpdate?.textBody, "corrected text");
+    assert.deepEqual(messageUpdate?.metadata, { updateId: 90, edited: true });
+    assert.equal(unreadUpdates, 0);
+  });
+
+  it("stores callback-query interactions under a distinct external message identity", async () => {
+    const timestamp = new Date("2026-12-05T12:00:00.000Z");
+    let messageCreate: Record<string, unknown> | undefined;
+    const tx = {
+      conversation: {
+        upsert: async () => ({ id: "conversation-1" }),
+        update: async () => ({}),
+      },
+      message: {
+        findUnique: async () => null,
+        update: async () => { throw new Error("callback should be a new interaction"); },
+        create: async (args: { data: Record<string, unknown> }) => { messageCreate = args.data; return { id: "callback-message-1" }; },
+      },
+      providerEvent: { update: async () => ({}) },
+    };
+    const prisma = {
+      providerEvent: {
+        findUnique: async () => ({
+          id: "receipt-2", provider: "TELEGRAM", processedAt: null, channelAccountId: "account-1",
+          payload: {
+            updateId: 91, chatId: "chat-1", messageId: 12,
+            externalMessageId: "callback:query-1", callbackQueryId: "query-1",
+            callbackData: "approve:42", senderId: "user-1",
+            text: "Prompt", timestamp,
+          },
+        }),
+      },
+      channelAccount: {
+        findFirst: async () => ({ id: "account-1", credential: null }),
+      },
+      $transaction: async (callback: (value: typeof tx) => Promise<unknown>) => callback(tx),
+    } as never;
+    await processTelegramWebhookReceipt(prisma, "receipt-2");
+    assert.equal(messageCreate?.externalMessageId, "callback:query-1");
+    assert.equal(messageCreate?.textBody, "approve:42");
+    assert.deepEqual(messageCreate?.metadata, {
+      updateId: 91, messageType: "callback_query", callbackQueryId: "query-1", callbackData: "approve:42",
+    });
   });
 
   it("registers a webhook with the Telegram secret token header configuration", async () => {
