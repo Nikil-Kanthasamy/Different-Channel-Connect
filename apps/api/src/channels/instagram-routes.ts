@@ -134,7 +134,7 @@ export function createInstagramRouter(
                 status: "CONNECTED",
                 displayName: parsed.data.displayName ?? profile.username ?? profile.id,
                 metadata: { username: profile.username, authType: "instagram_login" } as Prisma.InputJsonValue,
-                capabilities: ["list_accounts", "list_conversations", "read_messages", "send_messages", "webhooks"] as Prisma.InputJsonValue,
+                capabilities: ["list_accounts", "list_conversations", "read_messages", "send_messages", "react_to_messages", "webhooks"] as Prisma.InputJsonValue,
                 connectedAt: new Date(),
               },
             })
@@ -246,7 +246,7 @@ export function createInstagramRouter(
         tenantId: auth.tenantId, agentId: account.agentId,
         action: parsed.data.action === "react" ? "instagram.message.reacted" : "instagram.message.unreacted",
         resourceType: "message", resourceId: String(request.params.messageId),
-        metadata: { provider: "instagram", emoji: parsed.data.action === "react" ? parsed.data.emoji : undefined } as Prisma.InputJsonValue,
+        metadata: { provider: "instagram", ...(parsed.data.action === "react" && parsed.data.emoji ? { emoji: parsed.data.emoji } : {}) } as Prisma.InputJsonValue,
       },
     });
     response.status(200).json({ acceptedAt });
