@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { Router, type RequestHandler } from "express";
-import { Prisma, PrismaClient, Provider } from "@prisma/client";
+import { PrismaClient, Provider } from "@prisma/client";
 import { runWithRedisLease, type RedisLeaseClient } from "../email/distributed-lease.js";
 
 export const INSTAGRAM_MAX_MEDIA_BYTES = 20 * 1024 * 1024;
@@ -143,7 +143,7 @@ export async function purgeExpiredInstagramMedia(
   prisma: PrismaClient,
   options: InstagramMediaRetentionOptions = {},
 ): Promise<{ examined: number; deleted: number; failed: number }> {
-  const retentionDays = Math.min(Math.max(options.retentionDays ?? Number(process.env.INSTAGRAM_MEDIA_RETENTION_DAYS) || 30, 1), 3650);
+  const retentionDays = Math.min(Math.max(options.retentionDays ?? (Number(process.env.INSTAGRAM_MEDIA_RETENTION_DAYS) || 30), 1), 3650);
   const cutoff = new Date(Date.now() - retentionDays * 24 * 60 * 60 * 1000);
   const attachments = await prisma.messageAttachment.findMany({
     where: {
