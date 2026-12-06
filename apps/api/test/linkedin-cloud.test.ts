@@ -11,6 +11,7 @@ describe("LinkedIn native member posting", () => {
         LINKEDIN_CLIENT_ID: "client-id",
         LINKEDIN_CLIENT_SECRET: "client-secret",
         LINKEDIN_REDIRECT_URI: "https://app.example.test/oauth/linkedin/callback",
+        LINKEDIN_ORGANIZATION_PUBLISHING_ENABLED: "true",
       } as NodeJS.ProcessEnv,
     }));
     assert.equal(url.origin, "https://www.linkedin.com");
