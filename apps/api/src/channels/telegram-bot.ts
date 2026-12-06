@@ -56,6 +56,20 @@ export async function sendTelegramText(
   return { externalMessageId: String(result.message_id), acceptedAt: new Date() };
 }
 
+
+/** Acknowledges an inline keyboard callback so Telegram can dismiss its loading indicator. */
+export async function answerTelegramCallbackQuery(
+  input: { token: string; callbackQueryId: string },
+  fetcher: typeof fetch = fetch,
+): Promise<void> {
+  if (!input.callbackQueryId.trim() || input.callbackQueryId.length > 256) {
+    throw new Error("A valid Telegram callback query ID is required");
+  }
+  await telegramRequest<boolean>(input.token, "answerCallbackQuery", {
+    callback_query_id: input.callbackQueryId,
+  }, fetcher);
+}
+
 /** Registers an HTTPS webhook and a per-bot secret header with Telegram. */
 export async function setTelegramWebhook(
   input: { token: string; url: string; secretToken: string },
