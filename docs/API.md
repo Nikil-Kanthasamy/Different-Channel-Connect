@@ -24,7 +24,7 @@ Passwords are scrypt-hashed. Only SHA-256 digests of random bearer tokens are st
 
 - `POST /agents/:agentId/providers/imap_smtp/connect-native` — connect a mailbox directly without Unipile. Body: `{ emailAddress, displayName?, imap: { host, port, secure, username, password }, smtp: { host, port, secure, username, password } }`.
 - IMAP supports TLS port 993 or STARTTLS port 143; SMTP supports implicit TLS port 465 or STARTTLS port 587. The API checks that both hosts resolve to public addresses, verifies IMAP login and SMTP transport, encrypts the complete credential set using AES-256-GCM, and stores `metadata.transport=native`.
-- Native connections use the local IMAP/SMTP adapter. Existing Hosted Auth accounts continue to use the transitional Unipile adapter. Configure `TOKEN_ENCRYPTION_KEY` and optionally `TOKEN_ENCRYPTION_KEY_ID`.
+- Native connections use the local IMAP/SMTP adapter. Existing Hosted Auth accounts continue to use the transitional Unipile adapter. Configure `TOKEN_ENCRYPTION_KEY` and optionally `TOKEN_ENCRYPTION_KEY_ID`. Native IMAP sync also performs a daily UID inventory reconciliation per folder to remove locally indexed messages that have been expunged from the mailbox; incremental UID checkpoints remain in place between audits.
 
 ## Gmail and Outlook connection
 
