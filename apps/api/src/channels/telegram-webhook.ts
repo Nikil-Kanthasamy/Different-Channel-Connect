@@ -40,7 +40,7 @@ export function normalizeTelegramUpdate(payload: unknown): TelegramInbound | und
   if (!Number.isSafeInteger(update.update_id) || !message ||
       !Number.isSafeInteger(message.message_id) || !Number.isFinite(message.date) ||
       message.chat?.id === undefined) return undefined;
-  const timestamp = new Date(message.date! * 1000);
+  const timestamp = callback ? new Date() : new Date(message.date! * 1000);
   if (Number.isNaN(timestamp.getTime())) return undefined;
   const sender = callback?.from ?? message.from;
   const senderName = [sender?.first_name, sender?.last_name].filter(Boolean).join(" ") ||
@@ -108,7 +108,7 @@ export async function processTelegramWebhookReceipt(prisma: PrismaClient, receip
         participantSummary: [{ externalId: payload.senderId, displayName: payload.senderName }] as Prisma.InputJsonValue,
         lastMessageAt: timestamp,
       },
-      update: { lastMessageAt: timestamp },
+      update: payload.edited ? {} : { lastMessageAt: timestamp },
       select: { id: true },
     });
     const existing = await tx.message.findUnique({
