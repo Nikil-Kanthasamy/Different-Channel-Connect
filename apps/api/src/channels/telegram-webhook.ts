@@ -94,11 +94,12 @@ export async function processTelegramWebhookReceipt(prisma: PrismaClient, receip
   let botToken: string | undefined;
   if (payload.attachment || payload.callbackQueryId) {
     const tokenCipher = account.credential?.accessTokenCipher;
-    if (!tokenCipher) throw new Error("Telegram bot token is unavailable for this update");
-    botToken = decryptSecret(JSON.parse(Buffer.from(tokenCipher).toString("utf8")), decodeEncryptionKey());
+    if (!tokenCipher && payload.attachment) throw new Error("Telegram bot token is unavailable for media download");
+    if (tokenCipher) botToken = decryptSecret(JSON.parse(Buffer.from(tokenCipher).toString("utf8")), decodeEncryptionKey());
   }
   if (payload.callbackQueryId && botToken) {
-    await answerTelegramCallbackQuery({ token: botToken, callbackQueryId: payload.callbackQueryId });
+    await answerTelegramCallbackQuery({ token: botToken, callbackQueryId: payload.callbackQueryId })
+      .catch((error) => console.warn("Could not acknowledge Telegram callback query", error));
   }
   if (payload.attachment && botToken) {
     downloaded = await downloadTelegramAttachment(botToken, payload.attachment);
