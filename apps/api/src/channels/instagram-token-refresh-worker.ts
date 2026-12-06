@@ -31,17 +31,23 @@ export async function refreshDueInstagramTokens(
   options: Pick<InstagramTokenRefreshWorkerOptions, "leaseClient" | "fetcher" | "now"> = {},
 ): Promise<{ examined: number; refreshed: number; failed: number }> {
   const now = (options.now ?? (() => new Date()))();
-  const due = await prisma.encryptedCredential.findMany({
-    where: {
-      expiresAt: { gt: now, lte: new Date(now.getTime() + REFRESH_WINDOW_MS) },
-      channelAccount: { provider: Provider.INSTAGRAM, status: "CONNECTED" },
-    },
-    select: {
-      channelAccountId: true,
-      accessTokenCipher: true,
-      channelAccount: { select: { id: true, tenantId: true, agentId: true, status: true } },
-    },
+  const credentials = await prisma.encryptedCredential.findMany({
+    where: { expiresAt: { gt: now, lte: new Date(now.getTime() + REFRESH_WINDOW_MS) } },
+    select: { channelAccountId: true, accessTokenCipher: true },
     orderBy: { expiresAt: "asc" },
+  });
+  const accounts = await prisma.channelAccount.findMany({
+    where: {
+      id: { in: credentials.map((item) => item.channelAccountId) },
+      provider: Provider.INSTAGRAM,
+      status: "CONNECTED",
+    },
+    select: { id: true, tenantId: true, agentId: true },
+  });
+  const accountById = new Map(accounts.map((account) => [account.id, account]));
+  const due = credentials.flatMap((credential) => {
+    const account = accountById.get(credential.channelAccountId);
+    return account ? [{ ...credential, channelAccount: account }] : [];
   });
   let refreshed = 0;
   let failed = 0;
