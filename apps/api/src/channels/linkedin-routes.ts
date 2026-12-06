@@ -3,7 +3,7 @@ import { Router, type RequestHandler } from "express";
 import { Prisma, PrismaClient, Provider } from "@prisma/client";
 import { z } from "zod";
 import { evaluateAccountCapacity } from "./capacity.js";
-import { buildLinkedInAuthorizationUrl, createLinkedInMemberPost, exchangeLinkedInCode, getLinkedInOAuthConfig, getLinkedInProfile, LinkedInApiError, refreshLinkedInToken } from "./linkedin-cloud.js";
+import { buildLinkedInAuthorizationUrl, createLinkedInMemberPost, createLinkedInOrganizationPost, exchangeLinkedInCode, getLinkedInOAuthConfig, getLinkedInProfile, LinkedInApiError, refreshLinkedInToken, uploadLinkedInOrganizationImage } from "./linkedin-cloud.js";
 import { createOAuthState, verifyOAuthState } from "../email/oauth.js";
 import { decodeEncryptionKey, decryptSecret, encryptSecret } from "../security/token-crypto.js";
 
@@ -73,8 +73,8 @@ export function createLinkedInRouter(
                 status: "CONNECTED",
                 displayName: profile.name ?? profile.email ?? profile.id,
                 emailAddress: profile.email,
-                metadata: { authType: "linkedin_member_oauth", postCapability: "w_member_social" } as Prisma.InputJsonValue,
-                capabilities: ["publish_member_posts"] as Prisma.InputJsonValue,
+                metadata: { authType: "linkedin_member_oauth", postCapability: "w_member_social", organizationPostCapability: "w_organization_social" } as Prisma.InputJsonValue,
+                capabilities: ["publish_member_posts", "publish_organization_posts", "upload_organization_media"] as Prisma.InputJsonValue,
                 connectedAt: new Date(),
               },
             })
@@ -85,8 +85,8 @@ export function createLinkedInRouter(
                 displayName: profile.name ?? profile.email ?? profile.id,
                 emailAddress: profile.email,
                 status: "CONNECTED",
-                metadata: { authType: "linkedin_member_oauth", postCapability: "w_member_social" } as Prisma.InputJsonValue,
-                capabilities: ["publish_member_posts"] as Prisma.InputJsonValue,
+                metadata: { authType: "linkedin_member_oauth", postCapability: "w_member_social", organizationPostCapability: "w_organization_social" } as Prisma.InputJsonValue,
+                capabilities: ["publish_member_posts", "publish_organization_posts", "upload_organization_media"] as Prisma.InputJsonValue,
                 connectedAt: new Date(),
               },
             });
@@ -255,7 +255,7 @@ export function createLinkedInRouter(
             refreshTokenCipher: tokens.refresh_token ? seal(tokens.refresh_token) : null,
             encryptionKeyId: process.env.TOKEN_ENCRYPTION_KEY_ID || "local-v1",
             expiresAt: tokens.expires_in ? new Date(Date.now() + tokens.expires_in * 1000) : null,
-            scopes: (tokens.scope ?? "openid profile email w_member_social").split(" ").filter(Boolean),
+            scopes: (tokens.scope ?? "openid profile email w_member_social w_organization_social").split(" ").filter(Boolean),
           },
           update: {
             accessTokenCipher: seal(tokens.access_token),
@@ -367,6 +367,107 @@ export function createLinkedInRouter(
       }
       const status = error instanceof LinkedInApiError && [400, 403, 429].includes(error.status) ? error.status : 502;
       response.status(status).json({ error: error instanceof Error ? error.message : "LinkedIn post failed" });
+    }
+  });
+
+
+  router.post("/agents/:agentId/channels/:accountId/linkedin/organizations/:organizationId/media", requireAuth, async (request, response) => {
+    const auth = request.auth;
+    if (!auth) { response.status(401).json({ error: "Authentication required" }); return; }
+    const organizationId = String(request.params.organizationId);
+    if (!/^[0-9]{1,30}$/.test(organizationId)) { response.status(400).json({ error: "LinkedIn organization ID is invalid" }); return; }
+    const parsed = z.object({
+      imageBase64: z.string().min(4).max(11_184_812),
+      mimeType: z.enum(["image/jpeg", "image/png", "image/gif"]),
+    }).safeParse(request.body);
+    if (!parsed.success) { response.status(400).json({ error: "Provide a base64-encoded JPEG, PNG, or GIF image up to 8 MiB" }); return; }
+    const image = Buffer.from(parsed.data.imageBase64, "base64");
+    if (!image.byteLength || image.byteLength > 8 * 1024 * 1024 || image.toString("base64").replace(/=+$/, "") !== parsed.data.imageBase64.replace(/=+$/, "")) {
+      response.status(400).json({ error: "Image payload is invalid or exceeds 8 MiB" }); return;
+    }
+    const account = await prisma.channelAccount.findFirst({
+      where: { id: String(request.params.accountId), agentId: String(request.params.agentId), tenantId: auth.tenantId, provider: Provider.LINKEDIN, status: "CONNECTED" },
+      include: { credential: true },
+    });
+    if (!account) { response.status(404).json({ error: "Connected LinkedIn account not found" }); return; }
+    const scopes = Array.isArray(account.credential?.scopes) ? account.credential.scopes : [];
+    if (!scopes.includes("w_organization_social")) {
+      response.status(403).json({ error: "This LinkedIn token lacks w_organization_social. Reconnect and grant organization publishing permission after LinkedIn app approval." }); return;
+    }
+    const expiresAt = account.credential?.expiresAt?.getTime() ?? 0;
+    if (expiresAt && expiresAt <= Date.now() + 60_000) {
+      response.status(409).json({ error: "LinkedIn token is expired. Reconnect the account before uploading media." }); return;
+    }
+    try {
+      const result = await uploadLinkedInOrganizationImage({
+        accessToken: unseal(account.credential?.accessTokenCipher ?? null),
+        organizationId,
+        image,
+        mimeType: parsed.data.mimeType,
+        version: process.env.LINKEDIN_API_VERSION || "",
+      }, fetcher);
+      await prisma.auditLog.create({
+        data: {
+          tenantId: auth.tenantId, agentId: account.agentId, action: "linkedin.organization_media.uploaded",
+          resourceType: "channel_account", resourceId: account.id,
+          metadata: { organizationId, imageUrn: result.imageUrn, mimeType: parsed.data.mimeType, byteSize: image.byteLength },
+        },
+      });
+      response.status(201).json({ imageUrn: result.imageUrn, organizationId });
+    } catch (error) {
+      const status = error instanceof LinkedInApiError && [400, 401, 403, 429].includes(error.status) ? error.status : 502;
+      if (error instanceof LinkedInApiError && error.status === 401) {
+        await prisma.channelAccount.update({ where: { id: account.id }, data: { status: "RECONNECT_REQUIRED" } });
+      }
+      response.status(status).json({ error: error instanceof Error ? error.message : "LinkedIn image upload failed" });
+    }
+  });
+
+  router.post("/agents/:agentId/channels/:accountId/linkedin/organizations/:organizationId/posts", requireAuth, async (request, response) => {
+    const auth = request.auth;
+    if (!auth) { response.status(401).json({ error: "Authentication required" }); return; }
+    const organizationId = String(request.params.organizationId);
+    const parsed = z.object({
+      text: z.string().trim().min(1).max(3000),
+      imageUrn: z.string().regex(/^urn:li:image:[A-Za-z0-9_-]+$/).optional(),
+    }).safeParse(request.body);
+    if (!/^[0-9]{1,30}$/.test(organizationId)) { response.status(400).json({ error: "LinkedIn organization ID is invalid" }); return; }
+    if (!parsed.success) { response.status(400).json({ error: "Post text must contain 1–3000 characters and imageUrn must be a LinkedIn image URN" }); return; }
+    const account = await prisma.channelAccount.findFirst({
+      where: { id: String(request.params.accountId), agentId: String(request.params.agentId), tenantId: auth.tenantId, provider: Provider.LINKEDIN, status: "CONNECTED" },
+      include: { credential: true },
+    });
+    if (!account) { response.status(404).json({ error: "Connected LinkedIn account not found" }); return; }
+    const scopes = Array.isArray(account.credential?.scopes) ? account.credential.scopes : [];
+    if (!scopes.includes("w_organization_social")) {
+      response.status(403).json({ error: "This LinkedIn token lacks w_organization_social. Reconnect and grant organization publishing permission after LinkedIn app approval." }); return;
+    }
+    const expiresAt = account.credential?.expiresAt?.getTime() ?? 0;
+    if (expiresAt && expiresAt <= Date.now() + 60_000) {
+      response.status(409).json({ error: "LinkedIn token is expired. Reconnect the account before publishing." }); return;
+    }
+    try {
+      const result = await createLinkedInOrganizationPost({
+        accessToken: unseal(account.credential?.accessTokenCipher ?? null),
+        organizationId,
+        text: parsed.data.text,
+        imageUrn: parsed.data.imageUrn,
+        version: process.env.LINKEDIN_API_VERSION || "",
+      }, fetcher);
+      await prisma.auditLog.create({
+        data: {
+          tenantId: auth.tenantId, agentId: account.agentId, action: "linkedin.organization_post.published",
+          resourceType: "channel_account", resourceId: account.id,
+          metadata: { organizationId, postId: result.postId, hasImage: Boolean(parsed.data.imageUrn) },
+        },
+      });
+      response.status(201).json({ postId: result.postId, acceptedAt: result.acceptedAt, organizationId });
+    } catch (error) {
+      const status = error instanceof LinkedInApiError && [400, 401, 403, 429].includes(error.status) ? error.status : 502;
+      if (error instanceof LinkedInApiError && error.status === 401) {
+        await prisma.channelAccount.update({ where: { id: account.id }, data: { status: "RECONNECT_REQUIRED" } });
+      }
+      response.status(status).json({ error: error instanceof Error ? error.message : "LinkedIn organization post failed" });
     }
   });
 
