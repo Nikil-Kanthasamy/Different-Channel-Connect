@@ -46,6 +46,26 @@ export function parseEmailSyncProgress(value: string | null | undefined): Accoun
  * Reconcile one IMAP folder's local index against a successful live UID
  * inventory. Scope both deletions to the owning account and folder.
  */
+export async function resetImapAccountForUidValidityChange(
+  prisma: PrismaClient,
+  accountId: string,
+  folderIds: string[],
+  getCheckpoint: (folderId: string) => Promise<string>,
+): Promise<AccountProgress> {
+  await prisma.conversation.deleteMany({ where: { channelAccountId: accountId } });
+  const progress: AccountProgress = { folders: {} };
+  for (const folderId of folderIds) {
+    progress.folders[folderId] = { uidBaseline: await getCheckpoint(folderId) };
+  }
+  await prisma.syncCursor.upsert({
+    where: { channelAccountId: accountId },
+    create: { channelAccountId: accountId, cursor: JSON.stringify(progress) },
+    update: { cursor: JSON.stringify(progress) },
+  });
+  await prisma.channelAccount.update({ where: { id: accountId }, data: { lastSyncAt: null } });
+  return progress;
+}
+
 export async function reconcileImapFolderExpunges(
   prisma: PrismaClient,
   accountId: string,
@@ -504,22 +524,12 @@ export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWor
             // Clear this account's indexed mailbox snapshot and establish fresh
             // baselines before rebuilding, rather than associating old UIDs with
             // new messages.
-            await prisma.conversation.deleteMany({ where: { channelAccountId: account.id } });
-            progress.folders = {};
-            for (const currentFolder of folders) {
-              progress.folders[currentFolder.id] = {
-                uidBaseline: await imapAdapter.getFolderUidCheckpoint({
-                  account: connected,
-                  folderId: currentFolder.id,
-                }),
-              };
-            }
-            await prisma.syncCursor.upsert({
-              where: { channelAccountId: account.id },
-              create: { channelAccountId: account.id, cursor: JSON.stringify(progress) },
-              update: { cursor: JSON.stringify(progress) },
-            });
-            await prisma.channelAccount.update({ where: { id: account.id }, data: { lastSyncAt: null } });
+            Object.assign(progress, await resetImapAccountForUidValidityChange(
+              prisma,
+              account.id,
+              folders.map((currentFolder) => currentFolder.id),
+              (folderId) => imapAdapter.getFolderUidCheckpoint({ account: connected, folderId }),
+            ));
             retryState.delete(account.id);
             return;
           }
@@ -563,19 +573,12 @@ export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWor
           if (knownUidValidity && inventory.uidValidity && knownUidValidity !== inventory.uidValidity) {
             // UIDVALIDITY invalidates every UID in the folder. Clear the account
             // snapshot and rebuild from fresh per-folder baselines.
-            await prisma.conversation.deleteMany({ where: { channelAccountId: account.id } });
-            progress.folders = {};
-            for (const currentFolder of folders) {
-              progress.folders[currentFolder.id] = {
-                uidBaseline: await imapAdapter.getFolderUidCheckpoint({ account: connected, folderId: currentFolder.id }),
-              };
-            }
-            await prisma.syncCursor.upsert({
-              where: { channelAccountId: account.id },
-              create: { channelAccountId: account.id, cursor: JSON.stringify(progress) },
-              update: { cursor: JSON.stringify(progress) },
-            });
-            await prisma.channelAccount.update({ where: { id: account.id }, data: { lastSyncAt: null } });
+            Object.assign(progress, await resetImapAccountForUidValidityChange(
+              prisma,
+              account.id,
+              folders.map((currentFolder) => currentFolder.id),
+              (folderId) => imapAdapter.getFolderUidCheckpoint({ account: connected, folderId }),
+            ));
             retryState.delete(account.id);
             return;
           }
