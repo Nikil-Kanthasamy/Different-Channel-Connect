@@ -127,6 +127,91 @@ export async function getLinkedInProfile(accessToken: string, fetcher: typeof fe
   return { id: profile.sub, name: profile.name, email: profile.email };
 }
 
+
+/** Initializes and uploads an organization-owned image asset for a LinkedIn post. */
+export async function uploadLinkedInOrganizationImage(input: {
+  accessToken: string;
+  organizationId: string;
+  image: Uint8Array;
+  mimeType: string;
+  version: string;
+}, fetcher: typeof fetch = fetch): Promise<{ imageUrn: string }> {
+  if (!input.accessToken.trim()) throw new Error("LinkedIn access token is required");
+  if (!/^[0-9]{1,30}$/.test(input.organizationId)) throw new Error("LinkedIn organization ID is invalid");
+  if (!input.image.byteLength || input.image.byteLength > 8 * 1024 * 1024) throw new Error("LinkedIn images must be between 1 byte and 8 MiB");
+  if (!["image/jpeg", "image/png", "image/gif"].includes(input.mimeType)) throw new Error("LinkedIn images must be JPEG, PNG, or GIF");
+  const version = apiVersion(input.version);
+  const headers = {
+    Authorization: "Bearer " + input.accessToken,
+    "LinkedIn-Version": version,
+    "X-Restli-Protocol-Version": "2.0.0",
+  };
+  const initialized = await fetcher("https://api.linkedin.com/rest/images?action=initializeUpload", {
+    method: "POST",
+    headers: { ...headers, "Content-Type": "application/json" },
+    redirect: "error",
+    body: JSON.stringify({ initializeUploadRequest: { owner: "urn:li:organization:" + input.organizationId } }),
+  });
+  if (!initialized.ok) throw new LinkedInApiError(initialized.status, "LinkedIn image initialization failed (" + initialized.status + "): " + await responseError(initialized));
+  const payload = await initialized.json() as { value?: { uploadUrl?: string; image?: string } };
+  const uploadUrl = payload.value?.uploadUrl;
+  const imageUrn = payload.value?.image;
+  if (!uploadUrl || !imageUrn || !/^urn:li:image:[A-Za-z0-9_-]+$/.test(imageUrn)) {
+    throw new Error("LinkedIn returned an invalid image upload initialization response");
+  }
+  const parsedUploadUrl = new URL(uploadUrl);
+  if (parsedUploadUrl.protocol !== "https:" || !(parsedUploadUrl.hostname === "www.linkedin.com" || parsedUploadUrl.hostname.endsWith(".licdn.com"))) {
+    throw new Error("LinkedIn returned an untrusted image upload URL");
+  }
+  const uploaded = await fetcher(parsedUploadUrl.toString(), {
+    method: "PUT",
+    headers: { "Content-Type": input.mimeType },
+    body: new Blob([input.image], { type: input.mimeType }),
+    redirect: "error",
+  });
+  if (!uploaded.ok) throw new LinkedInApiError(uploaded.status, "LinkedIn image upload failed (" + uploaded.status + "): " + await responseError(uploaded));
+  return { imageUrn };
+}
+
+/** Publishes an organization-authored organic post, optionally with one uploaded image. */
+export async function createLinkedInOrganizationPost(input: {
+  accessToken: string;
+  organizationId: string;
+  text: string;
+  imageUrn?: string;
+  version: string;
+}, fetcher: typeof fetch = fetch): Promise<{ postId: string; acceptedAt: Date }> {
+  if (!input.accessToken.trim()) throw new Error("LinkedIn access token is not configured");
+  if (!/^[0-9]{1,30}$/.test(input.organizationId)) throw new Error("LinkedIn organization ID is invalid");
+  if (!input.text.trim() || input.text.length > 3000) throw new Error("LinkedIn post text must contain between 1 and 3000 characters");
+  if (input.imageUrn && !/^urn:li:image:[A-Za-z0-9_-]+$/.test(input.imageUrn)) throw new Error("LinkedIn image URN is invalid");
+  const version = apiVersion(input.version);
+  const body = {
+    author: "urn:li:organization:" + input.organizationId,
+    commentary: input.text,
+    visibility: "PUBLIC",
+    distribution: { feedDistribution: "MAIN_FEED", targetEntities: [], thirdPartyDistributionChannels: [] },
+    ...(input.imageUrn ? { content: { media: { title: "Image", id: input.imageUrn } } } : {}),
+    lifecycleState: "PUBLISHED",
+    isReshareDisabledByAuthor: false,
+  };
+  const response = await fetcher("https://api.linkedin.com/rest/posts", {
+    method: "POST",
+    headers: {
+      Authorization: "Bearer " + input.accessToken,
+      "Content-Type": "application/json",
+      "LinkedIn-Version": version,
+      "X-Restli-Protocol-Version": "2.0.0",
+    },
+    redirect: "error",
+    body: JSON.stringify(body),
+  });
+  if (!response.ok) throw new LinkedInApiError(response.status, "LinkedIn organization post failed (" + response.status + "): " + await responseError(response));
+  const postId = response.headers.get("x-restli-id");
+  if (!postId) throw new Error("LinkedIn accepted the organization post but did not return an x-restli-id");
+  return { postId, acceptedAt: new Date() };
+}
+
 /** Publishes a text-only member post. Requires the self-service w_member_social permission. */
 export async function createLinkedInMemberPost(input: {
   accessToken: string;
