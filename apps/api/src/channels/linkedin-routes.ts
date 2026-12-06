@@ -385,6 +385,12 @@ export function createLinkedInRouter(
     if (!image.byteLength || image.byteLength > 8 * 1024 * 1024 || image.toString("base64").replace(/=+$/, "") !== parsed.data.imageBase64.replace(/=+$/, "")) {
       response.status(400).json({ error: "Image payload is invalid or exceeds 8 MiB" }); return;
     }
+    const isJpeg = parsed.data.mimeType === "image/jpeg" && image[0] === 0xff && image[1] === 0xd8 && image[2] === 0xff;
+    const isPng = parsed.data.mimeType === "image/png" && image.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+    const isGif = parsed.data.mimeType === "image/gif" && ["GIF87a", "GIF89a"].includes(image.subarray(0, 6).toString("ascii"));
+    if (!isJpeg && !isPng && !isGif) {
+      response.status(400).json({ error: "Image bytes do not match the declared JPEG, PNG, or GIF MIME type" }); return;
+    }
     const account = await prisma.channelAccount.findFirst({
       where: { id: String(request.params.accountId), agentId: String(request.params.agentId), tenantId: auth.tenantId, provider: Provider.LINKEDIN, status: "CONNECTED" },
       include: { credential: true },
