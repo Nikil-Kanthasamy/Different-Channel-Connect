@@ -7,6 +7,9 @@ A multi-account communications workspace for agent-scoped messaging and email ch
 
 The native Instagram Login messaging integration can react to an inbound customer message, change that reaction by sending another emoji, or remove the reaction. Use the tenant-scoped endpoint documented in `docs/API.md`; it accepts an inbound message ID from the same connected Instagram conversation. This uses the Instagram Messaging Send API's `sender_action=react` / `sender_action=unreact` actions and does not create a new chat message. Meta app review/advanced access and the `instagram_business_manage_messages` permission may be required for accounts outside the app's roles. A successful API response means Meta accepted the action; it is not a guarantee that the customer saw it.
 
+
+Instagram inbound media is currently stored as private local files under `INSTAGRAM_MEDIA_DIR` (default `./var/instagram-media`). The API limits downloads to 20 MiB and exposes tenant-scoped attachment retrieval. A scheduled worker deletes local blobs after 30 days by default; set `INSTAGRAM_MEDIA_RETENTION_DAYS` to a value from 1 to 3650 to change the retention window. Attachment/message metadata remains after the blob is purged. For multi-instance production deployments, configure shared durable object storage and Redis-backed worker leases; the local filesystem is not a shared storage solution.
+
 ## Provider catalog
 - WhatsApp and Instagram use native Meta APIs; Telegram uses the native Telegram Bot API connector. LinkedIn supports native member-profile and organization text/image publishing through the Posts and Images APIs, subject to `w_member_social`, `w_organization_social`, LinkedIn Marketing API access, and eligible organization Page roles. LinkedIn inbox messaging is not available through the public API and existing Unipile-linked LinkedIn accounts remain on the transitional adapter.
 - Gmail — Google OAuth and Gmail API.
