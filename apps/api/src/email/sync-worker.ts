@@ -52,11 +52,13 @@ export async function resetImapAccountForUidValidityChange(
   folderIds: string[],
   getCheckpoint: (folderId: string) => Promise<string>,
 ): Promise<AccountProgress> {
-  await prisma.conversation.deleteMany({ where: { channelAccountId: accountId } });
   const progress: AccountProgress = { folders: {} };
   for (const folderId of folderIds) {
     progress.folders[folderId] = { uidBaseline: await getCheckpoint(folderId) };
   }
+  // Resolve every remote checkpoint before deleting the local snapshot. A
+  // transient IMAP status failure must not erase data while leaving no rebuild cursor.
+  await prisma.conversation.deleteMany({ where: { channelAccountId: accountId } });
   await prisma.syncCursor.upsert({
     where: { channelAccountId: accountId },
     create: { channelAccountId: accountId, cursor: JSON.stringify(progress) },
