@@ -129,10 +129,10 @@ describe("native IMAP expunge reconciliation", () => {
     );
   });
 
-  it("does not treat malformed inventory values as live UIDs", () => {
+  it("does not let malformed inventory values hide a missing UID", () => {
     assert.deepEqual(
       findMissingImapMessageIds("Archive", ["Archive::7", "Archive::8"], [7, 0, -1, 8.5, Number.NaN, 0x1_0000_0000]),
-      [],
+      ["Archive::8"],
     );
   });
 
