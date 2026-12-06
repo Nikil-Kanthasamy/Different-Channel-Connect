@@ -8,9 +8,25 @@ on:
 jobs:
   api:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: dcc
+          POSTGRES_PASSWORD: ci
+          POSTGRES_DB: dcc
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U dcc -d dcc"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
     defaults:
       run:
         working-directory: apps/api
+    env:
+      DATABASE_URL: postgresql://dcc:ci@localhost:5432/dcc
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -21,10 +37,12 @@ jobs:
       - run: npm test
       - name: Validate Prisma schema
         run: npx --yes prisma@6.2.1 validate --schema ../../prisma/schema.prisma
-        env:
-          DATABASE_URL: postgresql://dcc:ci@localhost:5432/dcc
-      - name: Verify initial migration generation
+      - name: Generate initial migration SQL
         run: npm run db:migrate:initial
+      - name: Apply generated migration to a clean PostgreSQL database
+        run: npm run db:migrate:deploy
+      - name: Verify database migration state
+        run: npm run db:migrate:status
 
   web:
     runs-on: ubuntu-latest
