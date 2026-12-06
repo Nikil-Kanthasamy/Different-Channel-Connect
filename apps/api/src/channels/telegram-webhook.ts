@@ -9,6 +9,10 @@ type TelegramInbound = {
   updateId: number;
   chatId: string;
   messageId: number;
+  externalMessageId?: string;
+  edited?: boolean;
+  callbackData?: string;
+  callbackQueryId?: string;
   senderId: string;
   senderName?: string;
   text?: string;
@@ -22,20 +26,34 @@ export function normalizeTelegramUpdate(payload: unknown): TelegramInbound | und
     update_id?: number;
     message?: TelegramMessage;
     channel_post?: TelegramMessage;
+    edited_message?: TelegramMessage;
+    edited_channel_post?: TelegramMessage;
+    callback_query?: {
+      id?: string;
+      data?: string;
+      from?: { id?: number; first_name?: string; last_name?: string; username?: string };
+      message?: TelegramMessage;
+    };
   };
-  const message = update.message ?? update.channel_post;
+  const callback = update.callback_query;
+  const message = update.message ?? update.channel_post ?? update.edited_message ?? update.edited_channel_post ?? callback?.message;
   if (!Number.isSafeInteger(update.update_id) || !message ||
       !Number.isSafeInteger(message.message_id) || !Number.isFinite(message.date) ||
       message.chat?.id === undefined) return undefined;
   const timestamp = new Date(message.date! * 1000);
   if (Number.isNaN(timestamp.getTime())) return undefined;
-  const senderName = [message.from?.first_name, message.from?.last_name].filter(Boolean).join(" ") ||
-    (message.from?.username ? "@" + message.from.username : undefined) || message.sender_chat?.title || message.chat?.title;
+  const sender = callback?.from ?? message.from;
+  const senderName = [sender?.first_name, sender?.last_name].filter(Boolean).join(" ") ||
+    (sender?.username ? "@" + sender.username : undefined) || message.sender_chat?.title || message.chat?.title;
   return {
     updateId: update.update_id!,
     chatId: String(message.chat.id),
     messageId: message.message_id!,
-    senderId: String(message.from?.id ?? message.sender_chat?.id ?? message.chat.id),
+    externalMessageId: callback?.id ? "callback:" + callback.id : undefined,
+    edited: Boolean(update.edited_message || update.edited_channel_post),
+    callbackData: typeof callback?.data === "string" ? callback.data : undefined,
+    callbackQueryId: typeof callback?.id === "string" ? callback.id : undefined,
+    senderId: String(sender?.id ?? message.sender_chat?.id ?? message.chat.id),
     senderName,
     text: typeof message.text === "string" ? message.text : typeof message.caption === "string" ? message.caption : undefined,
     timestamp,
@@ -99,17 +117,30 @@ export async function processTelegramWebhookReceipt(prisma: PrismaClient, receip
       } },
       select: { id: true },
     });
-    if (!existing) {
+    if (existing && payload.edited) {
+      await tx.message.update({
+        where: { id: existing.id },
+        data: {
+          textBody: payload.text,
+          receivedAt: timestamp,
+          metadata: { updateId: payload.updateId, edited: true } as Prisma.InputJsonValue,
+        },
+      });
+    } else if (!existing) {
       const savedMessage = await tx.message.create({
         data: {
           conversationId: conversation.id,
-          externalMessageId: String(payload.messageId),
+          externalMessageId: payload.externalMessageId ?? String(payload.messageId),
           direction: "INBOUND",
           senderExternalId: payload.senderId,
           senderDisplayName: payload.senderName,
           textBody: payload.text,
           receivedAt: timestamp,
-          metadata: { updateId: payload.updateId, messageType: payload.attachment ? "attachment" : payload.text === undefined ? "non_text" : "text" },
+          metadata: {
+            updateId: payload.updateId,
+            messageType: payload.callbackQueryId ? "callback_query" : payload.attachment ? "attachment" : payload.text === undefined ? "non_text" : "text",
+            ...(payload.callbackQueryId ? { callbackQueryId: payload.callbackQueryId, callbackData: payload.callbackData } : {}),
+          },
         },
         select: { id: true },
       });
@@ -171,7 +202,7 @@ export function createTelegramWebhookRouter(prisma: PrismaClient): Router {
           provider: Provider.TELEGRAM,
           externalEventId: eventId,
           channelAccountId: account.id,
-          eventType: "message.received",
+          eventType: update.callbackQueryId ? "callback_query.received" : update.edited ? "message.edited" : "message.received",
           payload: update as unknown as Prisma.InputJsonValue,
         },
         select: { id: true },
