@@ -2,19 +2,21 @@
 
 The shared Prisma schema lives at `prisma/schema.prisma`. Production schema changes must be represented by committed SQL migrations; do not use `prisma db push` against production.
 
-## Creating the initial migration
+## Initial migration (committed)
 
-The repository currently has no migration history. Generate the initial SQL from the current schema in a development environment:
+The initial PostgreSQL migration is committed at `prisma/migrations/0001_initial/migration.sql`, with `prisma/migrations/migration_lock.toml`. It was generated from the shared Prisma schema using `prisma migrate diff --from-empty`. The SQL creates the application's enums, tables, indexes, and foreign keys; it contains no data backfill or destructive table drops.
+
+For a new empty database, apply the committed migration with:
 
 ```sh
 cd apps/api
-npm install
-npm run db:migrate:initial
+npm run db:migrate:deploy
+npm run db:migrate:status
 ```
 
-This invokes Prisma's schema diff from an empty PostgreSQL database and writes `prisma/migrations/0001_initial/migration.sql` plus the PostgreSQL migration lock file. Review the generated SQL carefully and commit both files. CI applies the committed migration to a fresh PostgreSQL 16 service database and verifies the migration status. It also uploads the SQL and migration lock file as a 14-day `initial-prisma-migration` workflow artifact. If the migration has not yet been committed, CI generates it first and uploads that generated SQL for review. This catches SQL generation and clean-install failures, but it does not replace a manual SQL review or upgrade rehearsal against a restored copy of an existing database.
+CI applies this exact committed migration to a fresh PostgreSQL 16 service database and verifies the migration status. It also uploads the SQL and migration lock file as a 14-day `initial-prisma-migration` workflow artifact. The artifact is useful for independent review, but the committed migration remains the source of truth. The SQL was manually reviewed and clean-install validation is automated; an upgrade rehearsal against a restored copy of an existing database is still required before production rollout.
 
-**Do not run this initial migration against a database that already contains application data.** The generated SQL creates the full schema and is intended for a new empty database.
+**Do not run this initial migration against a database that already contains application data.** It creates the full schema and is intended for a new empty database.
 
 ## Existing databases that were created with db push
 
