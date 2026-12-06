@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import express, { type RequestHandler } from "express";
 import { createServer, type Server } from "node:http";
@@ -75,9 +75,11 @@ describe("Instagram attachment storage", () => {
     const directory = await mkdtemp(path.join(os.tmpdir(), "instagram-media-retention-missing-"));
     try {
       let updates = 0;
+      const storageKey = randomUUID();
+      await mkdir(path.join(directory, storageKey));
       const prisma = {
         messageAttachment: {
-          findMany: async () => [{ id: "attachment-missing", storageKey: randomUUID() }],
+          findMany: async () => [{ id: "attachment-missing", storageKey }],
           updateMany: async () => { updates += 1; return { count: 1 }; },
         },
       } as unknown as import("@prisma/client").PrismaClient;
