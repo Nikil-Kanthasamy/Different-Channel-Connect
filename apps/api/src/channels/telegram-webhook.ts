@@ -113,7 +113,7 @@ export async function processTelegramWebhookReceipt(prisma: PrismaClient, receip
     });
     const existing = await tx.message.findUnique({
       where: { conversationId_externalMessageId: {
-        conversationId: conversation.id, externalMessageId: String(payload.messageId),
+        conversationId: conversation.id, externalMessageId: payload.externalMessageId ?? String(payload.messageId),
       } },
       select: { id: true },
     });
@@ -134,7 +134,7 @@ export async function processTelegramWebhookReceipt(prisma: PrismaClient, receip
           direction: "INBOUND",
           senderExternalId: payload.senderId,
           senderDisplayName: payload.senderName,
-          textBody: payload.text,
+          textBody: payload.callbackQueryId ? (payload.callbackData ?? "[Callback query]") : payload.text,
           receivedAt: timestamp,
           metadata: {
             updateId: payload.updateId,
