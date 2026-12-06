@@ -66,6 +66,44 @@ export async function sendInstagramText(
   return { externalMessageId: data.message_id, acceptedAt: new Date() };
 }
 
+
+export interface InstagramReactionInput {
+  instagramUserId: string;
+  accessToken: string;
+  recipientId: string;
+  messageId: string;
+  action: "react" | "unreact";
+  emoji?: string;
+  graphApiVersion: string;
+}
+
+/** Adds, changes, or removes the professional account's reaction to an inbound message. */
+export async function sendInstagramReaction(
+  input: InstagramReactionInput,
+  fetcher: typeof fetch = fetch,
+): Promise<{ acceptedAt: Date }> {
+  if (!input.instagramUserId.trim() || !input.accessToken.trim()) throw new Error("Instagram account ID and access token are required");
+  if (!/^\\d{5,32}$/.test(input.recipientId)) throw new Error("Instagram recipient ID is invalid");
+  if (!input.messageId.trim() || input.messageId.length > 512) throw new Error("Instagram message ID is invalid");
+  if (input.action === "react" && (!input.emoji || input.emoji.length > 16 || !/\\p{Extended_Pictographic}/u.test(input.emoji))) {
+    throw new Error("A valid emoji is required to react to an Instagram message");
+  }
+  const version = graphVersion(input.graphApiVersion);
+  const body = input.action === "react"
+    ? { recipient: { id: input.recipientId }, sender_action: "react", payload: { message_id: input.messageId, reaction: input.emoji } }
+    : { recipient: { id: input.recipientId }, sender_action: "unreact", payload: { message_id: input.messageId } };
+  await readJson<Record<string, unknown>>(await fetcher(
+    "https://graph.instagram.com/" + version + "/" + encodeURIComponent(input.instagramUserId) + "/messages",
+    {
+      method: "POST",
+      headers: { Authorization: "Bearer " + input.accessToken, "Content-Type": "application/json" },
+      redirect: "error",
+      body: JSON.stringify(body),
+    },
+  ));
+  return { acceptedAt: new Date() };
+}
+
 export interface InstagramInboundAttachment {
   type: string;
   url?: string;
