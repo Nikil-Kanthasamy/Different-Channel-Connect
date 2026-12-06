@@ -42,6 +42,35 @@ export function parseEmailSyncProgress(value: string | null | undefined): Accoun
   }
 }
 
+/**
+ * Reconcile one IMAP folder's local index against a successful live UID
+ * inventory. Scope both deletions to the owning account and folder.
+ */
+export async function reconcileImapFolderExpunges(
+  prisma: PrismaClient,
+  accountId: string,
+  folderId: string,
+  indexedExternalMessageIds: string[],
+  inventoryUids: number[],
+): Promise<string[]> {
+  const missingIds = findMissingImapMessageIds(folderId, indexedExternalMessageIds, inventoryUids);
+  if (!missingIds.length) return [];
+  await prisma.message.deleteMany({
+    where: {
+      externalMessageId: { in: missingIds },
+      conversation: { channelAccountId: accountId },
+    },
+  });
+  await prisma.conversation.deleteMany({
+    where: {
+      channelAccountId: accountId,
+      externalThreadId: { startsWith: folderId + "::" },
+      messages: { none: {} },
+    },
+  });
+  return missingIds;
+}
+
 function jsonValue(value: unknown): Prisma.InputJsonValue {
   return JSON.parse(JSON.stringify(value ?? {})) as Prisma.InputJsonValue;
 }
@@ -557,26 +586,13 @@ export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWor
             },
             select: { externalMessageId: true },
           });
-          const missingIds = findMissingImapMessageIds(
+          await reconcileImapFolderExpunges(
+            prisma,
+            account.id,
             folder.id,
             indexed.map((message) => message.externalMessageId),
             inventory.uids,
           );
-          if (missingIds.length) {
-            await prisma.message.deleteMany({
-              where: {
-                externalMessageId: { in: missingIds },
-                conversation: { channelAccountId: account.id },
-              },
-            });
-            await prisma.conversation.deleteMany({
-              where: {
-                channelAccountId: account.id,
-                externalThreadId: { startsWith: folder.id + "::" },
-                messages: { none: {} },
-              },
-            });
-          }
           progress.folders[folder.id] = {
             ...(progress.folders[folder.id] ?? {}),
             uidAuditAt: new Date().toISOString(),
