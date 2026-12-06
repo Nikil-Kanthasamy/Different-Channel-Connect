@@ -61,7 +61,7 @@ export async function refreshDueInstagramTokens(
         select: { accessTokenCipher: true, expiresAt: true },
       });
       if (!current?.accessTokenCipher || !current.expiresAt ||
-          current.expiresAt <= now || current.expiresAt.getTime() > now.getTime() + REFRESH_WINDOW_MS) return false;
+          current.expiresAt <= now || current.expiresAt.getTime() > now.getTime() + REFRESH_WINDOW_MS) return;
       const token = openToken(current.accessTokenCipher);
       const result = await refreshInstagramLongLivedToken(token, options.fetcher);
       const expiresAt = new Date((options.now ?? (() => new Date()))().getTime() + result.expiresIn * 1000);
