@@ -9,6 +9,7 @@ import { createSenderRuleRouter } from "../src/channels/sender-rule-routes.js";
 import { createEmailOAuthRouter } from "../src/email/oauth-routes.js";
 import { createUnipileRouter } from "../src/channels/unipile-routes.js";
 import { createLinkedInRouter } from "../src/channels/linkedin-routes.js";
+import { createInstagramRouter } from "../src/channels/instagram-routes.js";
 
 const authContext = {
   userId: "user-owned",
@@ -196,6 +197,14 @@ describe("tenant isolation on connected-account routes", () => {
     await exerciseScopedRoute(
       createSenderRuleRouter,
       "/agents/agent-from-another-tenant/accounts/account-from-another-tenant/sender-rules",
+    );
+  });
+
+  it("scopes Instagram token refresh account lookups to the authenticated tenant and requested agent", async () => {
+    await exerciseScopedRoute(
+      createInstagramRouter,
+      "/agents/agent-from-another-tenant/providers/instagram/account-from-another-tenant/refresh",
+      "POST",
     );
   });
 
