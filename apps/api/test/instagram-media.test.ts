@@ -7,7 +7,7 @@ import type { PrismaClient } from "@prisma/client";
 import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
-import { createInstagramMediaRouter, downloadInstagramAttachment, INSTAGRAM_MAX_MEDIA_BYTES, removeInstagramAttachment } from "../src/channels/instagram-media.js";
+import { createInstagramMediaRouter, downloadInstagramAttachment, INSTAGRAM_MAX_MEDIA_BYTES, purgeExpiredInstagramMedia, removeInstagramAttachment } from "../src/channels/instagram-media.js";
 
 describe("Instagram attachment storage", () => {
   it("downloads allowlisted Meta CDN media into private opaque storage", async () => {
@@ -31,6 +31,59 @@ describe("Instagram attachment storage", () => {
       assert.deepEqual(await readFile(path.join(directory, stored.storageKey)), Buffer.from("image-bytes"));
       await removeInstagramAttachment(stored.storageKey, directory);
       await assert.rejects(() => readFile(path.join(directory, stored.storageKey)));
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
+
+  it("purges expired Instagram blobs while preserving attachment metadata", async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), "instagram-media-retention-"));
+    try {
+      const storageKey = randomUUID();
+      await writeFile(path.join(directory, storageKey), "expired-media", { mode: 0o600 });
+      let query: Record<string, unknown> | undefined;
+      let update: Record<string, unknown> | undefined;
+      const prisma = {
+        messageAttachment: {
+          findMany: async (args: { where: Record<string, unknown>; take: number }) => {
+            query = args.where;
+            assert.equal(args.take, 10);
+            return [{ id: "attachment-a", storageKey }];
+          },
+          updateMany: async (args: { where: Record<string, unknown>; data: Record<string, unknown> }) => {
+            update = args;
+            return { count: 1 };
+          },
+        },
+      } as unknown as import("@prisma/client").PrismaClient;
+      const result = await purgeExpiredInstagramMedia(prisma, { retentionDays: 30, batchSize: 10, directory });
+      assert.deepEqual(result, { examined: 1, deleted: 1, failed: 0 });
+      assert.ok(query);
+      assert.deepEqual(query.message, { conversation: { account: { provider: "INSTAGRAM" } } });
+      assert.deepEqual(update, {
+        where: { id: "attachment-a", storageKey },
+        data: { storageKey: null },
+      });
+      await assert.rejects(() => readFile(path.join(directory, storageKey)));
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps the database storage key when an expired media file cannot be removed", async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), "instagram-media-retention-missing-"));
+    try {
+      let updates = 0;
+      const prisma = {
+        messageAttachment: {
+          findMany: async () => [{ id: "attachment-missing", storageKey: randomUUID() }],
+          updateMany: async () => { updates += 1; return { count: 1 }; },
+        },
+      } as unknown as import("@prisma/client").PrismaClient;
+      const result = await purgeExpiredInstagramMedia(prisma, { retentionDays: 30, directory });
+      assert.deepEqual(result, { examined: 1, deleted: 0, failed: 1 });
+      assert.equal(updates, 0);
     } finally {
       await rm(directory, { recursive: true, force: true });
     }
