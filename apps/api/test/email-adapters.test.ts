@@ -4,12 +4,36 @@ import type { ConnectedAccount } from "../src/channels/adapter.js";
 import { GmailAdapter } from "../src/email/google-adapter.js";
 import { MicrosoftGraphAdapter } from "../src/email/microsoft-adapter.js";
 import { createEmailAdapterRegistry } from "../src/email/registry.js";
+import { findMissingImapMessageIds } from "../src/email/native-imap-smtp-adapter.js";
 
 const account: ConnectedAccount = {
   provider: "gmail",
   externalAccountId: "account-1",
   capabilities: ["list_conversations", "read_messages", "send_messages"],
 };
+
+describe("IMAP deletion reconciliation", () => {
+  it("returns only indexed UIDs absent from the matching live folder inventory", () => {
+    assert.deepEqual(
+      findMissingImapMessageIds("INBOX", [
+        "INBOX::1",
+        "INBOX::2",
+        "INBOX::3",
+        "Sent::2",
+        "INBOX::not-a-uid",
+        "INBOX::4294967296",
+      ], [1, 3, 0, -1, 4.5]),
+      ["INBOX::2"],
+    );
+  });
+
+  it("does not interpret another folder's IDs as deleted messages", () => {
+    assert.deepEqual(
+      findMissingImapMessageIds("Archive/2025", ["Archive/2025::7", "Archive::7"], [7]),
+      [],
+    );
+  });
+});
 
 describe("email adapter registry", () => {
   it("routes native IMAP accounts to the direct adapter and legacy accounts to Unipile", () => {
