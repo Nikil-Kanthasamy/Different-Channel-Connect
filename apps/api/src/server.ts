@@ -17,6 +17,7 @@ import { createUnipileRouter } from "./channels/unipile-routes.js";
 import { createMessagingRouter } from "./channels/messaging-routes.js";
 import { createWhatsAppRouter } from "./channels/whatsapp-routes.js";
 import { createInstagramRouter } from "./channels/instagram-routes.js";
+import { startInstagramTokenRefreshWorker } from "./channels/instagram-token-refresh-worker.js";
 import { createLinkedInRouter } from "./channels/linkedin-routes.js";
 import { getLinkedInOAuthConfig } from "./channels/linkedin-cloud.js";
 import { createInstagramWebhookRouter } from "./channels/instagram-webhook.js";
@@ -312,6 +313,7 @@ const stopWebhookRecovery = startUnipileWebhookRecoveryWorker(prisma, recoveryWo
 const stopWhatsAppWebhookRecovery = startWhatsAppWebhookRecoveryWorker(prisma, recoveryWorkerOptions);
 const stopTelegramWebhookRecovery = startTelegramWebhookRecoveryWorker(prisma, recoveryWorkerOptions);
 const stopEmailSync = startEmailSyncWorker(prisma, recoveryWorkerOptions);
+const stopInstagramTokenRefresh = startInstagramTokenRefreshWorker(prisma, recoveryWorkerOptions);
 
 let shutdownPromise: Promise<void> | undefined;
 function shutdown(): Promise<void> {
@@ -323,6 +325,7 @@ function shutdown(): Promise<void> {
         stopWhatsAppWebhookRecovery(),
         stopTelegramWebhookRecovery(),
         stopEmailSync(),
+        stopInstagramTokenRefresh(),
       ]);
       await serverClosed;
       await prisma.$disconnect();
