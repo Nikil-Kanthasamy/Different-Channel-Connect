@@ -275,6 +275,21 @@ export default function App() {
     finally { setBusy(false); }
   }
 
+  async function reactToInstagramMessage(messageId: string, action: "react" | "unreact") {
+    if (!token || !agentId || !accountId || !threadId) return;
+    setBusy(true); setError("");
+    try {
+      await api(
+        "/api/v1/agents/" + agentId + "/providers/instagram/" + accountId +
+          "/conversations/" + encodeURIComponent(threadId) + "/messages/" + encodeURIComponent(messageId) + "/reaction",
+        token,
+        { method: "POST", body: JSON.stringify(action === "react" ? { action, emoji: "❤️" } : { action }) },
+      );
+      setNotice(action === "react" ? "Instagram heart reaction sent." : "Instagram reaction removed.");
+    } catch (e) { setError(e instanceof Error ? e.message : "Could not update Instagram reaction"); }
+    finally { setBusy(false); }
+  }
+
   async function send(event: FormEvent) {
     event.preventDefault(); setBusy(true); setError("");
     try {
@@ -402,7 +417,7 @@ export default function App() {
           <div className="thread-list">{threads.map((t) => <button key={(t.accountId ?? accountId) + ":" + t.externalThreadId} className={"thread-item " + (threadId === t.externalThreadId && (t.accountId ?? accountId) === accountId ? "active" : "")} onClick={() => { if (t.accountId && t.accountId !== accountId) setAccountId(t.accountId); setThreadId(t.externalThreadId); }}><strong>{t.subject || "(No subject)"}</strong><span>{t.participants?.map((p) => p.name || p.displayName || p.address || p.externalId).join(", ")}</span>{t.accountAddress && <small>{t.accountAddress}</small>}{t.lastMessageAt && <small>{new Date(t.lastMessageAt).toLocaleString()}</small>}</button>)}{!threads.length && <p className="muted">No conversations in this mailbox.</p>}{threadCursor && <button type="button" className="secondary-button" disabled={loadingMoreThreads} onClick={loadMoreThreads}>{loadingMoreThreads ? "Loading…" : "Load older conversations"}</button>}</div>
           <div className="message-view">
             {messageCursor && <button type="button" className="secondary-button" disabled={loadingOlderMessages} onClick={loadOlderMessages}>{loadingOlderMessages ? "Loading…" : "Load older messages"}</button>}
-            {messages.map((m) => <article key={m.externalMessageId} className={"message-card " + m.direction.toLowerCase()}><div className="message-meta"><strong>{m.sender?.displayName || m.sender?.address || m.sender?.externalId || m.direction}</strong><span>{(m.sentAt ?? m.receivedAt) ? new Date(m.sentAt ?? m.receivedAt!).toLocaleString() : ""}</span></div>{m.subject && <h4>{m.subject}</h4>}<p>{m.textBody || m.htmlBody?.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim() || (m.attachments?.length ? "" : "(No text body)")}</p>{m.attachments?.map((attachment, index) => <AttachmentPreview
+            {messages.map((m) => <article key={m.externalMessageId} className={"message-card " + m.direction.toLowerCase()}><div className="message-meta"><strong>{m.sender?.displayName || m.sender?.address || m.sender?.externalId || m.direction}</strong><span>{(m.sentAt ?? m.receivedAt) ? new Date(m.sentAt ?? m.receivedAt!).toLocaleString() : ""}</span></div>{m.subject && <h4>{m.subject}</h4>}<p>{m.textBody || m.htmlBody?.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim() || (m.attachments?.length ? "" : "(No text body)")}</p>{accounts.find((a) => a.id === accountId)?.provider === "INSTAGRAM" && m.direction === "INBOUND" && <div className="message-actions"><button type="button" className="secondary-button" disabled={busy} onClick={() => reactToInstagramMessage(m.externalMessageId, "react")}>React ❤️</button><button type="button" className="secondary-button" disabled={busy} onClick={() => reactToInstagramMessage(m.externalMessageId, "unreact")}>Remove reaction</button></div>}{m.attachments?.map((attachment, index) => <AttachmentPreview
               key={m.externalMessageId + "-" + index}
               attachment={attachment}
               token={token}
