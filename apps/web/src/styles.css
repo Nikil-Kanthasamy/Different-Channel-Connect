@@ -68,6 +68,8 @@ footer { border-top: 1px solid #252d42; margin-top: 44px; padding-top: 18px; col
 .message-card.outbound { border-color: #455080; }
 .message-meta { display: flex; justify-content: space-between; gap: 10px; color: #aab6ce; font-size: 10px; }
 .message-meta span { color: #7786a1; }
+.message-reactions { display: flex; gap: 5px; margin-top: 6px; }
+.message-reactions span { display: inline-flex; align-items: center; justify-content: center; min-width: 24px; height: 24px; padding: 0 6px; border: 1px solid #455080; border-radius: 12px; background: #18233a; font-size: 13px; }
 .message-actions { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 8px; }
 .message-actions .secondary-button { font-size: 10px; padding: 6px 9px; }
 .message-card h4 { margin: 10px 0 4px; font-size: 12px; }
