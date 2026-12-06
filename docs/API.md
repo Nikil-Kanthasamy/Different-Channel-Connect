@@ -51,6 +51,7 @@ Requires LinkedIn app credentials, the exact registered redirect URI, `OAUTH_STA
 
 - `POST /agents/:agentId/providers/whatsapp/connect` — connect a WhatsApp Cloud API phone number using `{ phoneNumberId, accessToken, businessAccountId?, displayName? }`; the access token is encrypted at rest.
 - `POST /agents/:agentId/providers/instagram/connect` — connect an Instagram professional account with `{ accessToken }` from Instagram Login. Requires `instagram_business_basic` and `instagram_business_manage_messages`; token is encrypted at rest.
+- `POST /agents/:agentId/providers/instagram/:accountId/refresh` — tenant- and agent-scoped manual refresh of an eligible Instagram Login long-lived token. The replacement token is encrypted, its expiry is persisted, and the action is audited. Meta requires a long-lived token to be at least 24 hours old before refresh; automatic scheduled refresh is not yet implemented.
 - `POST /agents/:agentId/providers/:providerId/connect` — transitional Unipile Hosted Auth flow for linkedin, telegram, or imap_smtp. The callback token is random and stored only as a hash.
 - GET /agents/:agentId/channels/:accountId/conversations?cursor=&limit=
 - GET /agents/:agentId/channels/:accountId/conversations/:conversationId/messages?cursor=&limit=
