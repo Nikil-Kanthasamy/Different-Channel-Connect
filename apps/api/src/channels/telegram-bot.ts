@@ -67,7 +67,7 @@ export async function setTelegramWebhook(
   await telegramRequest<boolean>(input.token, "setWebhook", {
     url: url.toString(),
     secret_token: input.secretToken,
-    allowed_updates: ["message", "channel_post"],
+    allowed_updates: ["message", "channel_post", "edited_message", "edited_channel_post", "callback_query"],
     drop_pending_updates: false,
   }, fetcher);
 }
