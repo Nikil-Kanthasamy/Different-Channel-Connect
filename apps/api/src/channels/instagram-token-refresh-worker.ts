@@ -31,18 +31,18 @@ export async function refreshDueInstagramTokens(
   options: Pick<InstagramTokenRefreshWorkerOptions, "leaseClient" | "fetcher" | "now"> = {},
 ): Promise<{ examined: number; refreshed: number; failed: number }> {
   const now = (options.now ?? (() => new Date()))();
+  const accounts = await prisma.channelAccount.findMany({
+    where: { provider: Provider.INSTAGRAM, status: "CONNECTED" },
+    select: { id: true, tenantId: true, agentId: true },
+  });
+  if (accounts.length === 0) return { examined: 0, refreshed: 0, failed: 0 };
   const credentials = await prisma.encryptedCredential.findMany({
-    where: { expiresAt: { gt: now, lte: new Date(now.getTime() + REFRESH_WINDOW_MS) } },
+    where: {
+      channelAccountId: { in: accounts.map((account) => account.id) },
+      expiresAt: { gt: now, lte: new Date(now.getTime() + REFRESH_WINDOW_MS) },
+    },
     select: { channelAccountId: true, accessTokenCipher: true },
     orderBy: { expiresAt: "asc" },
-  });
-  const accounts = await prisma.channelAccount.findMany({
-    where: {
-      id: { in: credentials.map((item) => item.channelAccountId) },
-      provider: Provider.INSTAGRAM,
-      status: "CONNECTED",
-    },
-    select: { id: true, tenantId: true, agentId: true },
   });
   const accountById = new Map(accounts.map((account) => [account.id, account]));
   const due = credentials.flatMap((credential) => {
