@@ -100,6 +100,86 @@ export function createEmailInboxRouter(prisma: PrismaClient, requireAuth: Reques
     return { account, connected, adapter };
   }
 
+  // Cross-account inbox reads the locally synchronized mailbox snapshot. Provider
+  // calls remain account-scoped for actions that mutate remote mailbox state.
+  router.get("/agents/:agentId/inbox/threads", requireAuth, async (request, response) => {
+    const auth = request.auth;
+    if (!auth) {
+      response.status(401).json({ error: "Authentication required" });
+      return;
+    }
+    const agentId = String(request.params.agentId);
+    const limit = Math.min(Math.max(Number(request.query.limit) || 30, 1), 100);
+    const cursorValue = typeof request.query.cursor === "string" ? request.query.cursor : undefined;
+    let cursor: { lastMessageAt: string | null; id: string } | undefined;
+    if (cursorValue) {
+      try {
+        const decoded = JSON.parse(Buffer.from(cursorValue, "base64url").toString("utf8")) as unknown;
+        if (
+          typeof decoded !== "object" || decoded === null ||
+          !("id" in decoded) || typeof decoded.id !== "string" || decoded.id.length > 128 ||
+          !("lastMessageAt" in decoded) ||
+          (decoded.lastMessageAt !== null && typeof decoded.lastMessageAt !== "string") ||
+          (typeof decoded.lastMessageAt === "string" && !Number.isFinite(Date.parse(decoded.lastMessageAt)))
+        ) throw new Error("Invalid cursor");
+        cursor = { id: decoded.id, lastMessageAt: decoded.lastMessageAt };
+      } catch {
+        response.status(400).json({ error: "Invalid inbox cursor" });
+        return;
+      }
+    }
+    const providerFilter = { in: ["GMAIL", "OUTLOOK", "IMAP_SMTP"] as const };
+    try {
+      const items = await prisma.conversation.findMany({
+        where: {
+          account: { tenantId: auth.tenantId, agentId, status: "CONNECTED", provider: providerFilter },
+          ...(cursor ? {
+            OR: cursor.lastMessageAt === null
+              ? [{ lastMessageAt: null, id: { lt: cursor.id } }]
+              : [
+                  { lastMessageAt: { lt: new Date(cursor.lastMessageAt!) } },
+                  { lastMessageAt: new Date(cursor.lastMessageAt!), id: { lt: cursor.id } },
+                  { lastMessageAt: null },
+                ],
+          } : {}),
+        },
+        orderBy: [{ lastMessageAt: { sort: "desc", nulls: "last" } }, { id: "desc" }],
+        take: limit + 1,
+        select: {
+          id: true,
+          externalThreadId: true,
+          subject: true,
+          participantSummary: true,
+          lastMessageAt: true,
+          unreadCount: true,
+          account: { select: { id: true, provider: true, emailAddress: true, displayName: true } },
+        },
+      });
+      const hasMore = items.length > limit;
+      const page = items.slice(0, limit);
+      const last = page.at(-1);
+      const nextCursor = hasMore && last
+        ? Buffer.from(JSON.stringify({ id: last.id, lastMessageAt: last.lastMessageAt?.toISOString() ?? null })).toString("base64url")
+        : undefined;
+      response.json({
+        items: page.map((item) => ({
+          externalThreadId: item.externalThreadId,
+          subject: item.subject ?? undefined,
+          participants: Array.isArray(item.participantSummary) ? item.participantSummary : [],
+          lastMessageAt: item.lastMessageAt?.toISOString(),
+          unreadCount: item.unreadCount,
+          accountId: item.account.id,
+          provider: item.account.provider,
+          accountAddress: item.account.emailAddress,
+          accountName: item.account.displayName,
+        })),
+        nextCursor,
+      });
+    } catch {
+      response.status(500).json({ error: "Could not load unified inbox" });
+    }
+  });
+
   const base = "/agents/:agentId/email/accounts/:accountId";
   router.get(base + "/folders", requireAuth, async (request, response) => {
     const mailbox = await loadMailbox(request, response);
