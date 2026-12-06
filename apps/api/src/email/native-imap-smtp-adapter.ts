@@ -105,6 +105,16 @@ export function serializeNativeImapUidCheckpoint(checkpoint: NativeImapUidCheckp
   return JSON.stringify(checkpoint);
 }
 
+export function findMissingImapMessageIds(folderId: string, indexedExternalIds: string[], liveUids: number[]): string[] {
+  const prefix = folderId + "::";
+  const live = new Set(liveUids.filter((uid) => Number.isSafeInteger(uid) && uid > 0 && uid <= 0xffff_ffff).map(String));
+  return indexedExternalIds.filter((id) => {
+    if (!id.startsWith(prefix)) return false;
+    const uid = id.slice(prefix.length);
+    return /^[1-9][0-9]{0,9}$/.test(uid) && Number(uid) <= 0xffff_ffff && !live.has(uid);
+  });
+}
+
 export function parseImapCursor(value: string | undefined): number | undefined {
   if (value === undefined) return undefined;
   if (!/^[1-9][0-9]{0,15}$/.test(value)) throw new Error("Invalid IMAP pagination cursor");
@@ -241,6 +251,24 @@ export class NativeImapSmtpAdapter implements EmailProviderAdapter {
           return serializeNativeImapUidCheckpoint({ uidValidity: uidValidity, uid: String(result.reduce((maximum, uid) => Math.max(maximum, uid), 0)) });
         }
         return serializeNativeImapUidCheckpoint({ uidValidity: uidValidity, uid: String(result.max ?? 0) });
+      } finally {
+        lock.release();
+      }
+    });
+  }
+
+  async getFolderUidInventory(input: { account: ConnectedAccount; folderId: string }): Promise<{ uidValidity: string; uids: number[] }> {
+    return this.withImap(input.account, async (client) => {
+      const lock = await client.getMailboxLock(input.folderId);
+      try {
+        const status = await client.status(input.folderId, { uidValidity: true });
+        if (!status) throw new Error("IMAP UIDVALIDITY inventory request failed");
+        const result = await client.search({ all: true }, { uid: true });
+        if (result === false || result === undefined) throw new Error("IMAP UID inventory search failed");
+        return {
+          uidValidity: String(status.uidValidity ?? ""),
+          uids: Array.isArray(result) ? result : [],
+        };
       } finally {
         lock.release();
       }
