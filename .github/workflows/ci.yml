@@ -37,8 +37,13 @@ jobs:
       - run: npm test
       - name: Validate Prisma schema
         run: npx --yes prisma@6.2.1 validate --schema ../../prisma/schema.prisma
-      - name: Generate initial migration SQL
-        run: npm run db:migrate:initial
+      - name: Generate initial migration SQL when no committed migration exists
+        run: |
+          if [ ! -f ../../prisma/migrations/0001_initial/migration.sql ]; then
+            npm run db:migrate:initial
+          else
+            echo "Using the committed initial migration SQL"
+          fi
       - name: Retain generated SQL for review
         uses: actions/upload-artifact@v4
         with:
