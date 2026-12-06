@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { Router, type RequestHandler } from "express";
 import { PrismaClient, Provider } from "@prisma/client";
 import { runWithRedisLease, type RedisLeaseClient } from "../email/distributed-lease.js";
+import { createInstagramMediaStorage } from "./media-storage.js";
 
 export const INSTAGRAM_MAX_MEDIA_BYTES = 20 * 1024 * 1024;
 const STORAGE_DIR = path.resolve(process.env.INSTAGRAM_MEDIA_DIR || "./var/instagram-media");
@@ -79,23 +79,16 @@ export async function downloadInstagramAttachment(
   if (!/^(image|video|audio)\/[a-z0-9.+-]+$/.test(mimeType) && mimeType !== "application/pdf" && media.type !== "file") {
     throw new Error("Instagram returned an unsupported media content type");
   }
-  const directory = path.resolve(options.directory ?? STORAGE_DIR);
   const storageKey = randomUUID();
   const fileName = "instagram-attachment." + extensionFor(mimeType);
-  await mkdir(directory, { recursive: true });
-  await writeFile(path.join(directory, storageKey), Buffer.concat(chunks.map((chunk) => Buffer.from(chunk)), totalBytes), {
-    flag: "wx", mode: 0o600,
-  });
+  const storage = createInstagramMediaStorage({ directory: options.directory, fetcher });
+  await storage.put(storageKey, Buffer.concat(chunks.map((chunk) => Buffer.from(chunk)), totalBytes), mimeType);
   return { storageKey, fileName, mimeType, byteSize: totalBytes, type: media.type, ...(media.title ? { title: media.title.slice(0, 1000) } : {}) };
 }
 
 export async function removeInstagramAttachment(storageKey: string, directory = STORAGE_DIR): Promise<void> {
   if (!/^[0-9a-f-]{36}$/i.test(storageKey)) return;
-  try { await unlink(path.join(path.resolve(directory), storageKey)); }
-  catch (error) {
-    if (typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT") return;
-    throw error;
-  }
+  await createInstagramMediaStorage({ directory }).delete(storageKey);
 }
 
 export function createInstagramMediaRouter(
@@ -117,7 +110,7 @@ export function createInstagramMediaRouter(
       return;
     }
     try {
-      const bytes = await readFile(path.join(path.resolve(directory), attachment.storageKey));
+      const bytes = await createInstagramMediaStorage({ directory }).get(attachment.storageKey);
       response.setHeader("Content-Type", attachment.mimeType || "application/octet-stream");
       response.setHeader("Content-Length", String(bytes.byteLength));
       response.setHeader("Content-Disposition", `attachment; filename="${path.basename(attachment.fileName).replace(/["\\\\]/g, "_")}"`);
