@@ -75,6 +75,8 @@ Inbound Unipile message/email events are checked against the account's rule befo
 
 ## Email inbox and delivery
 
+- `GET /agents/:agentId/inbox/threads?cursor=&limit=` — tenant- and agent-scoped cross-account email inbox over locally synchronized Gmail, Outlook, and IMAP/SMTP conversations. Each result includes its `accountId`, provider, and account address so the client can route subsequent read/send actions to the originating mailbox. The cursor is opaque and stable across equal timestamps; invalid cursors return HTTP 400. This endpoint reads the local sync snapshot and does not issue live provider requests.
+
 All paths below are scoped to an authenticated tenant and agent and require a connected Gmail, Outlook, native IMAP/SMTP, or transitional Unipile-backed IMAP account.
 
 - `GET /agents/:agentId/email/accounts/:accountId/folders`
