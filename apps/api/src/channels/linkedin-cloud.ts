@@ -163,10 +163,12 @@ export async function uploadLinkedInOrganizationImage(input: {
   if (parsedUploadUrl.protocol !== "https:" || !(parsedUploadUrl.hostname === "www.linkedin.com" || parsedUploadUrl.hostname.endsWith(".licdn.com"))) {
     throw new Error("LinkedIn returned an untrusted image upload URL");
   }
+  const uploadBytes = new ArrayBuffer(input.image.byteLength);
+  new Uint8Array(uploadBytes).set(input.image);
   const uploaded = await fetcher(parsedUploadUrl.toString(), {
     method: "PUT",
     headers: { "Content-Type": input.mimeType },
-    body: new Blob([input.image], { type: input.mimeType }),
+    body: new Blob([uploadBytes], { type: input.mimeType }),
     redirect: "error",
   });
   if (!uploaded.ok) throw new LinkedInApiError(uploaded.status, "LinkedIn image upload failed (" + uploaded.status + "): " + await responseError(uploaded));
