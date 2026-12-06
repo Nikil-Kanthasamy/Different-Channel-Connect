@@ -1,6 +1,6 @@
 import express, { Router } from "express";
 import { Prisma, PrismaClient, Provider } from "@prisma/client";
-import { normalizeInstagramWebhook, verifyInstagramWebhookSignature } from "./instagram-cloud.js";
+import { normalizeInstagramReactionWebhook, normalizeInstagramWebhook, verifyInstagramWebhookSignature } from "./instagram-cloud.js";
 import { verifyMetaWebhookChallenge } from "./whatsapp-cloud.js";
 import { downloadInstagramAttachment, removeInstagramAttachment } from "./instagram-media.js";
 
@@ -30,7 +30,9 @@ export function createInstagramWebhookRouter(prisma: PrismaClient): Router {
     try { payload = JSON.parse(rawBody.toString("utf8")); }
     catch { response.status(400).json({ error: "Invalid webhook JSON" }); return; }
     const messages = normalizeInstagramWebhook(payload);
+    const reactions = normalizeInstagramReactionWebhook(payload);
     let processed = 0;
+    let reactionsProcessed = 0;
     let duplicates = 0;
 
     for (const message of messages) {
@@ -130,7 +132,84 @@ export function createInstagramWebhookRouter(prisma: PrismaClient): Router {
         return;
       }
     }
-    response.status(200).json({ received: true, processed, duplicates });
+
+    for (const reaction of reactions) {
+      const account = await prisma.channelAccount.findFirst({
+        where: { provider: Provider.INSTAGRAM, externalAccountId: reaction.instagramUserId, status: "CONNECTED" },
+        select: { id: true },
+      });
+      if (!account) {
+        response.status(503).json({ error: "Instagram account is not connected yet" });
+        return;
+      }
+      const externalEventId = [
+        "reaction", reaction.targetMessageId, reaction.senderId, reaction.action, String(reaction.timestamp.getTime()),
+      ].join(":");
+      try {
+        const inserted = await prisma.$transaction(async (tx) => {
+          const receipt = await tx.providerEvent.createMany({
+            data: [{
+              provider: Provider.INSTAGRAM,
+              externalEventId,
+              channelAccountId: account.id,
+              eventType: reaction.action === "react" ? "message.reaction_added" : "message.reaction_removed",
+              payload: {
+                instagramUserId: reaction.instagramUserId,
+                senderId: reaction.senderId,
+                targetMessageId: reaction.targetMessageId,
+                action: reaction.action,
+                ...(reaction.reaction ? { reaction: reaction.reaction } : {}),
+                ...(reaction.emoji ? { emoji: reaction.emoji } : {}),
+                timestamp: reaction.timestamp.toISOString(),
+              } as Prisma.InputJsonValue,
+            }],
+            skipDuplicates: true,
+          });
+          if (receipt.count === 0) return false;
+          const target = await tx.message.findFirst({
+            where: {
+              externalMessageId: reaction.targetMessageId,
+              direction: "OUTBOUND",
+              conversation: { channelAccountId: account.id },
+            },
+            select: { id: true, metadata: true },
+          });
+          if (target) {
+            const metadata = target.metadata && typeof target.metadata === "object" && !Array.isArray(target.metadata)
+              ? target.metadata as Record<string, unknown> : {};
+            const prior = Array.isArray(metadata.instagramReactions) ? metadata.instagramReactions as Array<Record<string, unknown>> : [];
+            const withoutSender = prior.filter((item) => item.senderId !== reaction.senderId);
+            const next = reaction.action === "react"
+              ? [...withoutSender, {
+                  senderId: reaction.senderId,
+                  ...(reaction.reaction ? { reaction: reaction.reaction } : {}),
+                  ...(reaction.emoji ? { emoji: reaction.emoji } : {}),
+                  timestamp: reaction.timestamp.toISOString(),
+                }]
+              : withoutSender;
+            await tx.message.update({
+              where: { id: target.id },
+              data: { metadata: { ...metadata, instagramReactions: next } as Prisma.InputJsonValue },
+            });
+          }
+          await tx.providerEvent.update({
+            where: { provider_externalEventId: { provider: Provider.INSTAGRAM, externalEventId } },
+            data: { processedAt: new Date(), processingError: null },
+          });
+          return true;
+        });
+        if (inserted) reactionsProcessed += 1;
+        else duplicates += 1;
+      } catch (error) {
+        await prisma.providerEvent.updateMany({
+          where: { provider: Provider.INSTAGRAM, externalEventId, processedAt: null },
+          data: { processingError: error instanceof Error ? error.message.slice(0, 500) : "Instagram reaction processing failed" },
+        }).catch(() => undefined);
+        response.status(503).json({ error: "Instagram reaction processing failed; retry later" });
+        return;
+      }
+    }
+    response.status(200).json({ received: true, processed, reactionsProcessed, duplicates });
   });
   return router;
 }
