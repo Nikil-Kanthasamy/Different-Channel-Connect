@@ -2,8 +2,8 @@ import { Router, type RequestHandler } from "express";
 import { Prisma, PrismaClient, Provider } from "@prisma/client";
 import { z } from "zod";
 import { evaluateAccountCapacity } from "./capacity.js";
-import { getInstagramProfile } from "./instagram-cloud.js";
-import { decodeEncryptionKey, encryptSecret } from "../security/token-crypto.js";
+import { getInstagramProfile, refreshInstagramLongLivedToken } from "./instagram-cloud.js";
+import { decodeEncryptionKey, decryptSecret, encryptSecret } from "../security/token-crypto.js";
 
 function sealAccessToken(token: string): Uint8Array<ArrayBuffer> {
   const encrypted = encryptSecret(token, decodeEncryptionKey(), process.env.TOKEN_ENCRYPTION_KEY_ID || "local-v1");
@@ -18,12 +18,71 @@ const connectSchema = z.object({
   displayName: z.string().trim().min(1).max(200).optional(),
 });
 
+function openAccessToken(cipher: Uint8Array | null): string {
+  if (!cipher) throw new Error("Instagram access token is not configured for this account");
+  const encrypted = JSON.parse(Buffer.from(cipher).toString("utf8"));
+  return decryptSecret(encrypted, decodeEncryptionKey());
+}
+
 export function createInstagramRouter(
   prisma: PrismaClient,
   requireAuth: RequestHandler,
   fetcher: typeof fetch = fetch,
 ): Router {
   const router = Router();
+  router.post("/agents/:agentId/providers/instagram/:accountId/refresh", requireAuth, async (request, response) => {
+    const auth = request.auth;
+    if (!auth) { response.status(401).json({ error: "Authentication required" }); return; }
+    const account = await prisma.channelAccount.findFirst({
+      where: {
+        id: String(request.params.accountId),
+        agentId: String(request.params.agentId),
+        tenantId: auth.tenantId,
+        provider: Provider.INSTAGRAM,
+        status: "CONNECTED",
+      },
+      select: { id: true, agentId: true, tenantId: true },
+    });
+    if (!account) { response.status(404).json({ error: "Connected Instagram account not found" }); return; }
+    const credential = await prisma.encryptedCredential.findUnique({
+      where: { channelAccountId: account.id },
+      select: { accessTokenCipher: true },
+    });
+    let refreshed;
+    try {
+      refreshed = await refreshInstagramLongLivedToken(openAccessToken(credential?.accessTokenCipher ?? null), fetcher);
+    } catch (error) {
+      response.status(400).json({ error: error instanceof Error ? error.message : "Instagram token refresh failed" });
+      return;
+    }
+    const expiresAt = new Date(Date.now() + refreshed.expiresIn * 1000);
+    try {
+      await prisma.$transaction(async (tx) => {
+        await tx.encryptedCredential.update({
+          where: { channelAccountId: account.id },
+          data: {
+            accessTokenCipher: sealAccessToken(refreshed.accessToken),
+            encryptionKeyId: process.env.TOKEN_ENCRYPTION_KEY_ID || "local-v1",
+            expiresAt,
+          },
+        });
+        await tx.auditLog.create({
+          data: {
+            tenantId: auth.tenantId,
+            agentId: account.agentId,
+            action: "channel_account.token_refreshed",
+            resourceType: "channel_account",
+            resourceId: account.id,
+            metadata: { provider: "instagram", expiresAt: expiresAt.toISOString() } as Prisma.InputJsonValue,
+          },
+        });
+      });
+      response.status(200).json({ accountId: account.id, expiresAt });
+    } catch {
+      response.status(503).json({ error: "Could not persist refreshed Instagram credentials" });
+    }
+  });
+
   router.post("/agents/:agentId/providers/instagram/connect", requireAuth, async (request, response) => {
     const auth = request.auth;
     if (!auth) { response.status(401).json({ error: "Authentication required" }); return; }
