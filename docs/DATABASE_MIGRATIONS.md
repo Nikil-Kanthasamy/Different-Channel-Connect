@@ -12,7 +12,7 @@ npm install
 npm run db:migrate:initial
 ```
 
-This invokes Prisma's schema diff from an empty PostgreSQL database and writes `prisma/migrations/0001_initial/migration.sql` plus the PostgreSQL migration lock file. Review the generated SQL carefully and commit both files. CI also generates this migration from the current schema, applies it to a fresh PostgreSQL 16 service database, and verifies the migration status. This catches SQL generation and clean-install failures, but it does not replace a manual SQL review or upgrade rehearsal against a restored copy of an existing database.
+This invokes Prisma's schema diff from an empty PostgreSQL database and writes `prisma/migrations/0001_initial/migration.sql` plus the PostgreSQL migration lock file. Review the generated SQL carefully and commit both files. CI also generates this migration from the current schema, uploads the SQL and migration lock file as a 14-day `initial-prisma-migration` workflow artifact for review, applies it to a fresh PostgreSQL 16 service database, and verifies the migration status. Download the artifact from the successful GitHub Actions run and review the SQL before committing it. This catches SQL generation and clean-install failures, but it does not replace a manual SQL review or upgrade rehearsal against a restored copy of an existing database.
 
 **Do not run this initial migration against a database that already contains application data.** The generated SQL creates the full schema and is intended for a new empty database.
 
