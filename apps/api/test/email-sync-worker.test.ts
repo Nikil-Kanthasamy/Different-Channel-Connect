@@ -189,6 +189,6 @@ describe("native IMAP UIDVALIDITY reset", () => {
       }),
       /IMAP status unavailable/,
     );
-    assert.equal(writes, 1);
+    assert.equal(writes, 0);
   });
 });
