@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { extractNativeAttachment, formatForwardedText, parseImapCursor, parseNativeEmailSource, parseNativeImapUidCheckpoint, selectImapUidPage, serializeNativeImapUidCheckpoint } from "../src/email/native-imap-smtp-adapter.js";
+import { extractNativeAttachment, findMissingImapMessageIds, formatForwardedText, parseImapCursor, parseNativeEmailSource, parseNativeImapUidCheckpoint, selectImapUidPage, serializeNativeImapUidCheckpoint } from "../src/email/native-imap-smtp-adapter.js";
 
 describe("native IMAP MIME parsing", () => {
   it("extracts message headers, text and base64 attachment metadata", async () => {
@@ -113,5 +113,43 @@ describe("native IMAP UIDVALIDITY checkpoints", () => {
     for (const value of ["-1", "4294967296", "{bad", JSON.stringify({ uid: "x", uidValidity: "1" }), JSON.stringify({ uid: "4294967296", uidValidity: "1" })]) {
       assert.throws(() => parseNativeImapUidCheckpoint(value), /Invalid IMAP UID checkpoint/);
     }
+  });
+});
+
+
+describe("native IMAP expunge reconciliation", () => {
+  it("returns only indexed UIDs absent from the live mailbox inventory", () => {
+    assert.deepEqual(
+      findMissingImapMessageIds(
+        "INBOX",
+        ["INBOX::1", "INBOX::2", "INBOX::3", "Sent::2", "INBOX::invalid", "INBOX::4294967296"],
+        [1, 3, 4],
+      ),
+      ["INBOX::2"],
+    );
+  });
+
+  it("does not treat malformed inventory values as live UIDs", () => {
+    assert.deepEqual(
+      findMissingImapMessageIds("Archive", ["Archive::7", "Archive::8"], [7, 0, -1, 8.5, Number.NaN, 0x1_0000_0000]),
+      [],
+    );
+  });
+
+  it("does not match another folder or accept non-canonical UID suffixes", () => {
+    assert.deepEqual(
+      findMissingImapMessageIds("INBOX", [
+        "INBOX-old::9",
+        "INBOX::01",
+        "INBOX::0",
+        "INBOX::-1",
+        "INBOX::9-extra",
+      ], []),
+      [],
+    );
+  });
+
+  it("returns an empty list when no indexed messages belong to the audited folder", () => {
+    assert.deepEqual(findMissingImapMessageIds("INBOX", ["Sent::1", "Archive::2"], [1, 2]), []);
   });
 });
