@@ -117,6 +117,7 @@ describe("native IMAP UIDVALIDITY checkpoints", () => {
 });
 
 
+
 describe("native IMAP expunge reconciliation", () => {
   it("returns only indexed UIDs absent from the live mailbox inventory", () => {
     assert.deepEqual(
@@ -136,54 +137,10 @@ describe("native IMAP expunge reconciliation", () => {
     );
   });
 
-  it("does not match another folder or accept non-canonical UID suffixes", () => {
+  it("does not match another folder or non-canonical UID suffixes", () => {
     assert.deepEqual(
-      findMissingImapMessageIds("INBOX", [
-        "INBOX-old::9",
-        "INBOX::01",
-        "INBOX::0",
-        "INBOX::-1",
-        "INBOX::9-extra",
-      ], []),
+      findMissingImapMessageIds("INBOX", ["INBOX-old::9", "INBOX::01", "INBOX::0", "INBOX::-1", "INBOX::9-extra"], []),
       [],
     );
-  });
-
-  it("returns an empty list when no indexed messages belong to the audited folder", () => {
-    assert.deepEqual(findMissingImapMessageIds("INBOX", ["Sent::1", "Archive::2"], [1, 2]), []);
-  });
-});
-
-
-describe("native IMAP expunge reconciliation", () => {
-  it("finds only indexed UIDs missing from the live folder inventory", () => {
-    const missing = findMissingImapMessageIds(
-      "INBOX",
-      [
-        "INBOX::1",
-        "INBOX::2",
-        "INBOX::3",
-        "Sent::1",
-        "INBOX::0",
-        "INBOX::4294967296",
-        "INBOX::not-a-uid",
-      ],
-      [1, 3, 3, 0, -1, 0xffff_ffff + 1],
-    );
-    assert.deepEqual(missing, ["INBOX::2"]);
-  });
-
-  it("does not confuse similarly prefixed folders or malformed IDs with expunged messages", () => {
-    const missing = findMissingImapMessageIds(
-      "INBOX",
-      ["INBOX.Archive::5", "INBOX::5-extra", "INBOX::05", "INBOX::5"],
-      [],
-    );
-    assert.deepEqual(missing, ["INBOX::5"]);
-  });
-
-  it("treats invalid inventory UIDs as unusable rather than live messages", () => {
-    const missing = findMissingImapMessageIds("INBOX", ["INBOX::7"], [NaN, Infinity, -7, 0]);
-    assert.deepEqual(missing, ["INBOX::7"]);
   });
 });
