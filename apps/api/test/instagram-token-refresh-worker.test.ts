@@ -28,6 +28,7 @@ describe("Instagram automatic token refresh worker", () => {
       encryptedCredential: {
         findMany: async (args: { where: Record<string, unknown> }) => {
           assert.deepEqual(args.where, {
+            channelAccountId: { in: ["account-1"] },
             expiresAt: { gt: now, lte: new Date(now.getTime() + 14 * 24 * 60 * 60 * 1000) },
           });
           return [{ channelAccountId: "account-1", accessTokenCipher: cipher }];
@@ -39,7 +40,10 @@ describe("Instagram automatic token refresh worker", () => {
           return { count: 1 };
         },
       },
-      channelAccount: { findMany: async () => [{ id: "account-1", tenantId: "tenant-1", agentId: "agent-1" }] },
+      channelAccount: { findMany: async (args: { where: Record<string, unknown> }) => {
+        assert.deepEqual(args.where, { provider: "INSTAGRAM", status: "CONNECTED" });
+        return [{ id: "account-1", tenantId: "tenant-1", agentId: "agent-1" }];
+      } },
       auditLog: { create: async (args: { data: Record<string, unknown> }) => { audit = args.data; return {}; } },
     } as unknown as PrismaClient;
     const result = await refreshDueInstagramTokens(prisma, {
