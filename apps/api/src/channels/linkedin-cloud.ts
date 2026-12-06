@@ -41,7 +41,7 @@ export function buildLinkedInAuthorizationUrl(input: {
     client_id: config.clientId,
     redirect_uri: config.redirectUri,
     state: input.state,
-    scope: "openid profile email w_member_social",
+    scope: "openid profile email w_member_social w_organization_social",
   });
   return "https://www.linkedin.com/oauth/v2/authorization?" + params;
 }
