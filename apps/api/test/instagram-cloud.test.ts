@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { describe, it } from "node:test";
 import {
-  getInstagramProfile, normalizeInstagramWebhook, refreshInstagramLongLivedToken, sendInstagramReaction, sendInstagramText, verifyInstagramWebhookSignature,
+  getInstagramProfile, normalizeInstagramReactionWebhook, normalizeInstagramWebhook, refreshInstagramLongLivedToken, sendInstagramReaction, sendInstagramText, verifyInstagramWebhookSignature,
 } from "../src/channels/instagram-cloud.js";
 
 describe("Instagram Login messaging", () => {
@@ -168,6 +168,27 @@ describe("Instagram Login messaging", () => {
       messageId: "mid.inbound", action: "react", emoji: "not-an-emoji", graphApiVersion: "v23.0",
     }, fetcher), /valid emoji/);
     assert.equal(calls, 0);
+  });
+
+
+  it("normalizes inbound Instagram react and unreact webhook events separately from messages", () => {
+    const reactions = normalizeInstagramReactionWebhook({
+      object: "instagram",
+      entry: [{ id: "17841400000000001", messaging: [
+        { sender: { id: "1234567890123" }, timestamp: 1_700_000_000_000, reaction: { mid: "mid.outbound", action: "react", reaction: "love", emoji: "❤️" } },
+        { sender: { id: "1234567890123" }, timestamp: 1_700_000_000_100, reaction: { mid: "mid.outbound", action: "unreact" } },
+        { sender: { id: "1234567890123" }, timestamp: 1_700_000_000_200, reaction: { mid: "mid.invalid", action: "unknown" } },
+      ] }],
+    });
+    assert.equal(reactions.length, 2);
+    assert.deepEqual(reactions.map((item) => ({
+      instagramUserId: item.instagramUserId, senderId: item.senderId, targetMessageId: item.targetMessageId,
+      action: item.action, reaction: item.reaction, emoji: item.emoji,
+    })), [
+      { instagramUserId: "17841400000000001", senderId: "1234567890123", targetMessageId: "mid.outbound", action: "react", reaction: "love", emoji: "❤️" },
+      { instagramUserId: "17841400000000001", senderId: "1234567890123", targetMessageId: "mid.outbound", action: "unreact", reaction: undefined, emoji: undefined },
+    ]);
+    assert.ok(reactions.every((item) => item.timestamp instanceof Date));
   });
 
 describe("Instagram long-lived token refresh", () => {
