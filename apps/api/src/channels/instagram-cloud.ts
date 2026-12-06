@@ -83,9 +83,9 @@ export async function sendInstagramReaction(
   fetcher: typeof fetch = fetch,
 ): Promise<{ acceptedAt: Date }> {
   if (!input.instagramUserId.trim() || !input.accessToken.trim()) throw new Error("Instagram account ID and access token are required");
-  if (!/^\\d{5,32}$/.test(input.recipientId)) throw new Error("Instagram recipient ID is invalid");
+  if (!/^\d{5,32}$/.test(input.recipientId)) throw new Error("Instagram recipient ID is invalid");
   if (!input.messageId.trim() || input.messageId.length > 512) throw new Error("Instagram message ID is invalid");
-  if (input.action === "react" && (!input.emoji || input.emoji.length > 16 || !/\\p{Extended_Pictographic}/u.test(input.emoji))) {
+  if (input.action === "react" && (!input.emoji || input.emoji.length > 16 || !/\p{Extended_Pictographic}/u.test(input.emoji))) {
     throw new Error("A valid emoji is required to react to an Instagram message");
   }
   const version = graphVersion(input.graphApiVersion);
