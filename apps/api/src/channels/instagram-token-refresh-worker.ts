@@ -42,7 +42,6 @@ export async function refreshDueInstagramTokens(
       channelAccount: { select: { id: true, tenantId: true, agentId: true, status: true } },
     },
     orderBy: { expiresAt: "asc" },
-    take: 100,
   });
   let refreshed = 0;
   let failed = 0;
