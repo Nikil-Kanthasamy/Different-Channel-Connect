@@ -113,7 +113,7 @@ describe("Instagram message reaction route", () => {
       message: {
         findFirst: async (args: { where: Record<string, unknown> }) => {
           messageWhere = args.where;
-          return { externalMessageId: "igmid.customer-message", senderExternalId: "1234567890123" };
+          return { id: "message-a", externalMessageId: "igmid.customer-message", senderExternalId: "1234567890123" };
         },
       },
       encryptedCredential: {
@@ -152,9 +152,9 @@ describe("Instagram message reaction route", () => {
       assert.deepEqual(accountWhere, {
         id: "account-a", agentId: "agent-a", tenantId: "tenant-a", provider: "INSTAGRAM", status: "CONNECTED",
       });
-      assert.deepEqual(conversationWhere, { id: "conversation-a", channelAccountId: "account-a" });
+      assert.deepEqual(conversationWhere, { externalThreadId: "conversation-a", channelAccountId: "account-a" });
       assert.deepEqual(messageWhere, {
-        id: "message-a", conversationId: "conversation-a", direction: "INBOUND", senderExternalId: { not: null },
+        externalMessageId: "message-a", conversationId: "conversation-a", direction: "INBOUND", senderExternalId: { not: null },
       });
       assert.equal(audit?.action, "instagram.message.reacted");
       assert.equal(audit?.resourceId, "message-a");
