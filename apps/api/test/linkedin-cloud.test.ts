@@ -1,8 +1,24 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { createLinkedInMemberPost, createLinkedInOrganizationPost, getLinkedInProfile, LinkedInApiError, refreshLinkedInToken, uploadLinkedInOrganizationImage } from "../src/channels/linkedin-cloud.js";
+import { buildLinkedInAuthorizationUrl, createLinkedInMemberPost, createLinkedInOrganizationPost, getLinkedInProfile, LinkedInApiError, refreshLinkedInToken, uploadLinkedInOrganizationImage } from "../src/channels/linkedin-cloud.js";
 
 describe("LinkedIn native member posting", () => {
+
+  it("requests organization publishing scope in the native OAuth consent URL", () => {
+    const url = new URL(buildLinkedInAuthorizationUrl({
+      state: "signed-state",
+      env: {
+        LINKEDIN_CLIENT_ID: "client-id",
+        LINKEDIN_CLIENT_SECRET: "client-secret",
+        LINKEDIN_REDIRECT_URI: "https://app.example.test/oauth/linkedin/callback",
+      } as NodeJS.ProcessEnv,
+    }));
+    assert.equal(url.origin, "https://www.linkedin.com");
+    assert.equal(url.searchParams.get("scope"), "openid profile email w_member_social w_organization_social");
+    assert.equal(url.searchParams.get("state"), "signed-state");
+  });
+
+
   it("verifies a member profile through OpenID Connect", async () => {
     const profile = await getLinkedInProfile("member-token", async (url, init) => {
       assert.equal(String(url), "https://api.linkedin.com/v2/userinfo");
