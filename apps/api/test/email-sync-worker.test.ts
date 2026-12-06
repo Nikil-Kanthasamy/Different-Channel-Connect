@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { buildSyncedAttachmentId, isGmailHistoryMessageNotFound, isOutlookDeltaCursorExpired, parseEmailSyncProgress } from "../src/email/sync-worker.js";
+import { buildSyncedAttachmentId, isGmailHistoryMessageNotFound, isOutlookDeltaCursorExpired, parseEmailSyncProgress, reconcileImapFolderExpunges } from "../src/email/sync-worker.js";
 
 describe("email sync attachment identifiers", () => {
   it("keeps duplicate filenames distinct and provider IDs stable", () => {
@@ -59,5 +59,72 @@ describe("email sync checkpoint parsing", () => {
       },
     };
     assert.deepEqual(parseEmailSyncProgress(JSON.stringify(value)), value);
+  });
+});
+
+
+describe("native IMAP worker expunge reconciliation", () => {
+  it("deletes only missing messages in the owning account and cleans up empty folder threads", async () => {
+    const calls: Array<{ model: string; args: unknown }> = [];
+    const prisma = {
+      message: {
+        deleteMany: async (args: unknown) => {
+          calls.push({ model: "message", args });
+          return { count: 1 };
+        },
+      },
+      conversation: {
+        deleteMany: async (args: unknown) => {
+          calls.push({ model: "conversation", args });
+          return { count: 1 };
+        },
+      },
+    };
+    const missing = await reconcileImapFolderExpunges(
+      prisma as never,
+      "account-A",
+      "INBOX",
+      ["INBOX::1", "INBOX::2", "INBOX::3", "Sent::2"],
+      [1, 3, 4],
+    );
+    assert.deepEqual(missing, ["INBOX::2"]);
+    assert.deepEqual(calls, [
+      {
+        model: "message",
+        args: {
+          where: {
+            externalMessageId: { in: ["INBOX::2"] },
+            conversation: { channelAccountId: "account-A" },
+          },
+        },
+      },
+      {
+        model: "conversation",
+        args: {
+          where: {
+            channelAccountId: "account-A",
+            externalThreadId: { startsWith: "INBOX::" },
+            messages: { none: {} },
+          },
+        },
+      },
+    ]);
+  });
+
+  it("does not issue destructive database writes when the inventory has no missing UIDs", async () => {
+    let writes = 0;
+    const prisma = {
+      message: { deleteMany: async () => { writes += 1; return { count: 0 }; } },
+      conversation: { deleteMany: async () => { writes += 1; return { count: 0 }; } },
+    };
+    const missing = await reconcileImapFolderExpunges(
+      prisma as never,
+      "account-A",
+      "INBOX",
+      ["INBOX::1", "INBOX::2"],
+      [1, 2],
+    );
+    assert.deepEqual(missing, []);
+    assert.equal(writes, 0);
   });
 });
