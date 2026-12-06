@@ -26,7 +26,7 @@ import { createTelegramWebhookRouter, startTelegramWebhookRecoveryWorker } from 
 import { createTelegramMediaRouter } from "./channels/telegram-media.js";
 import { createWhatsAppWebhookRouter } from "./channels/whatsapp-webhook-routes.js";
 import { createWhatsAppMediaRouter } from "./channels/whatsapp-media.js";
-import { createInstagramMediaRouter } from "./channels/instagram-media.js";
+import { createInstagramMediaRouter, startInstagramMediaRetentionWorker } from "./channels/instagram-media.js";
 import { createWhatsAppUploadRouter } from "./channels/whatsapp-upload-routes.js";
 import { startWhatsAppWebhookRecoveryWorker } from "./channels/whatsapp-webhook-recovery.js";
 import { createLegacyMessagingAdapterRegistry } from "./channels/messaging-registry.js";
@@ -315,6 +315,7 @@ const stopWhatsAppWebhookRecovery = startWhatsAppWebhookRecoveryWorker(prisma, r
 const stopTelegramWebhookRecovery = startTelegramWebhookRecoveryWorker(prisma, recoveryWorkerOptions);
 const stopEmailSync = startEmailSyncWorker(prisma, recoveryWorkerOptions);
 const stopInstagramTokenRefresh = startInstagramTokenRefreshWorker(prisma, recoveryWorkerOptions);
+const stopInstagramMediaRetention = startInstagramMediaRetentionWorker(prisma, recoveryWorkerOptions);
 
 let shutdownPromise: Promise<void> | undefined;
 function shutdown(): Promise<void> {
@@ -327,6 +328,7 @@ function shutdown(): Promise<void> {
         stopTelegramWebhookRecovery(),
         stopEmailSync(),
         stopInstagramTokenRefresh(),
+        stopInstagramMediaRetention(),
       ]);
       await serverClosed;
       await prisma.$disconnect();
