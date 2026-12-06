@@ -95,6 +95,65 @@ describe("cross-account email inbox isolation", () => {
     }
   });
 
+  it("paginates across accounts with a stable timestamp-and-id cursor", async () => {
+    const accounts = [
+      { id: "mailbox-a", provider: "GMAIL", emailAddress: "a@example.test", displayName: "A" },
+      { id: "mailbox-b", provider: "OUTLOOK", emailAddress: "b@example.test", displayName: "B" },
+    ];
+    const timestamp = new Date("2026-01-02T03:04:05.000Z");
+    const rows = [
+      { id: "thread-c", channelAccountId: "mailbox-b", externalThreadId: "ext-c", subject: "C", participantSummary: [], lastMessageAt: timestamp, unreadCount: 0 },
+      { id: "thread-b", channelAccountId: "mailbox-a", externalThreadId: "ext-b", subject: "B", participantSummary: [], lastMessageAt: timestamp, unreadCount: 1 },
+      { id: "thread-a", channelAccountId: "mailbox-a", externalThreadId: "ext-a", subject: "A", participantSummary: [], lastMessageAt: null, unreadCount: 2 },
+    ];
+    const conversationQueries: Array<Record<string, unknown>> = [];
+    const prisma = {
+      channelAccount: { findMany: async () => accounts },
+      conversation: {
+        findMany: async (args: Record<string, unknown>) => {
+          conversationQueries.push(args);
+          const take = Number(args.take);
+          const cursorWhere = args.where as Record<string, unknown>;
+          const hasCursor = "OR" in cursorWhere;
+          return (hasCursor ? rows.slice(2) : rows).slice(0, take);
+        },
+      },
+    } as unknown as PrismaClient;
+    const app = express();
+    const auth: RequestHandler = (request, _response, next) => {
+      Object.assign(request, { auth: authContext });
+      next();
+    };
+    app.use(createEmailInboxRouter(prisma, auth));
+    const server = app.listen(0);
+    await once(server, "listening");
+    try {
+      const address = server.address();
+      assert.ok(address && typeof address === "object");
+      const base = "http://127.0.0.1:" + address.port + "/agents/agent-owned/inbox/threads";
+      const first = await fetch(base + "?limit=2");
+      assert.equal(first.status, 200);
+      const firstPage = await first.json() as { items: Array<{ accountId: string; accountAddress: string }>; nextCursor?: string };
+      assert.deepEqual(firstPage.items.map((item) => item.accountId), ["mailbox-b", "mailbox-a"]);
+      assert.equal(firstPage.items[0]?.accountAddress, "b@example.test");
+      assert.ok(firstPage.nextCursor);
+      const decoded = JSON.parse(Buffer.from(firstPage.nextCursor!, "base64url").toString("utf8")) as { id: string; lastMessageAt: string | null };
+      assert.deepEqual(decoded, { id: "thread-b", lastMessageAt: timestamp.toISOString() });
+
+      const second = await fetch(base + "?limit=2&cursor=" + encodeURIComponent(firstPage.nextCursor!));
+      assert.equal(second.status, 200);
+      const secondPage = await second.json() as { items: Array<{ externalThreadId: string }>; nextCursor?: string };
+      assert.deepEqual(secondPage.items.map((item) => item.externalThreadId), ["ext-a"]);
+      assert.equal(secondPage.nextCursor, undefined);
+      assert.deepEqual((conversationQueries[0]?.where as Record<string, unknown>).channelAccountId, { in: ["mailbox-a", "mailbox-b"] });
+      const continuation = conversationQueries[1]?.where as Record<string, unknown>;
+      assert.ok(Array.isArray(continuation.OR));
+      assert.equal(conversationQueries[0]?.take, 3);
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    }
+  });
+
   it("rejects malformed opaque pagination cursors", async () => {
     const prisma = { channelAccount: { findMany: async () => { throw new Error("should not query"); } } } as unknown as PrismaClient;
     const app = express();
