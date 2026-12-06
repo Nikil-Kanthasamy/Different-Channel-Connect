@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { describe, it } from "node:test";
 import {
-  getInstagramProfile, normalizeInstagramWebhook, refreshInstagramLongLivedToken, sendInstagramText, verifyInstagramWebhookSignature,
+  getInstagramProfile, normalizeInstagramWebhook, refreshInstagramLongLivedToken, sendInstagramReaction, sendInstagramText, verifyInstagramWebhookSignature,
 } from "../src/channels/instagram-cloud.js";
 
 describe("Instagram Login messaging", () => {
@@ -125,6 +125,50 @@ describe("Instagram Login messaging", () => {
   });
 });
 
+
+
+  it("sends an Instagram message reaction with the native Instagram Login API", async () => {
+    const result = await sendInstagramReaction({
+      instagramUserId: "17841400000000001", accessToken: "token", recipientId: "1234567890123",
+      messageId: "mid.inbound", action: "react", emoji: "❤️", graphApiVersion: "v23.0",
+    }, async (url, init) => {
+      assert.equal(String(url), "https://graph.instagram.com/v23.0/17841400000000001/messages");
+      assert.equal(new Headers(init?.headers).get("Authorization"), "Bearer token");
+      assert.deepEqual(JSON.parse(String(init?.body)), {
+        recipient: { id: "1234567890123" }, sender_action: "react",
+        payload: { message_id: "mid.inbound", reaction: "❤️" },
+      });
+      return new Response(JSON.stringify({ recipient_id: "1234567890123" }));
+    });
+    assert.ok(result.acceptedAt instanceof Date);
+  });
+
+  it("removes an Instagram message reaction without an emoji", async () => {
+    await sendInstagramReaction({
+      instagramUserId: "17841400000000001", accessToken: "token", recipientId: "1234567890123",
+      messageId: "mid.inbound", action: "unreact", graphApiVersion: "v23.0",
+    }, async (_url, init) => {
+      assert.deepEqual(JSON.parse(String(init?.body)), {
+        recipient: { id: "1234567890123" }, sender_action: "unreact",
+        payload: { message_id: "mid.inbound" },
+      });
+      return new Response(JSON.stringify({ recipient_id: "1234567890123" }));
+    });
+  });
+
+  it("rejects invalid Instagram reaction inputs without making a provider request", async () => {
+    let calls = 0;
+    const fetcher = async () => { calls += 1; return new Response("{}"); };
+    await assert.rejects(() => sendInstagramReaction({
+      instagramUserId: "17841400000000001", accessToken: "token", recipientId: "bad",
+      messageId: "mid.inbound", action: "react", emoji: "❤️", graphApiVersion: "v23.0",
+    }, fetcher), /recipient ID is invalid/);
+    await assert.rejects(() => sendInstagramReaction({
+      instagramUserId: "17841400000000001", accessToken: "token", recipientId: "123456",
+      messageId: "mid.inbound", action: "react", emoji: "not-an-emoji", graphApiVersion: "v23.0",
+    }, fetcher), /valid emoji/);
+    assert.equal(calls, 0);
+  });
 
 describe("Instagram long-lived token refresh", () => {
   it("refreshes through the unversioned Instagram Login endpoint and returns the provider expiry", async () => {
