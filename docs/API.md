@@ -42,9 +42,13 @@ The callback exchanges the code with PKCE, retrieves the mailbox identity, enfor
 
 - `POST /agents/:agentId/providers/linkedin/connect` — begin native LinkedIn member OAuth and return the authorization URL.
 - `GET /oauth/linkedin/callback` — validate one-time signed state, exchange the authorization code, verify the member through OpenID Connect, and store encrypted credentials.
-- `POST /agents/:agentId/channels/:accountId/linkedin/posts` — publish a text-only post to the connected member profile. Expiring access tokens are refreshed under an account lock when LinkedIn has granted a refresh token; rotated refresh tokens are encrypted and persisted. Without an eligible refresh token, an expired account is marked reconnect-required. The account lookup is scoped to the authenticated tenant and agent.
+- `POST /agents/:agentId/channels/:accountId/linkedin/posts` — publish a text-only post to the connected member profile. Expiring access tokens are refreshed under an account lock when LinkedIn has granted a refresh token; rotated refresh tokens are encrypted and persisted.
+- `POST /agents/:agentId/channels/:accountId/linkedin/organizations/:organizationId/media` — upload a base64 JPEG, PNG, or GIF (maximum 8 MiB) as an organization-owned LinkedIn image. Body: `{ imageBase64, mimeType }`. Returns an `imageUrn`.
+- `POST /agents/:agentId/channels/:accountId/linkedin/organizations/:organizationId/posts` — publish an organization-authored post. Body: `{ text, imageUrn? }`; use the image URN returned by the media endpoint for an image post. Account lookups are scoped to the authenticated tenant and agent. Organization ID is supplied explicitly and LinkedIn validates the member's organization role when uploading/publishing.
 
-Requires LinkedIn app credentials, the exact registered redirect URI, `OAUTH_STATE_SECRET`, `TOKEN_ENCRYPTION_KEY`, and `LINKEDIN_API_VERSION`. This does not provide LinkedIn inbox messaging, organization publishing, or media publishing.
+The native OAuth flow requests `openid profile email w_member_social w_organization_social`. Organization routes require the stored `w_organization_social` scope and return a permission error if it is absent. LinkedIn restricts organization publishing and company-owned image uploads to members with eligible Page roles (such as administrator, content admin, or direct sponsored content poster); the LinkedIn app must also be approved for the relevant Marketing API access. An OAuth consent screen or a connected member account alone does not prove organization authorization. Expired tokens on the new organization routes currently require reconnect before upload/publishing. LinkedIn inbox messaging is not available through this public API integration.
+
+Requires LinkedIn app credentials, the exact registered redirect URI, `OAUTH_STATE_SECRET`, `TOKEN_ENCRYPTION_KEY`, and `LINKEDIN_API_VERSION`.
 
 
 ## Messaging endpoints
