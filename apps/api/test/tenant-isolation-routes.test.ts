@@ -108,8 +108,10 @@ describe("cross-account email inbox isolation", () => {
     try {
       const address = server.address();
       assert.ok(address && typeof address === "object");
-      const response = await fetch("http://127.0.0.1:" + address.port + "/agents/agent-owned/inbox/threads?cursor=not-a-cursor");
-      assert.equal(response.status, 400);
+      for (const cursor of ["not-a-cursor", "a".repeat(1025)]) {
+        const response = await fetch("http://127.0.0.1:" + address.port + "/agents/agent-owned/inbox/threads?cursor=" + encodeURIComponent(cursor));
+        assert.equal(response.status, 400);
+      }
     } finally {
       await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
     }
