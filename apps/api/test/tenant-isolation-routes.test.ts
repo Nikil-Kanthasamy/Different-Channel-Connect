@@ -60,6 +60,62 @@ async function exerciseScopedRoute(
   }
 }
 
+describe("cross-account email inbox isolation", () => {
+  it("limits the aggregated mailbox query to connected email accounts in the authenticated tenant and agent", async () => {
+    let capturedWhere: Record<string, unknown> | undefined;
+    const prisma = {
+      channelAccount: {
+        findMany: async (args: { where: Record<string, unknown> }) => {
+          capturedWhere = args.where;
+          return [];
+        },
+      },
+      conversation: { findMany: async () => [] },
+    } as unknown as PrismaClient;
+    const app = express();
+    const auth: RequestHandler = (request, _response, next) => {
+      Object.assign(request, { auth: authContext });
+      next();
+    };
+    app.use(createEmailInboxRouter(prisma, auth));
+    const server = app.listen(0);
+    await once(server, "listening");
+    try {
+      const address = server.address();
+      assert.ok(address && typeof address === "object");
+      const response = await fetch("http://127.0.0.1:" + address.port + "/agents/agent-owned/inbox/threads");
+      assert.equal(response.status, 200);
+      assert.deepEqual(await response.json(), { items: [] });
+      assert.equal(capturedWhere?.tenantId, authContext.tenantId);
+      assert.equal(capturedWhere?.agentId, "agent-owned");
+      assert.equal(capturedWhere?.status, "CONNECTED");
+      assert.deepEqual(capturedWhere?.provider, { in: ["GMAIL", "OUTLOOK", "IMAP_SMTP"] });
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    }
+  });
+
+  it("rejects malformed opaque pagination cursors", async () => {
+    const prisma = { channelAccount: { findMany: async () => { throw new Error("should not query"); } } } as unknown as PrismaClient;
+    const app = express();
+    const auth: RequestHandler = (request, _response, next) => {
+      Object.assign(request, { auth: authContext });
+      next();
+    };
+    app.use(createEmailInboxRouter(prisma, auth));
+    const server = app.listen(0);
+    await once(server, "listening");
+    try {
+      const address = server.address();
+      assert.ok(address && typeof address === "object");
+      const response = await fetch("http://127.0.0.1:" + address.port + "/agents/agent-owned/inbox/threads?cursor=not-a-cursor");
+      assert.equal(response.status, 400);
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    }
+  });
+});
+
 describe("tenant isolation on connected-account routes", () => {
   it("scopes email inbox account lookups to the authenticated tenant and requested agent", async () => {
     await exerciseScopedRoute(
