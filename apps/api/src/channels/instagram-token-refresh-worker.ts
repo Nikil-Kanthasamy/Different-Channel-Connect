@@ -48,7 +48,8 @@ export async function refreshDueInstagramTokens(
   let failed = 0;
   for (const credential of due) {
     const accountId = credential.channelAccountId;
-    const work = async () => {
+    let didRefresh = false;
+    const work = async (): Promise<void> => {
       // Re-read immediately before refresh so a stale worker cannot overwrite a newer token.
       const current = await prisma.encryptedCredential.findUnique({
         where: { channelAccountId: accountId },
@@ -56,7 +57,6 @@ export async function refreshDueInstagramTokens(
       });
       if (!current?.accessTokenCipher || !current.expiresAt ||
           current.expiresAt <= now || current.expiresAt.getTime() > now.getTime() + REFRESH_WINDOW_MS) return false;
-      const oldCipher = Buffer.from(current.accessTokenCipher).toString("base64");
       const token = openToken(current.accessTokenCipher);
       const result = await refreshInstagramLongLivedToken(token, options.fetcher);
       const expiresAt = new Date((options.now ?? (() => new Date()))().getTime() + result.expiresIn * 1000);
@@ -68,7 +68,7 @@ export async function refreshDueInstagramTokens(
           expiresAt,
         },
       });
-      if (updated.count !== 1) return false;
+      if (updated.count !== 1) return;
       await prisma.auditLog.create({
         data: {
           tenantId: credential.channelAccount.tenantId,
@@ -79,13 +79,14 @@ export async function refreshDueInstagramTokens(
           metadata: { provider: "instagram", source: "automatic", expiresAt: expiresAt.toISOString() } as Prisma.InputJsonValue,
         },
       });
-      void oldCipher;
-      return true;
+      didRefresh = true;
     };
     try {
-      const didRefresh = options.leaseClient
-        ? await runWithRedisLease(options.leaseClient, "instagram-token-refresh:" + accountId, work)
-        : await work();
+      if (options.leaseClient) {
+        await runWithRedisLease(options.leaseClient, "instagram-token-refresh:" + accountId, work);
+      } else {
+        await work();
+      }
       if (didRefresh) refreshed++;
     } catch (error) {
       failed++;
