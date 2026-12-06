@@ -185,6 +185,52 @@ export function normalizeInstagramWebhook(payload: unknown): InstagramInboundMes
   return output;
 }
 
+
+export interface InstagramInboundReaction {
+  instagramUserId: string;
+  senderId: string;
+  targetMessageId: string;
+  action: "react" | "unreact";
+  reaction?: string;
+  emoji?: string;
+  timestamp: Date;
+}
+
+/** Normalizes customer reaction webhooks without treating them as new messages. */
+export function normalizeInstagramReactionWebhook(payload: unknown): InstagramInboundReaction[] {
+  if (typeof payload !== "object" || payload === null) return [];
+  const root = payload as { object?: string; entry?: unknown[] };
+  if (root.object !== "instagram" || !Array.isArray(root.entry)) return [];
+  const output: InstagramInboundReaction[] = [];
+  for (const rawEntry of root.entry) {
+    if (typeof rawEntry !== "object" || rawEntry === null) continue;
+    const entry = rawEntry as { id?: string; messaging?: unknown[] };
+    if (!entry.id || !Array.isArray(entry.messaging)) continue;
+    for (const rawEvent of entry.messaging) {
+      if (typeof rawEvent !== "object" || rawEvent === null) continue;
+      const event = rawEvent as {
+        sender?: { id?: string };
+        timestamp?: number;
+        reaction?: { mid?: string; action?: string; reaction?: string; emoji?: string };
+      };
+      const reaction = event.reaction;
+      if (!event.sender?.id || !reaction?.mid || (reaction.action !== "react" && reaction.action !== "unreact")) continue;
+      const timestamp = new Date(Number(event.timestamp));
+      if (Number.isNaN(timestamp.getTime())) continue;
+      output.push({
+        instagramUserId: entry.id,
+        senderId: event.sender.id,
+        targetMessageId: reaction.mid,
+        action: reaction.action,
+        ...(typeof reaction.reaction === "string" ? { reaction: reaction.reaction } : {}),
+        ...(typeof reaction.emoji === "string" ? { emoji: reaction.emoji.slice(0, 16) } : {}),
+        timestamp,
+      });
+    }
+  }
+  return output;
+}
+
 export function verifyInstagramWebhookSignature(rawBody: Buffer, signature: string | undefined, appSecret: string): boolean {
   if (!signature || !/^sha256=[a-f0-9]{64}$/i.test(signature) || !appSecret) return false;
   const expected = Buffer.from("sha256=" + createHmac("sha256", appSecret).update(rawBody).digest("hex"));
