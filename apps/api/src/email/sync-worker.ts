@@ -6,8 +6,9 @@ import { createEmailAdapterRegistry } from "./registry.js";
 import { resolveEmailAccessToken, resolveNativeImapSmtpCredentials } from "./token-resolver.js";
 import type { EmailProviderAdapter, EmailThread } from "./types.js";
 import { runWithRedisLease, type RedisLeaseClient } from "./distributed-lease.js";
+import { findMissingImapMessageIds } from "./native-imap-smtp-adapter.js";
 
-type FolderProgress = { nextCursor?: string; deltaCursor?: string; uidCursor?: string; uidBaseline?: string; uidNextCursor?: string };
+type FolderProgress = { nextCursor?: string; deltaCursor?: string; uidCursor?: string; uidBaseline?: string; uidNextCursor?: string; uidAuditAt?: string };
 type AccountProgress = { folders: Record<string, FolderProgress>; gmailHistoryId?: string; gmailInitialHistoryId?: string; gmailPageToken?: string; gmailTargetHistoryId?: string };
 
 export function buildSyncedAttachmentId(
@@ -450,6 +451,7 @@ export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWor
     if (account.provider === "IMAP_SMTP" && "syncFolderSinceUid" in adapter && "getFolderUidCheckpoint" in adapter) {
       const imapAdapter = adapter as EmailProviderAdapter & {
         getFolderUidCheckpoint(input: { account: ConnectedAccount; folderId: string }): Promise<string>;
+        getFolderUidInventory(input: { account: ConnectedAccount; folderId: string }): Promise<{ uidValidity: string; uids: number[] }>;
         syncFolderSinceUid(input: { account: ConnectedAccount; folderId: string; afterUid: string; limit: number }): Promise<{
           items: Array<import("../channels/adapter.js").NormalizedMessage>;
           nextCursor?: string;
@@ -519,6 +521,45 @@ export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWor
           } else {
             progress.folders[folder.id] = { uidCursor: baseline };
           }
+        }
+        const currentFolderProgress = progress.folders[folder.id] ?? {};
+        const lastUidAudit = currentFolderProgress.uidAuditAt ? Date.parse(currentFolderProgress.uidAuditAt) : 0;
+        if (!lastUidAudit || Date.now() - lastUidAudit >= 24 * 60 * 60 * 1000) {
+          // IMAP UIDs are monotonic, but expunges can remove older messages below
+          // the incremental checkpoint. A daily inventory pass reconciles those
+          // deletions without resetting the mailbox's incremental sync cursor.
+          const inventory = await imapAdapter.getFolderUidInventory({ account: connected, folderId: folder.id });
+          const indexed = await prisma.message.findMany({
+            where: {
+              externalMessageId: { startsWith: folder.id + "::" },
+              conversation: { channelAccountId: account.id },
+            },
+            select: { externalMessageId: true },
+          });
+          const missingIds = findMissingImapMessageIds(
+            folder.id,
+            indexed.map((message) => message.externalMessageId),
+            inventory.uids,
+          );
+          if (missingIds.length) {
+            await prisma.message.deleteMany({
+              where: {
+                externalMessageId: { in: missingIds },
+                conversation: { channelAccountId: account.id },
+              },
+            });
+            await prisma.conversation.deleteMany({
+              where: {
+                channelAccountId: account.id,
+                externalThreadId: { startsWith: folder.id + "::" },
+                messages: { none: {} },
+              },
+            });
+          }
+          progress.folders[folder.id] = {
+            ...(progress.folders[folder.id] ?? {}),
+            uidAuditAt: new Date().toISOString(),
+          };
         }
         await prisma.syncCursor.upsert({
           where: { channelAccountId: account.id },
