@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { createLinkedInMemberPost, getLinkedInProfile, LinkedInApiError, refreshLinkedInToken } from "../src/channels/linkedin-cloud.js";
+import { createLinkedInMemberPost, createLinkedInOrganizationPost, getLinkedInProfile, LinkedInApiError, refreshLinkedInToken, uploadLinkedInOrganizationImage } from "../src/channels/linkedin-cloud.js";
 
 describe("LinkedIn native member posting", () => {
   it("verifies a member profile through OpenID Connect", async () => {
@@ -82,3 +82,91 @@ describe("LinkedIn native member posting", () => {
     (error: unknown) => error instanceof LinkedInApiError && error.status === 429 && /throttle limit/.test(error.message));
   });
 });
+
+describe("LinkedIn organization publishing and media", () => {
+  it("initializes an organization-owned image upload and transfers image bytes to LinkedIn", async () => {
+    const calls: Array<{ url: string; method: string; headers: Headers }> = [];
+    const result = await uploadLinkedInOrganizationImage({
+      accessToken: "organization-token",
+      organizationId: "123456",
+      image: new Uint8Array([1, 2, 3, 4]),
+      mimeType: "image/png",
+      version: "202612",
+    }, async (url, init) => {
+      const headers = new Headers(init?.headers);
+      calls.push({ url: String(url), method: init?.method ?? "GET", headers });
+      if (calls.length === 1) {
+        assert.deepEqual(JSON.parse(String(init?.body)), {
+          initializeUploadRequest: { owner: "urn:li:organization:123456" },
+        });
+        return new Response(JSON.stringify({
+          value: { uploadUrl: "https://www.linkedin.com/dms-uploads/test-upload", image: "urn:li:image:asset_123" },
+        }));
+      }
+      assert.equal(String(url), "https://www.linkedin.com/dms-uploads/test-upload");
+      assert.equal(init?.method, "PUT");
+      assert.equal(headers.get("Content-Type"), "image/png");
+      assert.equal(await new Response(init?.body).arrayBuffer().then((b) => b.byteLength), 4);
+      return new Response(null, { status: 201 });
+    });
+    assert.deepEqual(result, { imageUrn: "urn:li:image:asset_123" });
+    assert.equal(calls.length, 2);
+    assert.equal(calls[0].headers.get("LinkedIn-Version"), "202612");
+  });
+
+  it("rejects untrusted LinkedIn upload URLs and invalid image data before transfer", async () => {
+    let calls = 0;
+    const fetcher = async () => {
+      calls += 1;
+      return new Response(JSON.stringify({
+        value: { uploadUrl: "https://attacker.example/upload", image: "urn:li:image:asset_123" },
+      }));
+    };
+    await assert.rejects(() => uploadLinkedInOrganizationImage({
+      accessToken: "token", organizationId: "123", image: new Uint8Array([1]), mimeType: "image/png", version: "202612",
+    }, fetcher), /untrusted image upload URL/);
+    await assert.rejects(() => uploadLinkedInOrganizationImage({
+      accessToken: "token", organizationId: "123", image: new Uint8Array([1]), mimeType: "image/svg+xml", version: "202612",
+    }, fetcher), /JPEG, PNG, or GIF/);
+    assert.equal(calls, 1);
+  });
+
+  it("publishes an organization post with its organization URN and optional image asset", async () => {
+    const result = await createLinkedInOrganizationPost({
+      accessToken: "organization-token",
+      organizationId: "123456",
+      text: "Company announcement",
+      imageUrn: "urn:li:image:asset_123",
+      version: "202612",
+    }, async (url, init) => {
+      assert.equal(String(url), "https://api.linkedin.com/rest/posts");
+      const headers = new Headers(init?.headers);
+      assert.equal(headers.get("LinkedIn-Version"), "202612");
+      assert.equal(headers.get("X-Restli-Protocol-Version"), "2.0.0");
+      assert.deepEqual(JSON.parse(String(init?.body)), {
+        author: "urn:li:organization:123456",
+        commentary: "Company announcement",
+        visibility: "PUBLIC",
+        distribution: { feedDistribution: "MAIN_FEED", targetEntities: [], thirdPartyDistributionChannels: [] },
+        content: { media: { title: "Image", id: "urn:li:image:asset_123" } },
+        lifecycleState: "PUBLISHED",
+        isReshareDisabledByAuthor: false,
+      });
+      return new Response(null, { status: 201, headers: { "x-restli-id": "urn:li:share:org123" } });
+    });
+    assert.equal(result.postId, "urn:li:share:org123");
+  });
+
+  it("rejects invalid organization identifiers and image URNs without network calls", async () => {
+    let calls = 0;
+    const fetcher = async () => { calls += 1; return new Response(null, { status: 201, headers: { "x-restli-id": "post" } }); };
+    await assert.rejects(() => createLinkedInOrganizationPost({
+      accessToken: "token", organizationId: "not-an-id", text: "hello", version: "202612",
+    }, fetcher), /organization ID is invalid/);
+    await assert.rejects(() => createLinkedInOrganizationPost({
+      accessToken: "token", organizationId: "123", text: "hello", imageUrn: "urn:li:video:bad", version: "202612",
+    }, fetcher), /image URN is invalid/);
+    assert.equal(calls, 0);
+  });
+});
+
