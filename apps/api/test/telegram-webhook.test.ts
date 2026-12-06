@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { normalizeTelegramUpdate, processTelegramWebhookReceipt } from "../src/channels/telegram-webhook.js";
-import { setTelegramWebhook } from "../src/channels/telegram-bot.js";
+import { answerTelegramCallbackQuery, setTelegramWebhook } from "../src/channels/telegram-bot.js";
 
 describe("Telegram webhook handling", () => {
   it("normalizes a private chat message update", () => {
@@ -185,6 +185,21 @@ describe("Telegram webhook handling", () => {
     assert.equal(body.url, "https://api.example.test/api/v1/webhooks/telegram/123456");
     assert.equal(body.secret_token, "A".repeat(43));
     assert.deepEqual(body.allowed_updates, ["message", "channel_post", "edited_message", "edited_channel_post", "callback_query"]);
+  });
+
+  it("acknowledges Telegram callback queries through the Bot API", async () => {
+    let requestUrl = "";
+    let body: Record<string, unknown> = {};
+    await answerTelegramCallbackQuery({
+      token: "123456:abcdefghijklmnopqrstuvwxyz",
+      callbackQueryId: "callback-query-1",
+    }, async (url, init) => {
+      requestUrl = String(url);
+      body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      return new Response(JSON.stringify({ ok: true, result: true }));
+    });
+    assert.equal(requestUrl, "https://api.telegram.org/bot123456:abcdefghijklmnopqrstuvwxyz/answerCallbackQuery");
+    assert.deepEqual(body, { callback_query_id: "callback-query-1" });
   });
 
   it("requires HTTPS for webhook registration", async () => {
