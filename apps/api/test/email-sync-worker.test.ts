@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { buildSyncedAttachmentId, isGmailHistoryMessageNotFound, isOutlookDeltaCursorExpired, parseEmailSyncProgress, reconcileImapFolderExpunges } from "../src/email/sync-worker.js";
+import { buildSyncedAttachmentId, isGmailHistoryMessageNotFound, isOutlookDeltaCursorExpired, parseEmailSyncProgress, reconcileImapFolderExpunges, resetImapAccountForUidValidityChange } from "../src/email/sync-worker.js";
 
 describe("email sync attachment identifiers", () => {
   it("keeps duplicate filenames distinct and provider IDs stable", () => {
@@ -126,5 +126,69 @@ describe("native IMAP worker expunge reconciliation", () => {
     );
     assert.deepEqual(missing, []);
     assert.equal(writes, 0);
+  });
+});
+
+
+describe("native IMAP UIDVALIDITY reset", () => {
+  it("clears only the owning account snapshot and persists fresh baselines for every folder", async () => {
+    const calls: Array<{ model: string; args: unknown }> = [];
+    const prisma = {
+      conversation: {
+        deleteMany: async (args: unknown) => { calls.push({ model: "conversation", args }); return { count: 3 }; },
+      },
+      syncCursor: {
+        upsert: async (args: unknown) => { calls.push({ model: "syncCursor", args }); return {}; },
+      },
+      channelAccount: {
+        update: async (args: unknown) => { calls.push({ model: "channelAccount", args }); return {}; },
+      },
+    };
+    const requestedFolders: string[] = [];
+    const progress = await resetImapAccountForUidValidityChange(
+      prisma as never,
+      "account-A",
+      ["INBOX", "Sent"],
+      async (folderId) => {
+        requestedFolders.push(folderId);
+        return JSON.stringify({ uidValidity: "new-" + folderId, uid: "42" });
+      },
+    );
+    assert.deepEqual(requestedFolders, ["INBOX", "Sent"]);
+    assert.deepEqual(progress, {
+      folders: {
+        INBOX: { uidBaseline: JSON.stringify({ uidValidity: "new-INBOX", uid: "42" }) },
+        Sent: { uidBaseline: JSON.stringify({ uidValidity: "new-Sent", uid: "42" }) },
+      },
+    });
+    assert.deepEqual(calls, [
+      { model: "conversation", args: { where: { channelAccountId: "account-A" } } },
+      {
+        model: "syncCursor",
+        args: {
+          where: { channelAccountId: "account-A" },
+          create: { channelAccountId: "account-A", cursor: JSON.stringify(progress) },
+          update: { cursor: JSON.stringify(progress) },
+        },
+      },
+      { model: "channelAccount", args: { where: { id: "account-A" }, data: { lastSyncAt: null } } },
+    ]);
+  });
+
+  it("does not persist a partial reset when a fresh folder checkpoint cannot be read", async () => {
+    let writes = 0;
+    const prisma = {
+      conversation: { deleteMany: async () => { writes += 1; return { count: 0 }; } },
+      syncCursor: { upsert: async () => { writes += 1; return {}; } },
+      channelAccount: { update: async () => { writes += 1; return {}; } },
+    };
+    await assert.rejects(
+      resetImapAccountForUidValidityChange(prisma as never, "account-A", ["INBOX", "Sent"], async (folderId) => {
+        if (folderId === "Sent") throw new Error("IMAP status unavailable");
+        return JSON.stringify({ uidValidity: "new", uid: "10" });
+      }),
+      /IMAP status unavailable/,
+    );
+    assert.equal(writes, 1);
   });
 });
