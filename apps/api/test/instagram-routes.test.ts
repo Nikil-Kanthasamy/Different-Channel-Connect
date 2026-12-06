@@ -87,3 +87,82 @@ describe("Instagram long-lived token refresh route", () => {
     }
   });
 });
+
+describe("Instagram message reaction route", () => {
+  it("validates tenant-owned inbound messages and audits the reaction", async () => {
+    process.env.TOKEN_ENCRYPTION_KEY = key.toString("base64");
+    process.env.TOKEN_ENCRYPTION_KEY_ID = "test-key";
+    const cipher = Buffer.from(JSON.stringify(encryptSecret("instagram-access-token", key, "test-key")));
+    let accountWhere: Record<string, unknown> | undefined;
+    let conversationWhere: Record<string, unknown> | undefined;
+    let messageWhere: Record<string, unknown> | undefined;
+    let audit: Record<string, unknown> | undefined;
+    const prisma = {
+      channelAccount: {
+        findFirst: async (args: { where: Record<string, unknown> }) => {
+          accountWhere = args.where;
+          return { id: "account-a", externalAccountId: "17841400000000001", agentId: "agent-a" };
+        },
+      },
+      conversation: {
+        findFirst: async (args: { where: Record<string, unknown> }) => {
+          conversationWhere = args.where;
+          return { id: "conversation-a" };
+        },
+      },
+      message: {
+        findFirst: async (args: { where: Record<string, unknown> }) => {
+          messageWhere = args.where;
+          return { externalMessageId: "igmid.customer-message", senderExternalId: "1234567890123" };
+        },
+      },
+      encryptedCredential: {
+        findUnique: async () => ({ accessTokenCipher: cipher }),
+      },
+      auditLog: {
+        create: async (args: { data: Record<string, unknown> }) => { audit = args.data; return {}; },
+      },
+    } as unknown as PrismaClient;
+    const auth: RequestHandler = (request, _response, next) => {
+      Object.assign(request, { auth: authContext });
+      next();
+    };
+    const app = express();
+    app.use(express.json());
+    app.use(createInstagramRouter(prisma, auth, async (url, init) => {
+      assert.equal(String(url), "https://graph.instagram.com/v23.0/17841400000000001/messages");
+      assert.equal(new Headers(init?.headers).get("Authorization"), "Bearer instagram-access-token");
+      assert.deepEqual(JSON.parse(String(init?.body)), {
+        recipient: { id: "1234567890123" }, sender_action: "react",
+        payload: { message_id: "igmid.customer-message", reaction: "❤️" },
+      });
+      return new Response(JSON.stringify({ recipient_id: "1234567890123" }));
+    }));
+    process.env.INSTAGRAM_GRAPH_API_VERSION = "v23.0";
+    const server: Server = createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const address = server.address();
+      assert.ok(address && typeof address !== "string");
+      const response = await fetch(
+        `http://127.0.0.1:${address.port}/agents/agent-a/providers/instagram/account-a/conversations/conversation-a/messages/message-a/reaction`,
+        { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "react", emoji: "❤️" }) },
+      );
+      assert.equal(response.status, 200);
+      assert.deepEqual(accountWhere, {
+        id: "account-a", agentId: "agent-a", tenantId: "tenant-a", provider: "INSTAGRAM", status: "CONNECTED",
+      });
+      assert.deepEqual(conversationWhere, { id: "conversation-a", channelAccountId: "account-a" });
+      assert.deepEqual(messageWhere, {
+        id: "message-a", conversationId: "conversation-a", direction: "INBOUND", senderExternalId: { not: null },
+      });
+      assert.equal(audit?.action, "instagram.message.reacted");
+      assert.equal(audit?.resourceId, "message-a");
+      assert.equal(audit?.tenantId, "tenant-a");
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+      delete process.env.INSTAGRAM_GRAPH_API_VERSION;
+    }
+  });
+});
+
