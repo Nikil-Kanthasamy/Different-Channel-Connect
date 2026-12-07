@@ -57,8 +57,11 @@ export function createSessionToken(): { token: string; tokenHash: string; expire
 export function sessionAuth(prisma: PrismaClient) {
   return async (request: Request, response: Response, next: NextFunction) => {
     const authorization = request.header("authorization") ?? "";
-    const token = authorization.startsWith("Bearer ") ? authorization.slice(7).trim() : "";
-    if (!token || token.length > 256) {
+    // Session tokens are 32 random bytes encoded as 43 base64url characters.
+    // Treat the HTTP auth scheme case-insensitively, but reject malformed tokens before querying storage.
+    const match = /^Bearer +([A-Za-z0-9_-]{43})$/i.exec(authorization);
+    const token = match?.[1] ?? "";
+    if (!token) {
       response.status(401).json({ error: "Authentication required" });
       return;
     }
