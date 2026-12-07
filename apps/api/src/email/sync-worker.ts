@@ -8,9 +8,9 @@ import type { EmailProviderAdapter, EmailThread } from "./types.js";
 import { runWithRedisLease, type RedisLeaseClient } from "./distributed-lease.js";
 import { findMissingImapMessageIds, parseNativeImapUidCheckpoint } from "./native-imap-smtp-adapter.js";
 import {
-  recordEmailSyncAccountAttempt,
-  recordEmailSyncAccountFailed,
-  recordEmailSyncAccountSucceeded,
+  recordEmailSyncAccountConsidered,
+  recordEmailSyncAccountRunFailure,
+  recordEmailSyncAccountWithoutError,
   recordEmailSyncCycleCompleted,
   recordEmailSyncCycleStarted,
 } from "./email-sync-observability.js";
@@ -707,7 +707,7 @@ export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWor
       for (const account of accounts) {
         if (stopped) break;
         try {
-          recordEmailSyncAccountAttempt();
+          recordEmailSyncAccountConsidered();
           if (options.leaseClient) {
             const acquired = await runWithRedisLease(
               options.leaseClient,
@@ -722,9 +722,9 @@ export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWor
           } else {
             await syncAccount(account);
           }
-          recordEmailSyncAccountSucceeded();
+          recordEmailSyncAccountWithoutError();
         } catch (error) {
-          recordEmailSyncAccountFailed();
+          recordEmailSyncAccountRunFailure();
           options.onError?.(account.id, error);
           const message = error instanceof Error ? error.message : String(error);
           if (/^(?:Gmail API|Microsoft Graph) 401:/.test(message)) {
