@@ -4,7 +4,9 @@ export function parseAllowedOrigins(value?: string): string[] | false {
   const origins = new Set<string>();
   for (const entry of value.split(",")) {
     const candidate = entry.trim();
-    if (!candidate) continue;
+    if (!candidate) {
+      throw new Error("WEB_ORIGIN must not contain empty entries");
+    }
     let parsed: URL;
     try {
       parsed = new URL(candidate);
@@ -17,7 +19,9 @@ export function parseAllowedOrigins(value?: string): string[] | false {
       parsed.password ||
       parsed.pathname !== "/" ||
       parsed.search ||
-      parsed.hash
+      parsed.hash ||
+      candidate.includes("?") ||
+      candidate.includes("#")
     ) {
       throw new Error("WEB_ORIGIN entries must be HTTP or HTTPS origins without paths, credentials, queries, or fragments");
     }
