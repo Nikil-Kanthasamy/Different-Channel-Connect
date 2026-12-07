@@ -61,6 +61,7 @@ model Session {
   createdAt DateTime @default(now())
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   @@index([userId, expiresAt])
+  @@index([expiresAt])
 }
 
 model Agent {
