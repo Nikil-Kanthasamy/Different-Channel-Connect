@@ -9,39 +9,70 @@ export interface SessionCleanupOptions {
   now?: () => Date;
 }
 
-export async function deleteExpiredSessions(
-  prisma: PrismaClient,
-  options: Pick<SessionCleanupOptions, "batchSize" | "now"> = {},
+type ExpiringRecordDelegate = {
+  findMany(args: {
+    where: { expiresAt: { lte: Date } };
+    select: { id: true };
+    orderBy: { expiresAt: "asc" };
+    take: number;
+  }): Promise<Array<{ id: string }>>;
+  deleteMany(args: {
+    where: { id: { in: string[] }; expiresAt: { lte: Date } };
+  }): Promise<{ count: number }>;
+};
+
+async function deleteExpiredFromDelegate(
+  delegate: ExpiringRecordDelegate,
+  now: Date,
+  batchSize: number,
 ): Promise<{ deleted: number; batches: number }> {
-  const batchSize = options.batchSize ?? DEFAULT_BATCH_SIZE;
-  if (!Number.isSafeInteger(batchSize) || batchSize < 1 || batchSize > 5_000) {
-    throw new Error("Session cleanup batchSize must be an integer between 1 and 5000");
-  }
-  const now = (options.now ?? (() => new Date()))();
   let deleted = 0;
   let batches = 0;
-
   while (true) {
-    const expired = await prisma.session.findMany({
+    const expired = await delegate.findMany({
       where: { expiresAt: { lte: now } },
       select: { id: true },
       orderBy: { expiresAt: "asc" },
       take: batchSize,
     });
     if (expired.length === 0) break;
-
-    const result = await prisma.session.deleteMany({
-      where: {
-        id: { in: expired.map((session) => session.id) },
-        expiresAt: { lte: now },
-      },
+    const result = await delegate.deleteMany({
+      where: { id: { in: expired.map((record) => record.id) }, expiresAt: { lte: now } },
     });
     deleted += result.count;
     batches += 1;
     if (expired.length < batchSize) break;
   }
-
   return { deleted, batches };
+}
+
+function getCleanupBatchSize(batchSize = DEFAULT_BATCH_SIZE): number {
+  if (!Number.isSafeInteger(batchSize) || batchSize < 1 || batchSize > 5_000) {
+    throw new Error("Session cleanup batchSize must be an integer between 1 and 5000");
+  }
+  return batchSize;
+}
+
+export async function deleteExpiredSessions(
+  prisma: PrismaClient,
+  options: Pick<SessionCleanupOptions, "batchSize" | "now"> = {},
+): Promise<{ deleted: number; batches: number }> {
+  const batchSize = getCleanupBatchSize(options.batchSize);
+  const now = (options.now ?? (() => new Date()))();
+  return deleteExpiredFromDelegate(prisma.session as unknown as ExpiringRecordDelegate, now, batchSize);
+}
+
+export async function deleteExpiredConnectionAttempts(
+  prisma: PrismaClient,
+  options: Pick<SessionCleanupOptions, "batchSize" | "now"> = {},
+): Promise<{ deleted: number; batches: number }> {
+  const batchSize = getCleanupBatchSize(options.batchSize);
+  const now = (options.now ?? (() => new Date()))();
+  const [oauth, unipile] = await Promise.all([
+    deleteExpiredFromDelegate(prisma.oAuthAttempt as unknown as ExpiringRecordDelegate, now, batchSize),
+    deleteExpiredFromDelegate(prisma.unipileConnectionAttempt as unknown as ExpiringRecordDelegate, now, batchSize),
+  ]);
+  return { deleted: oauth.deleted + unipile.deleted, batches: oauth.batches + unipile.batches };
 }
 
 export function startSessionCleanupWorker(
@@ -62,8 +93,12 @@ export function startSessionCleanupWorker(
     if (stopped) return;
     running = true;
     try {
-      const result = await deleteExpiredSessions(prisma, options);
-      if (result.deleted > 0) console.info("Expired session cleanup batch", result);
+      const [sessions, attempts] = await Promise.all([
+        deleteExpiredSessions(prisma, options),
+        deleteExpiredConnectionAttempts(prisma, options),
+      ]);
+      const result = { sessionsDeleted: sessions.deleted, attemptsDeleted: attempts.deleted };
+      if (result.sessionsDeleted + result.attemptsDeleted > 0) console.info("Expired authentication record cleanup batch", result);
     } catch (error) {
       console.error("Expired session cleanup worker failed", error);
     } finally {
