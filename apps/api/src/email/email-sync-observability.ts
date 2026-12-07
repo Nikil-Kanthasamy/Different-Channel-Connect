@@ -34,15 +34,15 @@ export function recordEmailSyncCycleCompleted(now = new Date()): void {
   metrics.lastCycleCompletedAt = now.toISOString();
 }
 
-export function recordEmailSyncAccountAttempt(): void {
+export function recordEmailSyncAccountConsidered(): void {
   metrics.accountRunsConsidered += 1;
 }
 
-export function recordEmailSyncAccountSucceeded(): void {
+export function recordEmailSyncAccountWithoutError(): void {
   metrics.accountRunsWithoutError += 1;
 }
 
-export function recordEmailSyncAccountFailed(now = new Date()): void {
+export function recordEmailSyncAccountRunFailure(now = new Date()): void {
   metrics.accountRunFailures += 1;
   metrics.lastAccountFailureAt = now.toISOString();
 }
