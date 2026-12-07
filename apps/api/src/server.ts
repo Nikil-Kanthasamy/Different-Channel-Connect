@@ -105,6 +105,12 @@ const redis = process.env.REDIS_URL
   : undefined;
 const authRateLimit = redis ? createRedisAuthRateLimit(redis) : createAuthRateLimit();
 
+app.use("/api/v1/auth", (_request, response, next) => {
+  // Session tokens are returned by login and registration; prevent browser and intermediary caches from retaining them.
+  response.setHeader("Cache-Control", "no-store");
+  next();
+});
+
 const registerSchema = z.object({
   tenantName: z.string().trim().min(2).max(100),
   email: z.string().trim().email().max(254).transform((value) => value.toLowerCase()),
