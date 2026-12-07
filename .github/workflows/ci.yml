@@ -79,24 +79,10 @@ jobs:
           DATABASE_URL="$LEGACY_DATABASE_URL" npx prisma migrate resolve --applied 0001_initial --schema ../../prisma/schema.prisma
           DATABASE_URL="$LEGACY_DATABASE_URL" npm run db:migrate:deploy
           psql "$LEGACY_DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
-          DO $
-          BEGIN
-            IF NOT EXISTS (SELECT 1 FROM "Tenant" WHERE "id" = 'baseline-tenant') THEN
-              RAISE EXCEPTION 'baseline rehearsal lost tenant data';
-            END IF;
-            IF NOT EXISTS (SELECT 1 FROM "User" WHERE "id" = 'baseline-user' AND "tenantId" = 'baseline-tenant') THEN
-              RAISE EXCEPTION 'baseline rehearsal lost user data';
-            END IF;
-            IF NOT EXISTS (SELECT 1 FROM "Session" WHERE "id" = 'baseline-session' AND "userId" = 'baseline-user') THEN
-              RAISE EXCEPTION 'baseline rehearsal lost session data';
-            END IF;
-            IF to_regclass('"Session_expiresAt_idx"') IS NULL
-              OR to_regclass('"OAuthAttempt_expiresAt_idx"') IS NULL
-              OR to_regclass('"UnipileConnectionAttempt_expiresAt_idx"') IS NULL THEN
-              RAISE EXCEPTION 'baseline rehearsal did not apply all post-baseline indexes';
-            END IF;
-          END $;
-          SQL
+          test "$(psql "$LEGACY_DATABASE_URL" -Atc "SELECT count(*) FROM \"Tenant\" WHERE \"id\" = 'baseline-tenant'")" = "1"
+          test "$(psql "$LEGACY_DATABASE_URL" -Atc "SELECT count(*) FROM \"User\" WHERE \"id\" = 'baseline-user' AND \"tenantId\" = 'baseline-tenant'")" = "1"
+          test "$(psql "$LEGACY_DATABASE_URL" -Atc "SELECT count(*) FROM \"Session\" WHERE \"id\" = 'baseline-session' AND \"userId\" = 'baseline-user'")" = "1"
+          test "$(psql "$LEGACY_DATABASE_URL" -Atc "SELECT count(*) FROM pg_indexes WHERE schemaname = 'public' AND indexname IN ('Session_expiresAt_idx', 'OAuthAttempt_expiresAt_idx', 'UnipileConnectionAttempt_expiresAt_idx')")" = "3"
 
   web:
     runs-on: ubuntu-latest
