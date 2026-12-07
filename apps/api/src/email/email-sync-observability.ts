@@ -2,9 +2,9 @@ export interface EmailSyncMetrics {
   cyclesStarted: number;
   cyclesCompleted: number;
   activeCycles: number;
-  accountsAttempted: number;
-  accountsSucceeded: number;
-  accountsFailed: number;
+  accountRunsConsidered: number;
+  accountRunsWithoutError: number;
+  accountRunFailures: number;
   lastCycleStartedAt: string | null;
   lastCycleCompletedAt: string | null;
   lastAccountFailureAt: string | null;
@@ -14,9 +14,9 @@ const metrics: EmailSyncMetrics = {
   cyclesStarted: 0,
   cyclesCompleted: 0,
   activeCycles: 0,
-  accountsAttempted: 0,
-  accountsSucceeded: 0,
-  accountsFailed: 0,
+  accountRunsConsidered: 0,
+  accountRunsWithoutError: 0,
+  accountRunFailures: 0,
   lastCycleStartedAt: null,
   lastCycleCompletedAt: null,
   lastAccountFailureAt: null,
@@ -35,15 +35,15 @@ export function recordEmailSyncCycleCompleted(now = new Date()): void {
 }
 
 export function recordEmailSyncAccountAttempt(): void {
-  metrics.accountsAttempted += 1;
+  metrics.accountRunsConsidered += 1;
 }
 
 export function recordEmailSyncAccountSucceeded(): void {
-  metrics.accountsSucceeded += 1;
+  metrics.accountRunsWithoutError += 1;
 }
 
 export function recordEmailSyncAccountFailed(now = new Date()): void {
-  metrics.accountsFailed += 1;
+  metrics.accountRunFailures += 1;
   metrics.lastAccountFailureAt = now.toISOString();
 }
 
