@@ -20,10 +20,19 @@ export function evaluateAccountCapacity(input: {
   if (!provider) return undefined;
 
   const requestedCount = input.requestedCount ?? 1;
-  const configuredMaximum =
+  const requestedMaximum =
     input.configuredMaximum ?? DEFAULT_MAX_ACCOUNTS_PER_PROVIDER_PER_AGENT;
+  // Treat malformed environment/config values as zero capacity. In particular,
+  // Infinity must never turn a typo in MAX_ACCOUNTS_PER_PROVIDER_PER_AGENT
+  // into an unbounded account-creation allowance.
+  const configuredMaximum =
+    Number.isSafeInteger(requestedMaximum) && requestedMaximum > 0
+      ? requestedMaximum
+      : 0;
   const allowed =
+    Number.isSafeInteger(input.currentCount) &&
     input.currentCount >= 0 &&
+    Number.isSafeInteger(requestedCount) &&
     requestedCount > 0 &&
     configuredMaximum >= provider.minimumAccountsPerAgent &&
     input.currentCount + requestedCount <= configuredMaximum;
