@@ -55,6 +55,15 @@ export async function runWithRedisLease(
   let leaseLost = false;
   let renewalTimer: ReturnType<typeof setTimeout> | undefined;
   let renewalInFlight = false;
+  let renewalInFlightPromise: Promise<void> | undefined;
+
+  const scheduleRenewal = () => {
+    const pending = renew();
+    renewalInFlightPromise = pending;
+    void pending.finally(() => {
+      if (renewalInFlightPromise === pending) renewalInFlightPromise = undefined;
+    });
+  };
 
   const renew = async () => {
     if (stopped || leaseLost || renewalInFlight) return;
@@ -71,20 +80,27 @@ export async function runWithRedisLease(
     } finally {
       renewalInFlight = false;
       if (!stopped && !leaseLost) {
-        renewalTimer = setTimeout(() => void renew(), renewEveryMs);
+        renewalTimer = setTimeout(scheduleRenewal, renewEveryMs);
         renewalTimer.unref?.();
       }
     }
   };
 
-  renewalTimer = setTimeout(() => void renew(), renewEveryMs);
+  renewalTimer = setTimeout(scheduleRenewal, renewEveryMs);
   renewalTimer.unref?.();
   try {
     await task();
+    stopped = true;
+    if (renewalTimer) clearTimeout(renewalTimer);
+    // A renewal may already be in flight when the task finishes. Wait for its
+    // result before reporting success, otherwise a concurrent lease loss can
+    // be missed and the caller may count work as safely coordinated.
+    await renewalInFlightPromise;
     return !leaseLost;
   } finally {
     stopped = true;
     if (renewalTimer) clearTimeout(renewalTimer);
+    await renewalInFlightPromise;
     await redis.eval(RELEASE_SCRIPT, 1, key, owner);
   }
 }
