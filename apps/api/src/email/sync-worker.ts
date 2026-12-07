@@ -7,6 +7,13 @@ import { resolveEmailAccessToken, resolveNativeImapSmtpCredentials } from "./tok
 import type { EmailProviderAdapter, EmailThread } from "./types.js";
 import { runWithRedisLease, type RedisLeaseClient } from "./distributed-lease.js";
 import { findMissingImapMessageIds, parseNativeImapUidCheckpoint } from "./native-imap-smtp-adapter.js";
+import {
+  recordEmailSyncAccountAttempt,
+  recordEmailSyncAccountFailed,
+  recordEmailSyncAccountSucceeded,
+  recordEmailSyncCycleCompleted,
+  recordEmailSyncCycleStarted,
+} from "./email-sync-observability.js";
 
 type FolderProgress = { nextCursor?: string; deltaCursor?: string; uidCursor?: string; uidBaseline?: string; uidNextCursor?: string; uidAuditAt?: string };
 type AccountProgress = { folders: Record<string, FolderProgress>; gmailHistoryId?: string; gmailInitialHistoryId?: string; gmailPageToken?: string; gmailTargetHistoryId?: string };
@@ -678,6 +685,7 @@ export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWor
   async function tick() {
     if (stopped || running) return;
     running = true;
+    recordEmailSyncCycleStarted();
     try {
       const now = Date.now();
       const retryBlockedAccountIds = [...retryState.entries()]
@@ -699,6 +707,7 @@ export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWor
       for (const account of accounts) {
         if (stopped) break;
         try {
+          recordEmailSyncAccountAttempt();
           if (options.leaseClient) {
             const acquired = await runWithRedisLease(
               options.leaseClient,
@@ -713,7 +722,9 @@ export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWor
           } else {
             await syncAccount(account);
           }
+          recordEmailSyncAccountSucceeded();
         } catch (error) {
+          recordEmailSyncAccountFailed();
           options.onError?.(account.id, error);
           const message = error instanceof Error ? error.message : String(error);
           if (/^(?:Gmail API|Microsoft Graph) 401:/.test(message)) {
@@ -733,6 +744,7 @@ export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWor
     } catch (error) {
       console.error("Email background sync cycle failed", error);
     } finally {
+      recordEmailSyncCycleCompleted();
       running = false;
       resolveIdle?.();
       resolveIdle = undefined;
