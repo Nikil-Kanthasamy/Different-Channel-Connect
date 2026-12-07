@@ -131,7 +131,7 @@ export interface InstagramMediaRetentionOptions {
   directory?: string;
 }
 
-/** Deletes expired local media blobs but preserves message and attachment metadata. */
+/** Deletes expired stored media objects but preserves message and attachment metadata. */
 export async function purgeExpiredInstagramMedia(
   prisma: PrismaClient,
   options: InstagramMediaRetentionOptions = {},
