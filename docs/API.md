@@ -7,7 +7,7 @@ Base path: `/api/v1`. JSON requests and responses unless noted. The provider cat
 - `POST /auth/register` — create tenant, user, default agent, and session. Body: `{ tenantName, email, password }`; password minimum 12 characters.
 - `POST /auth/login` — create a persistent bearer session. Body: `{ email, password }`.
 - `GET /auth/me` — current user and tenant.
-- `POST /auth/logout` — revoke current session.
+- `POST /auth/logout` — revoke current session. Authentication responses use `Cache-Control: no-store` because registration and login return bearer session tokens.
 
 Passwords are scrypt-hashed. Only SHA-256 digests of random bearer tokens are stored in the session table. Sessions expire after 30 days. The API applies Helmet security headers and restricts browser CORS to the comma-separated `WEB_ORIGIN` allowlist. Entries are normalized to HTTP(S) origins; paths, credentials, query strings, fragments, and non-web schemes are rejected at startup. An unset or blank `WEB_ORIGIN` disables cross-origin browser access. Authentication endpoints have a separate limit of 10 requests per 15 minutes per source IP. Other API routes are limited to 300 requests per minute per source IP; when `REDIS_URL` is configured, counters are shared across API instances and requests fail closed if Redis is unavailable. Without Redis, the API uses bounded per-process counters, so production multi-instance deployments should configure Redis.
 
