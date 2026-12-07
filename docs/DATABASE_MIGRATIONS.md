@@ -4,7 +4,7 @@ The shared Prisma schema lives at `prisma/schema.prisma`. Production schema chan
 
 ## Initial migration (committed)
 
-The initial PostgreSQL migration is committed at `prisma/migrations/0001_initial/migration.sql`, with `prisma/migrations/migration_lock.toml`. It was generated from the shared Prisma schema using `prisma migrate diff --from-empty`. The SQL creates the application's enums, tables, indexes, and foreign keys; it contains no data backfill or destructive table drops.
+The initial PostgreSQL migration is committed at `prisma/migrations/0001_initial/migration.sql`, with `prisma/migrations/migration_lock.toml`. It was generated from the shared Prisma schema using `prisma migrate diff --from-empty`. The SQL creates the application's enums, tables, indexes, and foreign keys; it contains no data backfill or destructive table drops. The follow-up `0002_session_expiry_index` migration adds an index on `Session.expiresAt` to support bounded expired-session cleanup scans.
 
 For a new empty database, apply the committed migration with:
 
@@ -14,7 +14,7 @@ npm run db:migrate:deploy
 npm run db:migrate:status
 ```
 
-CI applies this exact committed migration to a fresh PostgreSQL 16 service database and verifies the migration status. It also uploads the SQL and migration lock file as a 14-day `initial-prisma-migration` workflow artifact. The artifact is useful for independent review, but the committed migration remains the source of truth. The SQL was manually reviewed and clean-install validation is automated; an upgrade rehearsal against a restored copy of an existing database is still required before production rollout.
+CI applies all committed migrations in order to a fresh PostgreSQL 16 service database and verifies the migration status. It also uploads the committed migration SQL files and migration lock file as a 14-day `prisma-migrations` workflow artifact. The artifact is useful for independent review, but the committed migration remains the source of truth. The SQL was manually reviewed and clean-install validation is automated; an upgrade rehearsal against a restored copy of an existing database is still required before production rollout.
 
 **Do not run this initial migration against a database that already contains application data.** It creates the full schema and is intended for a new empty database.
 
@@ -28,7 +28,7 @@ npx prisma migrate resolve --applied 0001_initial --schema ../../prisma/schema.p
 npm run db:migrate:status
 ```
 
-Do not mark the migration as applied if the live schema differs. Back up the database and rehearse the baseline procedure on a restored copy first.
+Do not mark the migration as applied if the live schema differs. Back up the database and rehearse the baseline procedure on a restored copy first. For a database that already matches `0001_initial` but has not been baselined, mark only `0001_initial` as applied, then use `npm run db:migrate:status` and `npm run db:migrate:deploy` to apply later migrations such as `0002_session_expiry_index`. Never mark a later migration as applied unless its SQL changes are already present in the live schema.
 
 ## Subsequent schema changes
 
