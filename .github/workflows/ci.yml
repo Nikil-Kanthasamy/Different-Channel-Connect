@@ -37,20 +37,20 @@ jobs:
       - run: npm test
       - name: Validate Prisma schema
         run: npx --yes prisma@6.2.1 validate --schema ../../prisma/schema.prisma
-      - name: Generate initial migration SQL when no committed migration exists
+      - name: Generate initial migration SQL when no committed initial migration exists
         run: |
           if [ ! -f ../../prisma/migrations/0001_initial/migration.sql ]; then
             npm run db:migrate:initial
           else
             echo "Using the committed initial migration SQL"
           fi
-      - name: Retain generated SQL for review
+      - name: Retain committed migration SQL for review
         uses: actions/upload-artifact@v4
         with:
-          name: initial-prisma-migration
+          name: prisma-migrations
           path: |
-            prisma/migrations/0001_initial/migration.sql
-            prisma/migrations/migration_lock.toml
+            ../../prisma/migrations/**/*.sql
+            ../../prisma/migrations/migration_lock.toml
           if-no-files-found: error
           retention-days: 14
       - name: Apply generated migration to a clean PostgreSQL database
