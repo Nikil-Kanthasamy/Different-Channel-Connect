@@ -95,6 +95,43 @@ describe("Redis worker leases", () => {
     assert.equal(redis.values.get("dcc:lease:account-ownership"), "replacement-owner");
   });
 
+
+  it("waits for an in-flight renewal before reporting lease success", async () => {
+    let notifyRenewalStarted!: () => void;
+    const renewalStarted = new Promise<void>((resolve) => { notifyRenewalStarted = resolve; });
+    let completeRenewal!: () => void;
+    const renewalResult = new Promise<void>((resolve) => { completeRenewal = resolve; });
+    const redis: RedisLeaseClient = {
+      async set() { return "OK"; },
+      async eval(script) {
+        if (script.includes("PEXPIRE")) {
+          notifyRenewalStarted();
+          await renewalResult;
+          return 0;
+        }
+        return 1;
+      },
+    };
+    let finishTask!: () => void;
+    const taskFinished = new Promise<void>((resolve) => { finishTask = resolve; });
+    let leaseLost = false;
+    let settled = false;
+    const running = runWithRedisLease(redis, "account-renewal-race", () => taskFinished, {
+      ttlMs: 60,
+      renewEveryMs: 5,
+      onLeaseLost: () => { leaseLost = true; },
+    }).then((result) => { settled = true; return result; });
+
+    await renewalStarted;
+    finishTask();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.equal(settled, false);
+    completeRenewal();
+
+    assert.equal(await running, false);
+    assert.equal(leaseLost, true);
+  });
+
   it("releases the lock when work throws", async () => {
     const redis = new FakeRedis();
     await assert.rejects(
