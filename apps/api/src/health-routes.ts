@@ -23,7 +23,7 @@ export function createHealthRouter(prisma: PrismaClient, metricsToken = process.
   router.get("/health/metrics", async (request, response) => {
     // Operational metrics are sensitive even when the request is unauthorized or disabled.
     response.setHeader("Cache-Control", "no-store");
-    if (!metricsToken || metricsToken.length < 32 || /\\s/.test(metricsToken)) {
+    if (!metricsToken || metricsToken.length < 32 || /\s/.test(metricsToken)) {
       response.status(404).end();
       return;
     }
