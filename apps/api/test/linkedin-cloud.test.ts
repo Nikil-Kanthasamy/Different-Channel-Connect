@@ -131,6 +131,28 @@ describe("LinkedIn organization publishing and media", () => {
       assert.equal(init?.method, "GET");
       assert.equal(headers.get("LinkedIn-Version"), "202612");
       return new Response(JSON.stringify({ status: "AVAILABLE" }));
+    }, async (url, init) => {
+      const headers = new Headers(init?.headers);
+      calls.push({ url: String(url), method: init?.method ?? "GET", headers });
+      if (calls.length === 1) {
+        assert.deepEqual(JSON.parse(String(init?.body)), {
+          initializeUploadRequest: { owner: "urn:li:organization:123456" },
+        });
+        return new Response(JSON.stringify({
+          value: { uploadUrl: "https://www.linkedin.com/dms-uploads/test-upload", image: "urn:li:image:asset_123" },
+        }));
+      }
+      if (calls.length === 2) {
+        assert.equal(String(url), "https://www.linkedin.com/dms-uploads/test-upload");
+        assert.equal(init?.method, "PUT");
+        assert.equal(headers.get("Content-Type"), "image/png");
+        assert.equal(await new Response(init?.body).arrayBuffer().then((b) => b.byteLength), 4);
+        return new Response(null, { status: 201 });
+      }
+      assert.equal(String(url), "https://api.linkedin.com/rest/images/urn%3Ali%3Aimage%3Aasset_123");
+      assert.equal(init?.method, "GET");
+      assert.equal(headers.get("LinkedIn-Version"), "202612");
+      return new Response(JSON.stringify({ status: "AVAILABLE" }));
     }, { pollIntervalMs: 0, sleep: async () => {} });
     assert.deepEqual(result, { imageUrn: "urn:li:image:asset_123" });
     assert.equal(calls.length, 3);
