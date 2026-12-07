@@ -58,13 +58,19 @@ describe("health endpoints", () => {
     const fetchRoute = await requestWith({});
     const response = await fetchRoute("/health/metrics");
     assert.equal(response.status, 404);
+    assert.equal(response.headers.get("cache-control"), "no-store");
   });
 
   it("rejects missing, malformed, and incorrect metrics credentials", async () => {
     const fetchRoute = await requestWith({}, "a-long-test-secret");
-    assert.equal((await fetchRoute("/health/metrics")).status, 401);
-    assert.equal((await fetchRoute("/health/metrics", "Basic a-long-test-secret")).status, 401);
-    assert.equal((await fetchRoute("/health/metrics", "Bearer wrong")).status, 401);
+    for (const response of [
+      await fetchRoute("/health/metrics"),
+      await fetchRoute("/health/metrics", "Basic a-long-test-secret"),
+      await fetchRoute("/health/metrics", "Bearer wrong"),
+    ]) {
+      assert.equal(response.status, 401);
+      assert.equal(response.headers.get("cache-control"), "no-store");
+    }
   });
 
   it("returns only aggregate metrics with no-store caching after authentication", async () => {
@@ -116,6 +122,7 @@ describe("health endpoints", () => {
     const fetchRoute = await requestWith(prisma, "a-long-test-secret");
     const response = await fetchRoute("/health/metrics", "Bearer a-long-test-secret");
     assert.equal(response.status, 503);
+    assert.equal(response.headers.get("cache-control"), "no-store");
     assert.deepEqual(await response.json(), { error: "Metrics temporarily unavailable" });
   });
 });
