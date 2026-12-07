@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  configureRedisEmailSyncTelemetry,
   getEmailSyncMetrics,
+  getEmailSyncMetricsSnapshot,
   recordEmailSyncAccountConsidered,
   recordEmailSyncAccountRunFailure,
   recordEmailSyncAccountSkippedByLease,
@@ -42,6 +44,49 @@ describe("email sync observability", () => {
     assert.equal(after.lastAccountFailureAt, failedAt.toISOString());
     assert.equal(after.lastCycleFailureAt, cycleFailedAt.toISOString());
     assert.equal("accountId" in after, false);
+  });
+
+
+  it("aggregates cumulative counters across API instances through Redis", async () => {
+    const values: Record<string, string> = {};
+    configureRedisEmailSyncTelemetry({
+      async hincrby(_key, field, increment) {
+        values[field] = String(Number(values[field] ?? 0) + increment);
+        return Number(values[field]);
+      },
+      async hset(_key, field, value) {
+        values[field] = value;
+        return 1;
+      },
+      async hgetall() { return { ...values }; },
+    });
+
+    const startedAt = new Date("2026-12-07T02:00:00.000Z");
+    recordEmailSyncCycleStarted(startedAt);
+    recordEmailSyncAccountConsidered();
+    recordEmailSyncAccountRunFailure(startedAt);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+
+    const snapshot = await getEmailSyncMetricsSnapshot();
+    assert.equal(snapshot.telemetryScope, "redis_shared");
+    assert.equal(snapshot.cyclesStarted, 1);
+    assert.equal(snapshot.accountRunsConsidered, 1);
+    assert.equal(snapshot.accountRunFailures, 1);
+    assert.equal(snapshot.lastCycleStartedAt, startedAt.toISOString());
+    assert.equal(snapshot.activeCycles, getEmailSyncMetrics().activeCycles);
+    configureRedisEmailSyncTelemetry(undefined);
+  });
+
+  it("falls back to local counters when shared telemetry cannot be read", async () => {
+    configureRedisEmailSyncTelemetry({
+      async hincrby() { throw new Error("redis unavailable"); },
+      async hset() { throw new Error("redis unavailable"); },
+      async hgetall() { throw new Error("redis unavailable"); },
+    });
+    const snapshot = await getEmailSyncMetricsSnapshot();
+    assert.equal(snapshot.telemetryScope, "process_local");
+    assert.ok(snapshot.telemetryWriteFailures >= 1);
+    configureRedisEmailSyncTelemetry(undefined);
   });
 
   it("does not allow the active cycle gauge to become negative", () => {
