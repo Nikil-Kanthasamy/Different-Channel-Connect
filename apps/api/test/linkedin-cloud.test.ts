@@ -120,15 +120,56 @@ describe("LinkedIn organization publishing and media", () => {
           value: { uploadUrl: "https://www.linkedin.com/dms-uploads/test-upload", image: "urn:li:image:asset_123" },
         }));
       }
-      assert.equal(String(url), "https://www.linkedin.com/dms-uploads/test-upload");
-      assert.equal(init?.method, "PUT");
-      assert.equal(headers.get("Content-Type"), "image/png");
-      assert.equal(await new Response(init?.body).arrayBuffer().then((b) => b.byteLength), 4);
-      return new Response(null, { status: 201 });
-    });
+      if (calls.length === 2) {
+        assert.equal(String(url), "https://www.linkedin.com/dms-uploads/test-upload");
+        assert.equal(init?.method, "PUT");
+        assert.equal(headers.get("Content-Type"), "image/png");
+        assert.equal(await new Response(init?.body).arrayBuffer().then((b) => b.byteLength), 4);
+        return new Response(null, { status: 201 });
+      }
+      assert.equal(String(url), "https://api.linkedin.com/rest/images/urn%3Ali%3Aimage%3Aasset_123");
+      assert.equal(init?.method, "GET");
+      assert.equal(headers.get("LinkedIn-Version"), "202612");
+      return new Response(JSON.stringify({ status: "AVAILABLE" }));
+    }, { pollIntervalMs: 0, sleep: async () => {} });
     assert.deepEqual(result, { imageUrn: "urn:li:image:asset_123" });
-    assert.equal(calls.length, 2);
+    assert.equal(calls.length, 3);
     assert.equal(calls[0].headers.get("LinkedIn-Version"), "202612");
+  });
+
+  it("waits for processing, fails closed on processing errors, and times out without publishing", async () => {
+    const makeFetcher = (statuses: string[]) => {
+      let calls = 0;
+      return {
+        fetcher: async (url: string | URL | Request, init?: RequestInit) => {
+          calls += 1;
+          if (calls === 1) return new Response(JSON.stringify({
+            value: { uploadUrl: "https://www.linkedin.com/dms-uploads/test-upload", image: "urn:li:image:asset_123" },
+          }));
+          if (calls === 2) return new Response(null, { status: 201 });
+          assert.match(String(url), /api\.linkedin\.com\/rest\/images\//);
+          assert.equal(init?.method, "GET");
+          return new Response(JSON.stringify({ status: statuses.shift() }));
+        },
+        calls: () => calls,
+      };
+    };
+    const processing = makeFetcher(["PROCESSING", "AVAILABLE"]);
+    const result = await uploadLinkedInOrganizationImage({
+      accessToken: "token", organizationId: "123", image: new Uint8Array([1]), mimeType: "image/png", version: "202612",
+    }, processing.fetcher, { pollIntervalMs: 0, sleep: async () => {} });
+    assert.equal(result.imageUrn, "urn:li:image:asset_123");
+    assert.equal(processing.calls(), 4);
+
+    const failed = makeFetcher(["PROCESSING_FAILED"]);
+    await assert.rejects(() => uploadLinkedInOrganizationImage({
+      accessToken: "token", organizationId: "123", image: new Uint8Array([1]), mimeType: "image/png", version: "202612",
+    }, failed.fetcher, { pollIntervalMs: 0, sleep: async () => {} }), /could not process/);
+
+    const pending = makeFetcher(["PROCESSING", "PROCESSING"]);
+    await assert.rejects(() => uploadLinkedInOrganizationImage({
+      accessToken: "token", organizationId: "123", image: new Uint8Array([1]), mimeType: "image/png", version: "202612",
+    }, pending.fetcher, { pollIntervalMs: 0, maxPollAttempts: 2, sleep: async () => {} }), /still processing/);
   });
 
   it("rejects untrusted LinkedIn upload URLs and invalid image data before transfer", async () => {
