@@ -1,0 +1,44 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import {
+  getEmailSyncMetrics,
+  recordEmailSyncAccountAttempt,
+  recordEmailSyncAccountFailed,
+  recordEmailSyncAccountSucceeded,
+  recordEmailSyncCycleCompleted,
+  recordEmailSyncCycleStarted,
+} from "../src/email/email-sync-observability.js";
+
+describe("email sync observability", () => {
+  it("tracks aggregate cycle and account activity without exposing account identifiers", () => {
+    const startedAt = new Date("2026-12-07T01:00:00.000Z");
+    const completedAt = new Date("2026-12-07T01:01:00.000Z");
+    const failedAt = new Date("2026-12-07T01:00:30.000Z");
+    const before = getEmailSyncMetrics();
+
+    recordEmailSyncCycleStarted(startedAt);
+    recordEmailSyncAccountAttempt();
+    recordEmailSyncAccountSucceeded();
+    recordEmailSyncAccountAttempt();
+    recordEmailSyncAccountFailed(failedAt);
+    recordEmailSyncCycleCompleted(completedAt);
+
+    const after = getEmailSyncMetrics();
+    assert.equal(after.cyclesStarted, before.cyclesStarted + 1);
+    assert.equal(after.cyclesCompleted, before.cyclesCompleted + 1);
+    assert.equal(after.activeCycles, before.activeCycles);
+    assert.equal(after.accountsAttempted, before.accountsAttempted + 2);
+    assert.equal(after.accountsSucceeded, before.accountsSucceeded + 1);
+    assert.equal(after.accountsFailed, before.accountsFailed + 1);
+    assert.equal(after.lastCycleStartedAt, startedAt.toISOString());
+    assert.equal(after.lastCycleCompletedAt, completedAt.toISOString());
+    assert.equal(after.lastAccountFailureAt, failedAt.toISOString());
+    assert.equal("accountId" in after, false);
+  });
+
+  it("does not allow the active cycle gauge to become negative", () => {
+    const before = getEmailSyncMetrics();
+    recordEmailSyncCycleCompleted();
+    assert.equal(getEmailSyncMetrics().activeCycles, Math.max(0, before.activeCycles - 1));
+  });
+});
