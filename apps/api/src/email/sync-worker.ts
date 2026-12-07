@@ -10,6 +10,8 @@ import { findMissingImapMessageIds, parseNativeImapUidCheckpoint } from "./nativ
 import {
   recordEmailSyncAccountConsidered,
   recordEmailSyncAccountRunFailure,
+  recordEmailSyncAccountSkippedByLease,
+  recordEmailSyncCycleFailure,
   recordEmailSyncAccountWithoutError,
   recordEmailSyncCycleCompleted,
   recordEmailSyncCycleStarted,
@@ -718,7 +720,10 @@ export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWor
                 onLeaseLost: (error) => options.onError?.(account.id, error),
               },
             );
-            if (!acquired) continue;
+            if (!acquired) {
+              recordEmailSyncAccountSkippedByLease();
+              continue;
+            }
           } else {
             await syncAccount(account);
           }
@@ -742,6 +747,7 @@ export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWor
         }
       }
     } catch (error) {
+      recordEmailSyncCycleFailure();
       console.error("Email background sync cycle failed", error);
     } finally {
       recordEmailSyncCycleCompleted();
