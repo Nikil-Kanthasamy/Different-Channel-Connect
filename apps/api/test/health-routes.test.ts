@@ -100,7 +100,7 @@ describe("health endpoints", () => {
       ] },
     } as unknown as PrismaClient;
     const fetchRoute = await requestWith(prisma, "test-metrics-token-0123456789abcdef0123456789abcdef");
-    const response = await fetchRoute("/health/metrics", "Bearer a-long-test-secret");
+    const response = await fetchRoute("/health/metrics", "Bearer test-metrics-token-0123456789abcdef0123456789abcdef");
     assert.equal(response.status, 200);
     assert.equal(response.headers.get("cache-control"), "no-store");
     const body = await response.json() as Record<string, unknown>;
