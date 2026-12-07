@@ -89,6 +89,7 @@ model OAuthAttempt {
   createdAt          DateTime @default(now())
   agent              Agent    @relation(fields: [agentId, tenantId], references: [id, tenantId], onDelete: Cascade)
   @@index([agentId, expiresAt])
+  @@index([expiresAt])
 }
 
 model UnipileConnectionAttempt {
