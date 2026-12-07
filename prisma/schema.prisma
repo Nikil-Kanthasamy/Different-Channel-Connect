@@ -103,8 +103,8 @@ model UnipileConnectionAttempt {
   createdAt        DateTime @default(now())
   agent            Agent    @relation(fields: [agentId, tenantId], references: [id, tenantId], onDelete: Cascade)
   @@index([agentId, expiresAt])
-}
   @@index([expiresAt])
+}
 
 model ChannelAccount {
   id                String        @id @default(cuid())
