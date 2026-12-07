@@ -71,8 +71,13 @@ export function sessionAuth(prisma: PrismaClient) {
         where: { tokenHash },
         include: { user: { select: { id: true, tenantId: true, email: true } } },
       });
-      if (!session || session.expiresAt <= new Date()) {
-        if (session) await prisma.session.delete({ where: { id: session.id } });
+      if (!session) {
+        response.status(401).json({ error: "Session expired or invalid" });
+        return;
+      }
+      if (session.expiresAt <= new Date()) {
+        // Idempotent cleanup avoids a concurrent request turning an expired session into a 503.
+        await prisma.session.deleteMany({ where: { id: session.id, expiresAt: { lte: new Date() } } });
         response.status(401).json({ error: "Session expired or invalid" });
         return;
       }
