@@ -114,6 +114,9 @@ describe("Redis worker leases", () => {
     };
     let finishTask!: () => void;
     const taskFinished = new Promise<void>((resolve) => { finishTask = resolve; });
+    // The production renewal timer is intentionally unref'ed; keep the test
+    // process alive while this test waits for that timer to fire.
+    const keepAlive = setTimeout(() => undefined, 1_000);
     let leaseLost = false;
     let settled = false;
     const running = runWithRedisLease(redis, "account-renewal-race", () => taskFinished, {
@@ -130,6 +133,7 @@ describe("Redis worker leases", () => {
 
     assert.equal(await running, false);
     assert.equal(leaseLost, true);
+    clearTimeout(keepAlive);
   });
 
   it("releases the lock when work throws", async () => {
