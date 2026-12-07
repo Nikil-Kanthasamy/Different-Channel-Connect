@@ -50,6 +50,9 @@ export function createHealthRouter(prisma: PrismaClient, metricsToken = process.
         uptimeSeconds: Math.floor(process.uptime()),
         pendingWebhookReceipts: pendingWebhooks,
         webhookReceiptsOlderThanFiveMinutes: staleWebhooks,
+        webhookReceiptsWithProcessingErrors: erroredWebhooks,
+        oldestPendingWebhookReceivedAt: oldestPendingWebhook._min.receivedAt?.toISOString() ?? null,
+        pendingWebhookReceiptsByProvider: Object.fromEntries(pendingWebhooksByProvider.map((item) => [item.provider, item._count._all])),
         accountsByStatus: Object.fromEntries(accountStatuses.map((item) => [item.status, item._count._all])),
         outboundDeliveriesByStatus: Object.fromEntries(deliveryStatuses.map((item) => [item.status, item._count._all])),
       });
