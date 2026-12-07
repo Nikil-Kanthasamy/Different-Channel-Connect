@@ -54,7 +54,8 @@ describe("email sync observability", () => {
         values[field] = String(Number(values[field] ?? 0) + increment);
         return Number(values[field]);
       },
-      async hset(_key, field, value) {
+      async eval(_script, _numberOfKeys, key, field, value) {
+        assert.equal(key, "dcc:metrics:email-sync:v1");
         values[field] = value;
         return 1;
       },
