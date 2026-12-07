@@ -6,8 +6,8 @@ import helmet from "helmet";
 import { Redis } from "ioredis";
 import { PrismaClient, Provider } from "@prisma/client";
 import { z } from "zod";
-import { timingSafeEqual } from "node:crypto";
 import { PROVIDERS } from "./channels/catalog.js";
+import { createHealthRouter } from "./health-routes.js";
 import { evaluateAccountCapacity } from "./channels/capacity.js";
 import { emailOAuthReadiness } from "./email/oauth-config.js";
 import { createEmailOAuthRouter } from "./email/oauth-routes.js";
@@ -61,54 +61,7 @@ app.use("/api/v1/agents/:agentId/email/accounts/:accountId", express.json({ limi
 app.use("/api/v1/agents/:agentId/channels/:accountId/linkedin/organizations/:organizationId/media", express.json({ limit: "12mb" }));
 app.use(express.json({ limit: "1mb" }));
 
-app.get("/health/live", (_request, response) => {
-  response.json({ status: "ok", service: "different-channel-connect-api" });
-});
-
-app.get("/health", async (_request, response) => {
-  try {
-    await prisma.$queryRawUnsafe("SELECT 1");
-    response.json({ status: "ok", database: "connected", service: "different-channel-connect-api" });
-  } catch {
-    response.status(503).json({ status: "degraded", database: "unavailable" });
-  }
-});
-
-app.get("/health/metrics", async (request, response) => {
-  const expected = process.env.METRICS_BEARER_TOKEN;
-  if (!expected) {
-    response.status(404).end();
-    return;
-  }
-  const authorization = request.header("authorization") || "";
-  const supplied = authorization.startsWith("Bearer ") ? authorization.slice(7) : "";
-  const suppliedBytes = Buffer.from(supplied);
-  const expectedBytes = Buffer.from(expected);
-  if (suppliedBytes.length !== expectedBytes.length || !timingSafeEqual(suppliedBytes, expectedBytes)) {
-    response.status(401).json({ error: "Unauthorized" });
-    return;
-  }
-  try {
-    const cutoff = new Date(Date.now() - 5 * 60_000);
-    const [pendingWebhooks, staleWebhooks, accountStatuses, deliveryStatuses] = await Promise.all([
-      prisma.providerEvent.count({ where: { processedAt: null } }),
-      prisma.providerEvent.count({ where: { processedAt: null, receivedAt: { lt: cutoff } } }),
-      prisma.channelAccount.groupBy({ by: ["status"], _count: { _all: true } }),
-      prisma.outboundDelivery.groupBy({ by: ["status"], _count: { _all: true } }),
-    ]);
-    response.setHeader("Cache-Control", "no-store");
-    response.json({
-      service: "different-channel-connect-api",
-      uptimeSeconds: Math.floor(process.uptime()),
-      pendingWebhookReceipts: pendingWebhooks,
-      webhookReceiptsOlderThanFiveMinutes: staleWebhooks,
-      accountsByStatus: Object.fromEntries(accountStatuses.map((item) => [item.status, item._count._all])),
-      outboundDeliveriesByStatus: Object.fromEntries(deliveryStatuses.map((item) => [item.status, item._count._all])),
-    });
-  } catch {
-    response.status(503).json({ error: "Metrics temporarily unavailable" });
-  }
-});
+app.use(createHealthRouter(prisma));
 
 app.get("/api/v1/providers", (_request, response) => {
   response.json({
