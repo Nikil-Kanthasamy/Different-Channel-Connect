@@ -108,7 +108,7 @@ const redis = process.env.REDIS_URL
 if (redis) {
   configureRedisEmailSyncTelemetry({
     hincrby: (key, field, increment) => redis.hincrby(key, field, increment),
-    hset: (key, field, value) => redis.hset(key, field, value),
+    eval: (script, numberOfKeys, ...args) => redis.eval(script, numberOfKeys, ...args),
     hgetall: (key) => redis.hgetall(key),
   });
 }
