@@ -114,6 +114,8 @@ describe("health endpoints", () => {
     assert.equal(typeof body.uptimeSeconds, "number");
     assert.equal(typeof body.emailSync, "object");
     const emailSync = body.emailSync as Record<string, unknown>;
+    assert.equal(emailSync.telemetryScope, "process_local");
+    assert.equal(typeof emailSync.telemetryWriteFailures, "number");
     for (const field of ["cyclesStarted", "cyclesCompleted", "activeCycles", "accountRunsConsidered", "accountRunsWithoutError", "accountRunFailures", "accountRunsSkippedByLease", "cyclesFailed"]) {
       assert.equal(typeof emailSync[field], "number");
     }
