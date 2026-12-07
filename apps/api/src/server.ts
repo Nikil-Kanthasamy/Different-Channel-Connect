@@ -13,6 +13,7 @@ import { emailOAuthReadiness } from "./email/oauth-config.js";
 import { createEmailOAuthRouter } from "./email/oauth-routes.js";
 import { createEmailInboxRouter } from "./email/inbox-routes.js";
 import { startEmailSyncWorker } from "./email/sync-worker.js";
+import { configureRedisEmailSyncTelemetry } from "./email/email-sync-observability.js";
 import { createNativeImapRouter } from "./email/native-imap-routes.js";
 import { createUnipileRouter } from "./channels/unipile-routes.js";
 import { createMessagingRouter } from "./channels/messaging-routes.js";
@@ -104,6 +105,13 @@ app.get("/api/v1/providers/readiness", (_request, response) => {
 const redis = process.env.REDIS_URL
   ? new Redis(process.env.REDIS_URL, { lazyConnect: true, maxRetriesPerRequest: 1, enableOfflineQueue: false })
   : undefined;
+if (redis) {
+  configureRedisEmailSyncTelemetry({
+    hincrby: (key, field, increment) => redis.hincrby(key, field, increment),
+    hset: (key, field, value) => redis.hset(key, field, value),
+    hgetall: (key) => redis.hgetall(key),
+  });
+}
 const authRateLimit = redis ? createRedisAuthRateLimit(redis) : createAuthRateLimit();
 
 app.use("/api/v1/auth", (_request, response, next) => {
