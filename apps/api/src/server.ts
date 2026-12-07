@@ -37,6 +37,7 @@ import { startUnipileWebhookRecoveryWorker } from "./channels/unipile-webhook-re
 import { createSessionToken, hashPassword, sessionAuth, verifyPasswordOrDummy } from "./security/auth.js";
 import { createApiRateLimit, createAuthRateLimit, createRedisApiRateLimit, createRedisAuthRateLimit } from "./security/rate-limit.js";
 import { parseAllowedOrigins } from "./security/http-config.js";
+import { startSessionCleanupWorker } from "./security/session-cleanup-worker.js";
 
 const app = express();
 const prisma = new PrismaClient();
@@ -317,6 +318,7 @@ const stopTelegramWebhookRecovery = startTelegramWebhookRecoveryWorker(prisma, r
 const stopEmailSync = startEmailSyncWorker(prisma, recoveryWorkerOptions);
 const stopInstagramTokenRefresh = startInstagramTokenRefreshWorker(prisma, recoveryWorkerOptions);
 const stopInstagramMediaRetention = startInstagramMediaRetentionWorker(prisma, recoveryWorkerOptions);
+const stopSessionCleanup = startSessionCleanupWorker(prisma);
 
 let shutdownPromise: Promise<void> | undefined;
 function shutdown(): Promise<void> {
@@ -330,6 +332,7 @@ function shutdown(): Promise<void> {
         stopEmailSync(),
         stopInstagramTokenRefresh(),
         stopInstagramMediaRetention(),
+        stopSessionCleanup(),
       ]);
       await serverClosed;
       await prisma.$disconnect();
