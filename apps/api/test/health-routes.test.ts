@@ -127,7 +127,7 @@ describe("health endpoints", () => {
       outboundDelivery: { groupBy: async () => [] },
     } as unknown as PrismaClient;
     const fetchRoute = await requestWith(prisma, "test-metrics-token-0123456789abcdef0123456789abcdef");
-    const response = await fetchRoute("/health/metrics", "Bearer a-long-test-secret");
+    const response = await fetchRoute("/health/metrics", "Bearer test-metrics-token-0123456789abcdef0123456789abcdef");
     assert.equal(response.status, 503);
     assert.equal(response.headers.get("cache-control"), "no-store");
     assert.deepEqual(await response.json(), { error: "Metrics temporarily unavailable" });
