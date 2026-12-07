@@ -94,6 +94,21 @@ describe("email sync observability", () => {
     configureRedisEmailSyncTelemetry(undefined);
   });
 
+
+  it("contains synchronous Redis client exceptions without throwing into the worker", async () => {
+    configureRedisEmailSyncTelemetry({
+      hincrby() { throw new Error("synchronous redis failure"); },
+      eval() { throw new Error("synchronous redis failure"); },
+      async hgetall() { return {}; },
+    });
+    assert.doesNotThrow(() => recordEmailSyncAccountConsidered());
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    const snapshot = await getEmailSyncMetricsSnapshot();
+    assert.equal(snapshot.telemetryScope, "redis_shared");
+    assert.ok(snapshot.telemetryWriteFailures >= 1);
+    configureRedisEmailSyncTelemetry(undefined);
+  });
+
   it("does not allow the active cycle gauge to become negative", () => {
     const before = getEmailSyncMetrics();
     recordEmailSyncCycleCompleted();
