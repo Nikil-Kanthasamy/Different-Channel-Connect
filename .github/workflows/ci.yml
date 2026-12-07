@@ -78,7 +78,6 @@ jobs:
           SQL
           DATABASE_URL="$LEGACY_DATABASE_URL" npx prisma migrate resolve --applied 0001_initial --schema ../../prisma/schema.prisma
           DATABASE_URL="$LEGACY_DATABASE_URL" npm run db:migrate:deploy
-          psql "$LEGACY_DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
           test "$(psql "$LEGACY_DATABASE_URL" -Atc "SELECT count(*) FROM \"Tenant\" WHERE \"id\" = 'baseline-tenant'")" = "1"
           test "$(psql "$LEGACY_DATABASE_URL" -Atc "SELECT count(*) FROM \"User\" WHERE \"id\" = 'baseline-user' AND \"tenantId\" = 'baseline-tenant'")" = "1"
           test "$(psql "$LEGACY_DATABASE_URL" -Atc "SELECT count(*) FROM \"Session\" WHERE \"id\" = 'baseline-session' AND \"userId\" = 'baseline-user'")" = "1"
