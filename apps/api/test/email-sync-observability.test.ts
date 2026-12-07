@@ -56,24 +56,28 @@ describe("email sync observability", () => {
       },
       async eval(_script, _numberOfKeys, key, field, value) {
         assert.equal(key, "dcc:metrics:email-sync:v1");
-        values[field] = value;
+        if (!values[field] || values[field] < value) values[field] = value;
         return 1;
       },
       async hgetall() { return { ...values }; },
     });
 
     const startedAt = new Date("2026-12-07T02:00:00.000Z");
+    recordEmailSyncCycleStarted(new Date("2026-12-07T02:00:02.000Z"));
     recordEmailSyncCycleStarted(startedAt);
     recordEmailSyncAccountConsidered();
     recordEmailSyncAccountRunFailure(startedAt);
+    recordEmailSyncCycleCompleted(startedAt);
+    recordEmailSyncCycleCompleted(startedAt);
     await new Promise<void>((resolve) => setImmediate(resolve));
 
     const snapshot = await getEmailSyncMetricsSnapshot();
     assert.equal(snapshot.telemetryScope, "redis_shared");
-    assert.equal(snapshot.cyclesStarted, 1);
+    assert.equal(snapshot.cyclesStarted, 2);
+    assert.equal(snapshot.cyclesCompleted, 2);
     assert.equal(snapshot.accountRunsConsidered, 1);
     assert.equal(snapshot.accountRunFailures, 1);
-    assert.equal(snapshot.lastCycleStartedAt, startedAt.toISOString());
+    assert.equal(snapshot.lastCycleStartedAt, "2026-12-07T02:00:02.000Z");
     assert.equal(snapshot.activeCycles, getEmailSyncMetrics().activeCycles);
     configureRedisEmailSyncTelemetry(undefined);
   });
