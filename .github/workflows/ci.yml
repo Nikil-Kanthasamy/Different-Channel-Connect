@@ -49,8 +49,8 @@ jobs:
         with:
           name: prisma-migrations
           path: |
-            ../../prisma/migrations/**/*.sql
-            ../../prisma/migrations/migration_lock.toml
+            prisma/migrations/**/*.sql
+            prisma/migrations/migration_lock.toml
           if-no-files-found: error
           retention-days: 14
       - name: Apply generated migration to a clean PostgreSQL database
