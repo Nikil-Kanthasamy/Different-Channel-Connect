@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   getEmailSyncMetrics,
-  recordEmailSyncAccountAttempt,
-  recordEmailSyncAccountFailed,
-  recordEmailSyncAccountSucceeded,
+  recordEmailSyncAccountConsidered,
+  recordEmailSyncAccountRunFailure,
+  recordEmailSyncAccountWithoutError,
   recordEmailSyncCycleCompleted,
   recordEmailSyncCycleStarted,
 } from "../src/email/email-sync-observability.js";
@@ -17,19 +17,19 @@ describe("email sync observability", () => {
     const before = getEmailSyncMetrics();
 
     recordEmailSyncCycleStarted(startedAt);
-    recordEmailSyncAccountAttempt();
-    recordEmailSyncAccountSucceeded();
-    recordEmailSyncAccountAttempt();
-    recordEmailSyncAccountFailed(failedAt);
+    recordEmailSyncAccountConsidered();
+    recordEmailSyncAccountWithoutError();
+    recordEmailSyncAccountConsidered();
+    recordEmailSyncAccountRunFailure(failedAt);
     recordEmailSyncCycleCompleted(completedAt);
 
     const after = getEmailSyncMetrics();
     assert.equal(after.cyclesStarted, before.cyclesStarted + 1);
     assert.equal(after.cyclesCompleted, before.cyclesCompleted + 1);
     assert.equal(after.activeCycles, before.activeCycles);
-    assert.equal(after.accountsAttempted, before.accountsAttempted + 2);
-    assert.equal(after.accountsSucceeded, before.accountsSucceeded + 1);
-    assert.equal(after.accountsFailed, before.accountsFailed + 1);
+    assert.equal(after.accountRunsConsidered, before.accountRunsConsidered + 2);
+    assert.equal(after.accountRunsWithoutError, before.accountRunsWithoutError + 1);
+    assert.equal(after.accountRunFailures, before.accountRunFailures + 1);
     assert.equal(after.lastCycleStartedAt, startedAt.toISOString());
     assert.equal(after.lastCycleCompletedAt, completedAt.toISOString());
     assert.equal(after.lastAccountFailureAt, failedAt.toISOString());
