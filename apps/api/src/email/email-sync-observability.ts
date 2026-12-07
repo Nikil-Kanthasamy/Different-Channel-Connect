@@ -13,6 +13,18 @@ export interface EmailSyncMetrics {
   lastCycleFailureAt: string | null;
 }
 
+export interface EmailSyncMetricsSnapshot extends EmailSyncMetrics {
+  telemetryScope: "process_local" | "redis_shared";
+  telemetryWriteFailures: number;
+}
+
+export interface RedisEmailSyncTelemetryClient {
+  hincrby(key: string, field: string, increment: number): Promise<number>;
+  hset(key: string, field: string, value: string): Promise<number>;
+  hgetall(key: string): Promise<Record<string, string>>;
+}
+
+const TELEMETRY_KEY = "dcc:metrics:email-sync:v1";
 const metrics: EmailSyncMetrics = {
   cyclesStarted: 0,
   cyclesCompleted: 0,
@@ -27,41 +39,109 @@ const metrics: EmailSyncMetrics = {
   lastAccountFailureAt: null,
   lastCycleFailureAt: null,
 };
+let redisTelemetry: RedisEmailSyncTelemetryClient | undefined;
+let telemetryWriteFailures = 0;
+
+export function configureRedisEmailSyncTelemetry(client?: RedisEmailSyncTelemetryClient): void {
+  redisTelemetry = client;
+}
+
+function recordCounter(field: keyof Pick<EmailSyncMetrics,
+  "cyclesStarted" | "cyclesCompleted" | "accountRunsConsidered" |
+  "accountRunsWithoutError" | "accountRunFailures" |
+  "accountRunsSkippedByLease" | "cyclesFailed"
+>, timestampField?: keyof Pick<EmailSyncMetrics,
+  "lastCycleStartedAt" | "lastCycleCompletedAt" | "lastAccountFailureAt" | "lastCycleFailureAt"
+>, timestamp?: string): void {
+  if (!redisTelemetry) return;
+  const client = redisTelemetry;
+  const writes: Promise<unknown>[] = [client.hincrby(TELEMETRY_KEY, field, 1)];
+  if (timestampField && timestamp) writes.push(client.hset(TELEMETRY_KEY, timestampField, timestamp));
+  void Promise.all(writes).catch(() => { telemetryWriteFailures += 1; });
+}
+
+function applyTimestamp(field: keyof Pick<EmailSyncMetrics,
+  "lastCycleStartedAt" | "lastCycleCompletedAt" | "lastAccountFailureAt" | "lastCycleFailureAt"
+>, now: Date): string {
+  const value = now.toISOString();
+  metrics[field] = value;
+  return value;
+}
 
 export function recordEmailSyncCycleStarted(now = new Date()): void {
   metrics.cyclesStarted += 1;
   metrics.activeCycles += 1;
-  metrics.lastCycleStartedAt = now.toISOString();
+  recordCounter("cyclesStarted", "lastCycleStartedAt", applyTimestamp("lastCycleStartedAt", now));
 }
 
 export function recordEmailSyncCycleCompleted(now = new Date()): void {
   metrics.cyclesCompleted += 1;
   metrics.activeCycles = Math.max(0, metrics.activeCycles - 1);
-  metrics.lastCycleCompletedAt = now.toISOString();
+  recordCounter("cyclesCompleted", "lastCycleCompletedAt", applyTimestamp("lastCycleCompletedAt", now));
 }
 
 export function recordEmailSyncCycleFailure(now = new Date()): void {
   metrics.cyclesFailed += 1;
-  metrics.lastCycleFailureAt = now.toISOString();
+  recordCounter("cyclesFailed", "lastCycleFailureAt", applyTimestamp("lastCycleFailureAt", now));
 }
 
 export function recordEmailSyncAccountSkippedByLease(): void {
   metrics.accountRunsSkippedByLease += 1;
+  recordCounter("accountRunsSkippedByLease");
 }
 
 export function recordEmailSyncAccountConsidered(): void {
   metrics.accountRunsConsidered += 1;
+  recordCounter("accountRunsConsidered");
 }
 
 export function recordEmailSyncAccountWithoutError(): void {
   metrics.accountRunsWithoutError += 1;
+  recordCounter("accountRunsWithoutError");
 }
 
 export function recordEmailSyncAccountRunFailure(now = new Date()): void {
   metrics.accountRunFailures += 1;
-  metrics.lastAccountFailureAt = now.toISOString();
+  recordCounter("accountRunFailures", "lastAccountFailureAt", applyTimestamp("lastAccountFailureAt", now));
 }
 
 export function getEmailSyncMetrics(): EmailSyncMetrics {
   return { ...metrics };
+}
+
+/**
+ * Returns Redis-backed cumulative counters when configured. The active-cycle
+ * gauge and telemetry-write failure count remain process-local because a
+ * crashed replica cannot reliably decrement a shared gauge.
+ */
+export async function getEmailSyncMetricsSnapshot(): Promise<EmailSyncMetricsSnapshot> {
+  if (!redisTelemetry) {
+    return { ...metrics, telemetryScope: "process_local", telemetryWriteFailures };
+  }
+  try {
+    const shared = await redisTelemetry.hgetall(TELEMETRY_KEY);
+    const numberFields = [
+      "cyclesStarted", "cyclesCompleted", "accountRunsConsidered",
+      "accountRunsWithoutError", "accountRunFailures",
+      "accountRunsSkippedByLease", "cyclesFailed",
+    ] as const;
+    const timestampFields = [
+      "lastCycleStartedAt", "lastCycleCompletedAt",
+      "lastAccountFailureAt", "lastCycleFailureAt",
+    ] as const;
+    const snapshot: EmailSyncMetricsSnapshot = {
+      ...metrics,
+      telemetryScope: "redis_shared",
+      telemetryWriteFailures,
+    };
+    for (const field of numberFields) {
+      const parsed = Number(shared[field]);
+      snapshot[field] = Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : 0;
+    }
+    for (const field of timestampFields) snapshot[field] = shared[field] || null;
+    return snapshot;
+  } catch {
+    telemetryWriteFailures += 1;
+    return { ...metrics, telemetryScope: "process_local", telemetryWriteFailures };
+  }
 }
