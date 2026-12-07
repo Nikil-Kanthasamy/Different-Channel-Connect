@@ -711,15 +711,19 @@ export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWor
         try {
           recordEmailSyncAccountConsidered();
           if (options.leaseClient) {
+            let leaseLost = false;
             const acquired = await runWithRedisLease(
               options.leaseClient,
               "email-sync:account:" + account.id,
               () => syncAccount(account),
               {
                 ttlMs: options.leaseTtlMs ?? 5 * 60_000,
-                onLeaseLost: (error) => options.onError?.(account.id, error),
+                onLeaseLost: () => { leaseLost = true; },
               },
             );
+            if (!acquired && leaseLost) {
+              throw new Error("Redis email sync lease was lost while processing the account");
+            }
             if (!acquired) {
               recordEmailSyncAccountSkippedByLease();
               continue;
