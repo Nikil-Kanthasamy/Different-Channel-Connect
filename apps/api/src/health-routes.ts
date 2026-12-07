@@ -35,9 +35,12 @@ export function createHealthRouter(prisma: PrismaClient, metricsToken = process.
     }
     try {
       const cutoff = new Date(Date.now() - 5 * 60_000);
-      const [pendingWebhooks, staleWebhooks, accountStatuses, deliveryStatuses] = await Promise.all([
+      const [pendingWebhooks, staleWebhooks, erroredWebhooks, oldestPendingWebhook, pendingWebhooksByProvider, accountStatuses, deliveryStatuses] = await Promise.all([
         prisma.providerEvent.count({ where: { processedAt: null } }),
         prisma.providerEvent.count({ where: { processedAt: null, receivedAt: { lt: cutoff } } }),
+        prisma.providerEvent.count({ where: { processedAt: null, processingError: { not: null } } }),
+        prisma.providerEvent.aggregate({ where: { processedAt: null }, _min: { receivedAt: true } }),
+        prisma.providerEvent.groupBy({ by: ["provider"], where: { processedAt: null }, _count: { _all: true } }),
         prisma.channelAccount.groupBy({ by: ["status"], _count: { _all: true } }),
         prisma.outboundDelivery.groupBy({ by: ["status"], _count: { _all: true } }),
       ]);
