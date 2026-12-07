@@ -61,7 +61,14 @@ describe("health endpoints", () => {
     assert.equal(response.headers.get("cache-control"), "no-store");
   });
 
-  it("hides metrics when the configured bearer token is too short", async () => {\n    const fetchRoute = await requestWith({}, "short-token");\n    const response = await fetchRoute("/health/metrics", "Bearer short-token");\n    assert.equal(response.status, 404);\n    assert.equal(response.headers.get("cache-control"), "no-store");\n  });\n\n  it("rejects missing, malformed, and incorrect metrics credentials", async () => {
+  it("hides metrics when the configured bearer token is too short", async () => {
+    const fetchRoute = await requestWith({}, "short-token");
+    const response = await fetchRoute("/health/metrics", "Bearer short-token");
+    assert.equal(response.status, 404);
+    assert.equal(response.headers.get("cache-control"), "no-store");
+  });
+
+  it("rejects missing, malformed, and incorrect metrics credentials", async () => {
     const fetchRoute = await requestWith({}, "test-metrics-token-0123456789abcdef0123456789abcdef");
     for (const response of [
       await fetchRoute("/health/metrics"),
