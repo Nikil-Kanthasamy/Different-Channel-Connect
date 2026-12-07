@@ -1,6 +1,7 @@
 import express, { type Router } from "express";
 import { timingSafeEqual } from "node:crypto";
 import type { PrismaClient } from "@prisma/client";
+import { getEmailSyncMetrics } from "./email/email-sync-observability.js";
 
 const SERVICE = "different-channel-connect-api";
 
@@ -56,6 +57,7 @@ export function createHealthRouter(prisma: PrismaClient, metricsToken = process.
         pendingWebhookReceiptsByProvider: Object.fromEntries(pendingWebhooksByProvider.map((item) => [item.provider, item._count._all])),
         accountsByStatus: Object.fromEntries(accountStatuses.map((item) => [item.status, item._count._all])),
         outboundDeliveriesByStatus: Object.fromEntries(deliveryStatuses.map((item) => [item.status, item._count._all])),
+        emailSync: getEmailSyncMetrics(),
       });
     } catch {
       response.status(503).json({ error: "Metrics temporarily unavailable" });
