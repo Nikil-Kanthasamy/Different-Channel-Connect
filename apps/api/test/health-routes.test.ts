@@ -114,7 +114,7 @@ describe("health endpoints", () => {
     assert.equal(typeof body.uptimeSeconds, "number");
     assert.equal(typeof body.emailSync, "object");
     const emailSync = body.emailSync as Record<string, unknown>;
-    for (const field of ["cyclesStarted", "cyclesCompleted", "activeCycles", "accountRunsConsidered", "accountRunsWithoutError", "accountRunFailures"]) {
+    for (const field of ["cyclesStarted", "cyclesCompleted", "activeCycles", "accountRunsConsidered", "accountRunsWithoutError", "accountRunFailures", "accountRunsSkippedByLease", "cyclesFailed"]) {
       assert.equal(typeof emailSync[field], "number");
     }
     assert.equal("accountId" in emailSync, false);
