@@ -8,6 +8,10 @@ describe("authentication primitives", () => {
     assert.notEqual(encoded, "a-long-test-password-123");
     assert.equal(await verifyPassword("a-long-test-password-123", encoded), true);
     assert.equal(await verifyPassword("incorrect-password-456", encoded), false);
+    assert.equal(await verifyPassword("anything", "invalid"), false);
+    assert.equal(await verifyPassword("anything", "scrypt$"), false);
+    assert.equal(await verifyPassword("anything", "scrypt$c2FsdA$aGFzaA"), false);
+    assert.equal(await verifyPassword("anything", encoded + "$extra"), false);
   });
 
   it("rejects weak passwords", async () => {
