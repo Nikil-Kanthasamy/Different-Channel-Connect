@@ -36,13 +36,14 @@ import { handleUnipileWebhook } from "./channels/unipile-webhook.js";
 import { startUnipileWebhookRecoveryWorker } from "./channels/unipile-webhook-recovery.js";
 import { createSessionToken, hashPassword, sessionAuth, verifyPasswordOrDummy } from "./security/auth.js";
 import { createApiRateLimit, createAuthRateLimit, createRedisApiRateLimit, createRedisAuthRateLimit } from "./security/rate-limit.js";
+import { parseAllowedOrigins } from "./security/http-config.js";
 
 const app = express();
 const prisma = new PrismaClient();
 const port = Number(process.env.PORT ?? 4101);
 
 app.use(helmet());
-app.use(cors({ origin: process.env.WEB_ORIGIN?.split(",") ?? false }));
+app.use(cors({ origin: parseAllowedOrigins(process.env.WEB_ORIGIN) }));
 app.post("/api/v1/channels/webhook/unipile", express.raw({ type: "application/json", limit: "2mb" }), async (request, response) => {
   try {
     const rawBody = Buffer.isBuffer(request.body) ? request.body : Buffer.from([]);
