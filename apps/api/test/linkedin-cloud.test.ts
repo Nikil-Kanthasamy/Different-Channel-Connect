@@ -101,7 +101,7 @@ describe("LinkedIn native member posting", () => {
 });
 
 describe("LinkedIn organization publishing and media", () => {
-  it("initializes an organization-owned image upload and transfers image bytes to LinkedIn", async () => {
+  it("initializes an organization-owned image upload, transfers bytes, and waits until the image is available", async () => {
     const calls: Array<{ url: string; method: string; headers: Headers }> = [];
     const result = await uploadLinkedInOrganizationImage({
       accessToken: "organization-token",
@@ -109,28 +109,6 @@ describe("LinkedIn organization publishing and media", () => {
       image: new Uint8Array([1, 2, 3, 4]),
       mimeType: "image/png",
       version: "202612",
-    }, async (url, init) => {
-      const headers = new Headers(init?.headers);
-      calls.push({ url: String(url), method: init?.method ?? "GET", headers });
-      if (calls.length === 1) {
-        assert.deepEqual(JSON.parse(String(init?.body)), {
-          initializeUploadRequest: { owner: "urn:li:organization:123456" },
-        });
-        return new Response(JSON.stringify({
-          value: { uploadUrl: "https://www.linkedin.com/dms-uploads/test-upload", image: "urn:li:image:asset_123" },
-        }));
-      }
-      if (calls.length === 2) {
-        assert.equal(String(url), "https://www.linkedin.com/dms-uploads/test-upload");
-        assert.equal(init?.method, "PUT");
-        assert.equal(headers.get("Content-Type"), "image/png");
-        assert.equal(await new Response(init?.body).arrayBuffer().then((b) => b.byteLength), 4);
-        return new Response(null, { status: 201 });
-      }
-      assert.equal(String(url), "https://api.linkedin.com/rest/images/urn%3Ali%3Aimage%3Aasset_123");
-      assert.equal(init?.method, "GET");
-      assert.equal(headers.get("LinkedIn-Version"), "202612");
-      return new Response(JSON.stringify({ status: "AVAILABLE" }));
     }, async (url, init) => {
       const headers = new Headers(init?.headers);
       calls.push({ url: String(url), method: init?.method ?? "GET", headers });
