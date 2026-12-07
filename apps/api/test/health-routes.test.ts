@@ -61,8 +61,8 @@ describe("health endpoints", () => {
     assert.equal(response.headers.get("cache-control"), "no-store");
   });
 
-  it("rejects missing, malformed, and incorrect metrics credentials", async () => {
-    const fetchRoute = await requestWith({}, "a-long-test-secret");
+  it("hides metrics when the configured bearer token is too short", async () => {\n    const fetchRoute = await requestWith({}, "short-token");\n    const response = await fetchRoute("/health/metrics", "Bearer short-token");\n    assert.equal(response.status, 404);\n    assert.equal(response.headers.get("cache-control"), "no-store");\n  });\n\n  it("rejects missing, malformed, and incorrect metrics credentials", async () => {
+    const fetchRoute = await requestWith({}, "test-metrics-token-0123456789abcdef0123456789abcdef");
     for (const response of [
       await fetchRoute("/health/metrics"),
       await fetchRoute("/health/metrics", "Basic a-long-test-secret"),
@@ -92,7 +92,7 @@ describe("health endpoints", () => {
         { status: "FAILED", _count: { _all: 2 } },
       ] },
     } as unknown as PrismaClient;
-    const fetchRoute = await requestWith(prisma, "a-long-test-secret");
+    const fetchRoute = await requestWith(prisma, "test-metrics-token-0123456789abcdef0123456789abcdef");
     const response = await fetchRoute("/health/metrics", "Bearer a-long-test-secret");
     assert.equal(response.status, 200);
     assert.equal(response.headers.get("cache-control"), "no-store");
@@ -119,7 +119,7 @@ describe("health endpoints", () => {
       channelAccount: { groupBy: async () => [] },
       outboundDelivery: { groupBy: async () => [] },
     } as unknown as PrismaClient;
-    const fetchRoute = await requestWith(prisma, "a-long-test-secret");
+    const fetchRoute = await requestWith(prisma, "test-metrics-token-0123456789abcdef0123456789abcdef");
     const response = await fetchRoute("/health/metrics", "Bearer a-long-test-secret");
     assert.equal(response.status, 503);
     assert.equal(response.headers.get("cache-control"), "no-store");
