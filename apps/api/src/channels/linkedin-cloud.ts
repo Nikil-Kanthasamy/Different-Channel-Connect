@@ -137,7 +137,11 @@ export async function uploadLinkedInOrganizationImage(input: {
   image: Uint8Array;
   mimeType: string;
   version: string;
-}, fetcher: typeof fetch = fetch): Promise<{ imageUrn: string }> {
+}, fetcher: typeof fetch = fetch, polling: {
+  pollIntervalMs?: number;
+  maxPollAttempts?: number;
+  sleep?: (milliseconds: number) => Promise<void>;
+} = {}): Promise<{ imageUrn: string }> {
   if (!input.accessToken.trim()) throw new Error("LinkedIn access token is required");
   if (!/^[0-9]{1,30}$/.test(input.organizationId)) throw new Error("LinkedIn organization ID is invalid");
   if (!input.image.byteLength || input.image.byteLength > 8 * 1024 * 1024) throw new Error("LinkedIn images must be between 1 byte and 8 MiB");
@@ -174,7 +178,36 @@ export async function uploadLinkedInOrganizationImage(input: {
     redirect: "error",
   });
   if (!uploaded.ok) throw new LinkedInApiError(uploaded.status, "LinkedIn image upload failed (" + uploaded.status + "): " + await responseError(uploaded));
-  return { imageUrn };
+
+  // The Images API processes uploads asynchronously and cannot guarantee that the
+  // asset is usable as soon as the byte-transfer request succeeds. Do not create a
+  // post until LinkedIn reports AVAILABLE.
+  const pollIntervalMs = polling.pollIntervalMs ?? 500;
+  const maxPollAttempts = polling.maxPollAttempts ?? 20;
+  if (!Number.isSafeInteger(pollIntervalMs) || pollIntervalMs < 0) throw new Error("pollIntervalMs must be a non-negative integer");
+  if (!Number.isSafeInteger(maxPollAttempts) || maxPollAttempts < 1 || maxPollAttempts > 60) throw new Error("maxPollAttempts must be between 1 and 60");
+  const sleep = polling.sleep ?? ((milliseconds: number) => new Promise<void>((resolve) => setTimeout(resolve, milliseconds)));
+  for (let attempt = 0; attempt < maxPollAttempts; attempt += 1) {
+    const statusResponse = await fetcher("https://api.linkedin.com/rest/images/" + encodeURIComponent(imageUrn), {
+      method: "GET",
+      headers,
+      redirect: "error",
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (!statusResponse.ok) {
+      throw new LinkedInApiError(statusResponse.status, "LinkedIn image status lookup failed (" + statusResponse.status + "): " + await responseError(statusResponse));
+    }
+    const statusPayload = await statusResponse.json() as { status?: string };
+    if (statusPayload.status === "AVAILABLE") return { imageUrn };
+    if (statusPayload.status === "PROCESSING_FAILED") {
+      throw new Error("LinkedIn could not process the uploaded image");
+    }
+    if (statusPayload.status !== "PROCESSING" && statusPayload.status !== "WAITING_UPLOAD") {
+      throw new Error("LinkedIn returned an unknown image processing status");
+    }
+    if (attempt + 1 < maxPollAttempts) await sleep(pollIntervalMs);
+  }
+  throw new Error("LinkedIn image is still processing; no post was created. Please retry shortly.");
 }
 
 /** Publishes an organization-authored organic post, optionally with one uploaded image. */
