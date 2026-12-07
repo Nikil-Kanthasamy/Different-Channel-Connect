@@ -4,6 +4,8 @@ import {
   getEmailSyncMetrics,
   recordEmailSyncAccountConsidered,
   recordEmailSyncAccountRunFailure,
+  recordEmailSyncAccountSkippedByLease,
+  recordEmailSyncCycleFailure,
   recordEmailSyncAccountWithoutError,
   recordEmailSyncCycleCompleted,
   recordEmailSyncCycleStarted,
@@ -14,6 +16,7 @@ describe("email sync observability", () => {
     const startedAt = new Date("2026-12-07T01:00:00.000Z");
     const completedAt = new Date("2026-12-07T01:01:00.000Z");
     const failedAt = new Date("2026-12-07T01:00:30.000Z");
+    const cycleFailedAt = new Date("2026-12-07T01:00:45.000Z");
     const before = getEmailSyncMetrics();
 
     recordEmailSyncCycleStarted(startedAt);
@@ -21,6 +24,8 @@ describe("email sync observability", () => {
     recordEmailSyncAccountWithoutError();
     recordEmailSyncAccountConsidered();
     recordEmailSyncAccountRunFailure(failedAt);
+    recordEmailSyncAccountSkippedByLease();
+    recordEmailSyncCycleFailure(cycleFailedAt);
     recordEmailSyncCycleCompleted(completedAt);
 
     const after = getEmailSyncMetrics();
@@ -30,9 +35,12 @@ describe("email sync observability", () => {
     assert.equal(after.accountRunsConsidered, before.accountRunsConsidered + 2);
     assert.equal(after.accountRunsWithoutError, before.accountRunsWithoutError + 1);
     assert.equal(after.accountRunFailures, before.accountRunFailures + 1);
+    assert.equal(after.accountRunsSkippedByLease, before.accountRunsSkippedByLease + 1);
+    assert.equal(after.cyclesFailed, before.cyclesFailed + 1);
     assert.equal(after.lastCycleStartedAt, startedAt.toISOString());
     assert.equal(after.lastCycleCompletedAt, completedAt.toISOString());
     assert.equal(after.lastAccountFailureAt, failedAt.toISOString());
+    assert.equal(after.lastCycleFailureAt, cycleFailedAt.toISOString());
     assert.equal("accountId" in after, false);
   });
 
