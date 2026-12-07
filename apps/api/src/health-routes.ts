@@ -21,6 +21,8 @@ export function createHealthRouter(prisma: PrismaClient, metricsToken = process.
   });
 
   router.get("/health/metrics", async (request, response) => {
+    // Operational metrics are sensitive even when the request is unauthorized or disabled.
+    response.setHeader("Cache-Control", "no-store");
     if (!metricsToken) {
       response.status(404).end();
       return;
@@ -44,7 +46,6 @@ export function createHealthRouter(prisma: PrismaClient, metricsToken = process.
         prisma.channelAccount.groupBy({ by: ["status"], _count: { _all: true } }),
         prisma.outboundDelivery.groupBy({ by: ["status"], _count: { _all: true } }),
       ]);
-      response.setHeader("Cache-Control", "no-store");
       response.json({
         service: SERVICE,
         uptimeSeconds: Math.floor(process.uptime()),
