@@ -81,7 +81,7 @@ describe("email sync observability", () => {
   it("falls back to local counters when shared telemetry cannot be read", async () => {
     configureRedisEmailSyncTelemetry({
       async hincrby() { throw new Error("redis unavailable"); },
-      async hset() { throw new Error("redis unavailable"); },
+      async eval() { throw new Error("redis unavailable"); },
       async hgetall() { throw new Error("redis unavailable"); },
     });
     const snapshot = await getEmailSyncMetricsSnapshot();
