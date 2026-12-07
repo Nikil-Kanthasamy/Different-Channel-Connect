@@ -112,6 +112,12 @@ describe("health endpoints", () => {
     assert.deepEqual(body.accountsByStatus, { CONNECTED: 3, RECONNECT_REQUIRED: 1 });
     assert.deepEqual(body.outboundDeliveriesByStatus, { SENT: 9, FAILED: 2 });
     assert.equal(typeof body.uptimeSeconds, "number");
+    assert.equal(typeof body.emailSync, "object");
+    const emailSync = body.emailSync as Record<string, unknown>;
+    for (const field of ["cyclesStarted", "cyclesCompleted", "activeCycles", "accountsAttempted", "accountsSucceeded", "accountsFailed"]) {
+      assert.equal(typeof emailSync[field], "number");
+    }
+    assert.equal("accountId" in emailSync, false);
     assert.equal("tenantId" in body, false);
     assert.equal("payload" in body, false);
   });
