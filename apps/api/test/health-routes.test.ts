@@ -69,7 +69,14 @@ describe("health endpoints", () => {
 
   it("returns only aggregate metrics with no-store caching after authentication", async () => {
     const prisma = {
-      providerEvent: { count: async () => 7 },
+      providerEvent: {
+        count: async () => 7,
+        aggregate: async () => ({ _min: { receivedAt: new Date("2026-12-07T00:00:00.000Z") } }),
+        groupBy: async () => [
+          { provider: "WHATSAPP", _count: { _all: 5 } },
+          { provider: "INSTAGRAM", _count: { _all: 2 } },
+        ],
+      },
       channelAccount: { groupBy: async () => [
         { status: "CONNECTED", _count: { _all: 3 } },
         { status: "RECONNECT_REQUIRED", _count: { _all: 1 } },
@@ -86,6 +93,9 @@ describe("health endpoints", () => {
     const body = await response.json() as Record<string, unknown>;
     assert.equal(body.pendingWebhookReceipts, 7);
     assert.equal(body.webhookReceiptsOlderThanFiveMinutes, 7);
+    assert.equal(body.webhookReceiptsWithProcessingErrors, 7);
+    assert.equal(body.oldestPendingWebhookReceivedAt, "2026-12-07T00:00:00.000Z");
+    assert.deepEqual(body.pendingWebhookReceiptsByProvider, { WHATSAPP: 5, INSTAGRAM: 2 });
     assert.deepEqual(body.accountsByStatus, { CONNECTED: 3, RECONNECT_REQUIRED: 1 });
     assert.deepEqual(body.outboundDeliveriesByStatus, { SENT: 9, FAILED: 2 });
     assert.equal(typeof body.uptimeSeconds, "number");
@@ -95,7 +105,11 @@ describe("health endpoints", () => {
 
   it("returns 503 when metric aggregation fails", async () => {
     const prisma = {
-      providerEvent: { count: async () => { throw new Error("database down"); } },
+      providerEvent: {
+        count: async () => { throw new Error("database down"); },
+        aggregate: async () => ({ _min: { receivedAt: null } }),
+        groupBy: async () => [],
+      },
       channelAccount: { groupBy: async () => [] },
       outboundDelivery: { groupBy: async () => [] },
     } as unknown as PrismaClient;
