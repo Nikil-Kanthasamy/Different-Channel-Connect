@@ -20,11 +20,18 @@ export interface EmailSyncMetricsSnapshot extends EmailSyncMetrics {
 
 export interface RedisEmailSyncTelemetryClient {
   hincrby(key: string, field: string, increment: number): Promise<number>;
-  hset(key: string, field: string, value: string): Promise<number>;
+  eval(script: string, numberOfKeys: number, ...args: string[]): Promise<unknown>;
   hgetall(key: string): Promise<Record<string, string>>;
 }
 
 const TELEMETRY_KEY = "dcc:metrics:email-sync:v1";
+const SET_LATEST_TIMESTAMP_SCRIPT = `
+local current = redis.call("HGET", KEYS[1], ARGV[1])
+if (not current) or (current < ARGV[2]) then
+  return redis.call("HSET", KEYS[1], ARGV[1], ARGV[2])
+end
+return 0
+`;
 const metrics: EmailSyncMetrics = {
   cyclesStarted: 0,
   cyclesCompleted: 0,
@@ -56,7 +63,9 @@ function recordCounter(field: keyof Pick<EmailSyncMetrics,
   if (!redisTelemetry) return;
   const client = redisTelemetry;
   const writes: Promise<unknown>[] = [client.hincrby(TELEMETRY_KEY, field, 1)];
-  if (timestampField && timestamp) writes.push(client.hset(TELEMETRY_KEY, timestampField, timestamp));
+  if (timestampField && timestamp) {
+    writes.push(client.eval(SET_LATEST_TIMESTAMP_SCRIPT, 1, TELEMETRY_KEY, timestampField, timestamp));
+  }
   void Promise.all(writes).catch(() => { telemetryWriteFailures += 1; });
 }
 
