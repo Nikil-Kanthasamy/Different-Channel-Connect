@@ -61,6 +61,33 @@ describe("evaluateAccountCapacity", () => {
     })?.allowed, false);
   });
 
+
+  it("fails closed for non-finite, fractional, or unsafe capacity values", () => {
+    for (const configuredMaximum of [Number.POSITIVE_INFINITY, Number.NaN, 10.5, Number.MAX_SAFE_INTEGER + 1]) {
+      const result = evaluateAccountCapacity({
+        providerId: "gmail",
+        currentCount: 0,
+        requestedCount: 1,
+        configuredMaximum,
+      });
+      assert.equal(result?.allowed, false);
+      assert.equal(result?.configuredMaximum, 0);
+      assert.equal(result?.remainingAfterRequest, 0);
+    }
+    assert.equal(evaluateAccountCapacity({
+      providerId: "gmail",
+      currentCount: Number.MAX_SAFE_INTEGER + 1,
+      requestedCount: 1,
+      configuredMaximum: 10,
+    })?.allowed, false);
+    assert.equal(evaluateAccountCapacity({
+      providerId: "gmail",
+      currentCount: 0,
+      requestedCount: 1.5,
+      configuredMaximum: 10,
+    })?.allowed, false);
+  });
+
   it("rejects unknown providers", () => {
     assert.equal(evaluateAccountCapacity({
       providerId: "unknown",
