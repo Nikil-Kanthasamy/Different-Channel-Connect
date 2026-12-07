@@ -25,11 +25,21 @@ export async function hashPassword(password: string): Promise<string> {
 }
 
 export async function verifyPassword(password: string, encoded: string): Promise<boolean> {
-  const [scheme, saltText, hashText] = encoded.split("$");
-  if (scheme !== "scrypt" || !saltText || !hashText) return false;
+  const [scheme, saltText, hashText, extra] = encoded.split("$");
+  if (
+    scheme !== "scrypt" ||
+    extra !== undefined ||
+    !saltText ||
+    !hashText ||
+    !/^[A-Za-z0-9_-]+$/.test(saltText) ||
+    !/^[A-Za-z0-9_-]+$/.test(hashText)
+  ) return false;
+  const salt = Buffer.from(saltText, "base64url");
   const expected = Buffer.from(hashText, "base64url");
-  const actual = await scrypt(password, Buffer.from(saltText, "base64url"), expected.length) as Buffer;
-  return expected.length === actual.length && timingSafeEqual(expected, actual);
+  // Keep corrupted or unexpected database values from selecting unbounded scrypt work.
+  if (salt.length !== 16 || expected.length !== 64) return false;
+  const actual = await scrypt(password, salt, 64) as Buffer;
+  return timingSafeEqual(expected, actual);
 }
 
 export async function verifyPasswordOrDummy(password: string, encoded?: string): Promise<boolean> {
