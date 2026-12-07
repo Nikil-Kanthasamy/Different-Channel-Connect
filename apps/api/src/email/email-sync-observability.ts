@@ -62,9 +62,15 @@ function recordCounter(field: keyof Pick<EmailSyncMetrics,
 >, timestamp?: string): void {
   if (!redisTelemetry) return;
   const client = redisTelemetry;
-  const writes: Promise<unknown>[] = [client.hincrby(TELEMETRY_KEY, field, 1)];
+  // Defer invocation so even a client wrapper that throws synchronously is
+  // contained by the same best-effort handler as rejected Redis calls.
+  const writes: Promise<unknown>[] = [
+    Promise.resolve().then(() => client.hincrby(TELEMETRY_KEY, field, 1)),
+  ];
   if (timestampField && timestamp) {
-    writes.push(client.eval(SET_LATEST_TIMESTAMP_SCRIPT, 1, TELEMETRY_KEY, timestampField, timestamp));
+    writes.push(Promise.resolve().then(() =>
+      client.eval(SET_LATEST_TIMESTAMP_SCRIPT, 1, TELEMETRY_KEY, timestampField, timestamp),
+    ));
   }
   void Promise.all(writes).catch(() => { telemetryWriteFailures += 1; });
 }
