@@ -51,6 +51,10 @@ export async function resolveEmailAccessToken(prisma: PrismaClient, channelAccou
     access_token?: string; refresh_token?: string; expires_in?: number;
     error?: string; error_description?: string;
   };
+  if (response.ok && result.access_token &&
+      (typeof result.expires_in !== "number" || !Number.isSafeInteger(result.expires_in) || result.expires_in <= 0)) {
+    throw new Error("Mailbox token refresh response did not include a valid expiry lifetime");
+  }
   const latestCredential = await prisma.encryptedCredential.findUnique({
     where: { channelAccountId: account.id },
   });
