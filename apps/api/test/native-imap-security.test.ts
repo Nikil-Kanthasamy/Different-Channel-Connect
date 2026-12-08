@@ -13,6 +13,7 @@ describe("native IMAP/SMTP host validation", () => {
       "100.64.0.1",
       "198.18.0.1",
       "203.0.113.12",
+      "192.88.99.1",
       "224.0.0.1",
     ]) {
       assert.equal(isPrivateMailAddress(address), true, address);
