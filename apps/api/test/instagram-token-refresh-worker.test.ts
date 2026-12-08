@@ -83,6 +83,40 @@ describe("Instagram automatic token refresh worker", () => {
     });
   });
 
+  it("does not commit a refreshed credential when its audit write fails", async () => {
+    process.env.TOKEN_ENCRYPTION_KEY = key.toString("base64");
+    const now = new Date("2026-12-01T00:00:00.000Z");
+    const expiresAt = new Date("2026-12-10T00:00:00.000Z");
+    const cipher = Buffer.from(JSON.stringify(encryptSecret("token-audit-atomicity", key, "local-v1")));
+    let committed = false;
+    const transaction = {
+      encryptedCredential: { updateMany: async () => ({ count: 1 }) },
+      auditLog: { create: async () => { throw new Error("audit database unavailable"); } },
+    };
+    const prisma = {
+      channelAccount: { findMany: async () => [{ id: "account-audit", tenantId: "tenant-1", agentId: "agent-1" }] },
+      encryptedCredential: {
+        findMany: async () => [{ channelAccountId: "account-audit", accessTokenCipher: cipher }],
+        findUnique: async () => ({ accessTokenCipher: cipher, expiresAt }),
+      },
+      $transaction: async (work: (tx: typeof transaction) => Promise<unknown>) => {
+        const result = await work(transaction);
+        committed = true;
+        return result;
+      },
+    } as unknown as PrismaClient;
+    const result = await refreshDueInstagramTokens(prisma, {
+      now: () => now,
+      fetcher: async () => new Response(JSON.stringify({
+        access_token: "replacement-token-for-audit-atomicity",
+        token_type: "bearer",
+        expires_in: 5_000_000,
+      })),
+    });
+    assert.deepEqual(result, { examined: 1, refreshed: 0, failed: 1 });
+    assert.equal(committed, false);
+  });
+
   it("does not overwrite credentials if another refresh changed the stored token first", async () => {
     process.env.TOKEN_ENCRYPTION_KEY = key.toString("base64");
     const now = new Date("2026-12-01T00:00:00.000Z");
