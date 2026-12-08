@@ -254,7 +254,11 @@ export class GmailAdapter implements EmailProviderAdapter {
     const response = await this.fetcher(
       "https://gmail.googleapis.com/gmail/v1/users/me/messages/" + encodeURIComponent(input.messageId) +
         "/attachments/" + encodeURIComponent(input.attachmentId),
-      { headers: { Authorization: "Bearer " + token, Accept: "application/json" } },
+      {
+        headers: { Authorization: "Bearer " + token, Accept: "application/json" },
+        redirect: "error",
+        signal: AbortSignal.timeout(30_000),
+      },
     );
     if (!response.ok) {
       const detail = (await response.text()).slice(0, 500);
