@@ -15,6 +15,29 @@ describe("Instagram Login messaging", () => {
     assert.deepEqual(profile, { id: "17841400000000001", username: "brand" });
   });
 
+  it("bounds long-lived token refresh requests and propagates lease cancellation", async () => {
+    const controller = new AbortController();
+    let requestSignal: AbortSignal | undefined;
+    const result = await refreshInstagramLongLivedToken(
+      "long-lived-instagram-token",
+      async (url, init) => {
+        assert.equal(new URL(String(url)).hostname, "graph.instagram.com");
+        requestSignal = init?.signal as AbortSignal | undefined;
+        return new Response(JSON.stringify({
+          access_token: "replacement-long-lived-instagram-token",
+          token_type: "bearer",
+          expires_in: 5_000_000,
+        }));
+      },
+      controller.signal,
+    );
+    assert.equal(result.accessToken, "replacement-long-lived-instagram-token");
+    assert.ok(requestSignal);
+    assert.equal(requestSignal.aborted, false);
+    controller.abort(new Error("lease lost"));
+    assert.equal(requestSignal.aborted, true);
+  });
+
   it("rejects an invalid Graph API version and invalid account identity", async () => {
     await assert.rejects(() => getInstagramProfile("token", "latest", async () => new Response("{}")), /must look like/);
     await assert.rejects(() => getInstagramProfile("token", "v23.0", async () => new Response(JSON.stringify({ username: "brand" }))), /valid professional account ID/);
