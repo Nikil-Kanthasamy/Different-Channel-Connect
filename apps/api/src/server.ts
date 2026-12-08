@@ -66,6 +66,21 @@ app.use(express.json({ limit: "1mb" }));
 
 app.use(createHealthRouter(prisma));
 
+const redis = process.env.REDIS_URL
+  ? new Redis(process.env.REDIS_URL, { lazyConnect: true, maxRetriesPerRequest: 1, enableOfflineQueue: false })
+  : undefined;
+if (redis) {
+  configureRedisEmailSyncTelemetry({
+    hincrby: (key, field, increment) => redis.hincrby(key, field, increment),
+    eval: (script, numberOfKeys, ...args) => redis.eval(script, numberOfKeys, ...args),
+    hgetall: (key) => redis.hgetall(key),
+  });
+}
+const authRateLimit = redis ? createRedisAuthRateLimit(redis) : createAuthRateLimit();
+const apiRateLimit = redis ? createRedisApiRateLimit(redis) : createApiRateLimit();
+// Public provider catalog/readiness and auth routes are source-IP limited too; signed webhooks above keep their own verification/recovery path.
+app.use("/api/v1", apiRateLimit);
+
 app.get("/api/v1/providers", (_request, response) => {
   response.json({
     providers: PROVIDERS,
@@ -102,17 +117,6 @@ app.get("/api/v1/providers/readiness", (_request, response) => {
   });
 });
 
-const redis = process.env.REDIS_URL
-  ? new Redis(process.env.REDIS_URL, { lazyConnect: true, maxRetriesPerRequest: 1, enableOfflineQueue: false })
-  : undefined;
-if (redis) {
-  configureRedisEmailSyncTelemetry({
-    hincrby: (key, field, increment) => redis.hincrby(key, field, increment),
-    eval: (script, numberOfKeys, ...args) => redis.eval(script, numberOfKeys, ...args),
-    hgetall: (key) => redis.hgetall(key),
-  });
-}
-const authRateLimit = redis ? createRedisAuthRateLimit(redis) : createAuthRateLimit();
 
 app.use("/api/v1/auth", (_request, response, next) => {
   // Session tokens are returned by login and registration; prevent browser and intermediary caches from retaining them.
@@ -194,9 +198,6 @@ app.post("/api/v1/auth/login", authRateLimit, async (request, response) => {
     response.status(503).json({ error: "Authentication service unavailable" });
   }
 });
-
-const apiRateLimit = redis ? createRedisApiRateLimit(redis) : createApiRateLimit();
-app.use("/api/v1", apiRateLimit);
 
 const sessionAuthentication = sessionAuth(prisma);
 const requireAuth: express.RequestHandler = (request, response, next) => {
