@@ -1,5 +1,5 @@
 import { createHash, createHmac } from "node:crypto";
-import { PrismaClient } from "@prisma/client";
+import { PrismaClient, Provider } from "@prisma/client";
 import { runWithRedisLease, type RedisLeaseClient } from "../email/distributed-lease.js";
 import { handleUnipileWebhook, resolveUnipileProvider } from "./unipile-webhook.js";
 
@@ -35,10 +35,25 @@ export async function recoverUnprocessedUnipileWebhooks(
   const minimumAgeMs = Math.max(options.minimumAgeMs ?? 30_000, 0);
   const now = (options.now ?? (() => new Date()))();
   const receipts = await prisma.providerEvent.findMany({
-    where: { processedAt: null, receivedAt: { lt: new Date(now.getTime() - minimumAgeMs) } },
+    where: {
+      processedAt: null,
+      receivedAt: { lt: new Date(now.getTime() - minimumAgeMs) },
+      OR: [
+      { payload: { path: ["account_provider"], equals: "whatsapp" } },
+      { payload: { path: ["account_provider"], equals: "instagram" } },
+      { payload: { path: ["account_provider"], equals: "linkedin" } },
+      { payload: { path: ["account_provider"], equals: "telegram" } },
+      { payload: { path: ["account_provider"], equals: "imap" } },
+      { payload: { path: ["account_provider"], equals: "WHATSAPP" } },
+      { payload: { path: ["account_provider"], equals: "INSTAGRAM" } },
+      { payload: { path: ["account_provider"], equals: "LINKEDIN" } },
+      { payload: { path: ["account_provider"], equals: "TELEGRAM" } },
+      { payload: { path: ["account_provider"], equals: "IMAP" } },
+      ],
+    },
     orderBy: { receivedAt: "asc" },
     take: batchSize,
-    select: { payload: true },
+    select: { id: true, provider: true, externalEventId: true, payload: true },
   });
 
   let recovered = 0;
@@ -46,16 +61,23 @@ export async function recoverUnprocessedUnipileWebhooks(
   for (const receipt of receipts) {
     try {
       // The normal webhook verifier enforces a five-minute timestamp window; sign with wall-clock time, not the injected query clock.
-      const signed = signStoredPayload(receipt.payload, secret, new Date());
-      await handleUnipileWebhook(prisma, signed.body, signed.signature);
-      const payload = receipt.payload as { id?: unknown; account_provider?: unknown };
+      const storedPayload = receipt.payload;
+      if (typeof storedPayload !== "object" || storedPayload === null || Array.isArray(storedPayload)) {
+        throw new Error("Stored Unipile webhook payload is invalid");
+      }
+      const payload = { ...(storedPayload as Record<string, unknown>) };
       const providerName = typeof payload.account_provider === "string" ? payload.account_provider : undefined;
-      const provider = resolveUnipileProvider(providerName);
-      const eventId = typeof payload.id === "string"
-        ? payload.id
-        : createHash("sha256").update(signed.body).digest("hex");
+      const resolvedProvider = resolveUnipileProvider(providerName);
+      if (resolvedProvider !== receipt.provider) throw new Error("Stored Unipile provider does not match its receipt");
+      if (typeof payload.id === "string" && payload.id !== receipt.externalEventId) {
+        throw new Error("Stored Unipile event ID does not match its receipt");
+      }
+      // Inject the persisted id for legacy receipts without a provider event id. This preserves the original idempotency key.
+      if (typeof payload.id !== "string") payload.id = receipt.externalEventId;
+      const signed = signStoredPayload(payload, secret, new Date());
+      await handleUnipileWebhook(prisma, signed.body, signed.signature);
       const current = await prisma.providerEvent.findUnique({
-        where: { provider_externalEventId: { provider, externalEventId: eventId } },
+        where: { provider_externalEventId: { provider: resolvedProvider, externalEventId: receipt.externalEventId } },
         select: { processedAt: true },
       });
       if (current?.processedAt) recovered += 1;
