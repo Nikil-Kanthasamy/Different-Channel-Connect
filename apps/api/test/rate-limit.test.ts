@@ -1,6 +1,27 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { createApiRateLimit, createRedisApiRateLimit, createRedisAuthRateLimit, createRedisTenantApiRateLimit, createTenantApiRateLimit, FixedWindowRateLimiter } from "../src/security/rate-limit.js";
+import { configuredPositiveInteger, createApiRateLimit, createRedisApiRateLimit, createRedisAuthRateLimit, createRedisTenantApiRateLimit, createTenantApiRateLimit, FixedWindowRateLimiter } from "../src/security/rate-limit.js";
+
+describe("configuredPositiveInteger", () => {
+  it("uses the fallback only when the setting is absent", () => {
+    assert.equal(configuredPositiveInteger("LIMIT", 600, {} as NodeJS.ProcessEnv), 600);
+    assert.equal(configuredPositiveInteger("LIMIT", 600, {
+      LIMIT: "250",
+    } as NodeJS.ProcessEnv), 250);
+  });
+
+  it("rejects malformed, non-decimal, zero, negative, fractional, and unsafe values", () => {
+    for (const value of ["", "0", "-1", "1.5", "NaN", "Infinity", "1e3", "0x10", "9007199254740992"]) {
+      assert.equal(configuredPositiveInteger("LIMIT", 600, {
+        LIMIT: value,
+      } as NodeJS.ProcessEnv), Number.NaN, value);
+    }
+  });
+
+  it("rejects invalid defaults", () => {
+    assert.throws(() => configuredPositiveInteger("LIMIT", 0, {} as NodeJS.ProcessEnv));
+  });
+});
 
 describe("FixedWindowRateLimiter", () => {
   it("allows requests up to the limit and rejects the next request", () => {
