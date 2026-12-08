@@ -78,6 +78,46 @@ describe("email OAuth access-token refresh", () => {
     }
   });
 
+  it("rejects a successful OAuth response without a valid expiry lifetime", async () => {
+    const key = randomBytes(32);
+    const previous = {
+      encryptionKey: process.env.TOKEN_ENCRYPTION_KEY,
+      googleClientId: process.env.GOOGLE_CLIENT_ID,
+      googleClientSecret: process.env.GOOGLE_CLIENT_SECRET,
+    };
+    process.env.TOKEN_ENCRYPTION_KEY = key.toString("base64");
+    process.env.GOOGLE_CLIENT_ID = "google-client";
+    process.env.GOOGLE_CLIENT_SECRET = "google-secret";
+    const account = {
+      id: "mailbox-no-expiry",
+      provider: "GMAIL",
+      credential: {
+        accessTokenCipher: cipher("expired-access-token", key),
+        refreshTokenCipher: cipher("refresh-token", key),
+        expiresAt: new Date(Date.now() - 60_000),
+      },
+    };
+    const prisma = {
+      channelAccount: { findUnique: async () => account },
+    } as unknown as PrismaClient;
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = async () => new Response(JSON.stringify({ access_token: "token-without-expiry" }), { status: 200 });
+    try {
+      await assert.rejects(
+        resolveEmailAccessToken(prisma, "mailbox-no-expiry"),
+        /valid expiry lifetime/,
+      );
+    } finally {
+      globalThis.fetch = originalFetch;
+      if (previous.encryptionKey === undefined) delete process.env.TOKEN_ENCRYPTION_KEY;
+      else process.env.TOKEN_ENCRYPTION_KEY = previous.encryptionKey;
+      if (previous.googleClientId === undefined) delete process.env.GOOGLE_CLIENT_ID;
+      else process.env.GOOGLE_CLIENT_ID = previous.googleClientId;
+      if (previous.googleClientSecret === undefined) delete process.env.GOOGLE_CLIENT_SECRET;
+      else process.env.GOOGLE_CLIENT_SECRET = previous.googleClientSecret;
+    }
+  });
+
   it("returns a concurrently refreshed credential instead of overwriting it", async () => {
     const key = randomBytes(32);
     const previous = {
