@@ -165,7 +165,6 @@ describe("Unipile webhook recovery worker", () => {
     const previousSecret = process.env.UNIPILE_WEBHOOK_SECRET;
     process.env.UNIPILE_WEBHOOK_SECRET = "recovery-worker-secret";
     const payload = {
-      id: "evt_recovery_without_account",
       type: "system.notice",
       account_provider: "whatsapp",
     };
