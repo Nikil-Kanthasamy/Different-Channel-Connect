@@ -66,6 +66,7 @@ export async function exchangeLinkedInCode(input: {
       redirect_uri: config.redirectUri,
     }),
     redirect: "error",
+    signal: AbortSignal.timeout(15_000),
   });
   const data = await response.json() as LinkedInTokenResponse & { error?: string; error_description?: string };
   if (!response.ok) throw new Error("LinkedIn token exchange failed: " + (data.error_description ?? data.error ?? response.status));
@@ -168,7 +169,9 @@ export async function uploadLinkedInOrganizationImage(input: {
     throw new Error("LinkedIn returned an invalid image upload initialization response");
   }
   const parsedUploadUrl = new URL(uploadUrl);
-  if (parsedUploadUrl.protocol !== "https:" || !(parsedUploadUrl.hostname === "www.linkedin.com" || parsedUploadUrl.hostname.endsWith(".licdn.com"))) {
+  if (parsedUploadUrl.protocol !== "https:" || parsedUploadUrl.username || parsedUploadUrl.password ||
+      (parsedUploadUrl.port && parsedUploadUrl.port !== "443") ||
+      !(parsedUploadUrl.hostname === "www.linkedin.com" || parsedUploadUrl.hostname.endsWith(".licdn.com"))) {
     throw new Error("LinkedIn returned an untrusted image upload URL");
   }
   const uploadBytes = new ArrayBuffer(input.image.byteLength);
