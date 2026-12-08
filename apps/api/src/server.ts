@@ -8,7 +8,7 @@ import { PrismaClient, Provider } from "@prisma/client";
 import { z } from "zod";
 import { PROVIDERS } from "./channels/catalog.js";
 import { createHealthRouter } from "./health-routes.js";
-import { evaluateAccountCapacity } from "./channels/capacity.js";
+import { configuredProviderAccountMaximum, evaluateAccountCapacity } from "./channels/capacity.js";
 import { emailOAuthReadiness } from "./email/oauth-config.js";
 import { createEmailOAuthRouter } from "./email/oauth-routes.js";
 import { createEmailInboxRouter } from "./email/inbox-routes.js";
@@ -82,9 +82,11 @@ const apiRateLimit = redis ? createRedisApiRateLimit(redis) : createApiRateLimit
 app.use("/api/v1", apiRateLimit);
 
 app.get("/api/v1/providers", (_request, response) => {
+  const configuredMaximum = configuredProviderAccountMaximum();
   response.json({
     providers: PROVIDERS,
-    defaultMaxAccountsPerProviderPerAgent: Number(process.env.MAX_ACCOUNTS_PER_PROVIDER_PER_AGENT) || 10,
+    defaultMaxAccountsPerProviderPerAgent:
+      Number.isSafeInteger(configuredMaximum) && configuredMaximum > 0 ? configuredMaximum : 0,
   });
 });
 
@@ -308,7 +310,7 @@ app.post("/api/v1/providers/account-capacity/check", requireAuth, async (request
   const currentCount = await prisma.channelAccount.count({
     where: { agentId: agent.id, tenantId: request.auth!.tenantId, provider: providerEnum, status: { not: "DISCONNECTED" } },
   });
-  const maximum = Number(process.env.MAX_ACCOUNTS_PER_PROVIDER_PER_AGENT) || 10;
+  const maximum = configuredProviderAccountMaximum();
   const decision = evaluateAccountCapacity({
     providerId: parsed.data.providerId,
     currentCount,
