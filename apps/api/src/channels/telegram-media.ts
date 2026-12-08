@@ -107,6 +107,7 @@ export async function downloadTelegramAttachment(
     chunks.push(value);
   }
   const bytes = Buffer.concat(chunks.map((chunk) => Buffer.from(chunk)), totalBytes);
+  if (bytes.byteLength === 0) throw new Error("Telegram returned an empty attachment");
   if (info.result.file_size !== undefined && bytes.byteLength !== info.result.file_size) {
     throw new Error("Telegram attachment size is invalid or exceeds the 20 MB limit");
   }
