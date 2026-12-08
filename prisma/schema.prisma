@@ -119,6 +119,8 @@ model ChannelAccount {
   metadata          Json?
   connectedAt       DateTime?
   lastSyncAt        DateTime?
+  syncRetryAttempts Int           @default(0)
+  syncRetryAt       DateTime?
   createdAt         DateTime      @default(now())
   updatedAt         DateTime      @updatedAt
   tenant            Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
