@@ -86,7 +86,7 @@ export async function uploadWhatsAppMedia(
   form.set("file", new Blob([new Uint8Array(input.bytes)], { type: mimeType }), fileName);
   const response = await fetcher(
     "https://graph.facebook.com/" + version + "/" + encodeURIComponent(input.phoneNumberId) + "/media",
-    { method: "POST", headers: { Authorization: "Bearer " + input.accessToken }, body: form },
+    { method: "POST", headers: { Authorization: "Bearer " + input.accessToken }, body: form, signal: AbortSignal.timeout(30_000) },
   );
   const body = await response.text();
   const data = body ? JSON.parse(body) as { id?: string; error?: { message?: string } } : {};
@@ -128,6 +128,7 @@ export async function sendWhatsAppMedia(
         "Content-Type": "application/json",
         ...(input.idempotencyKey ? { "X-Idempotency-Key": input.idempotencyKey } : {}),
       },
+      signal: AbortSignal.timeout(30_000),
       body: JSON.stringify({
         messaging_product: "whatsapp",
         recipient_type: "individual",
@@ -174,6 +175,7 @@ export async function sendWhatsAppText(
         "Content-Type": "application/json",
         ...(input.idempotencyKey ? { "X-Idempotency-Key": input.idempotencyKey } : {}),
       },
+      signal: AbortSignal.timeout(30_000),
       body: JSON.stringify({
         messaging_product: "whatsapp",
         recipient_type: "individual",
