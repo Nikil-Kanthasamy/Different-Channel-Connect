@@ -143,6 +143,8 @@ export class UnipileEmailAdapter implements EmailProviderAdapter {
       "/attachments/" + encodeURIComponent(input.attachmentId);
     const response = await this.fetcher(url, {
       headers: { "X-API-KEY": unipileApiKey(), Accept: "application/octet-stream, application/json" },
+      redirect: "error",
+      signal: AbortSignal.timeout(30_000),
     });
     if (!response.ok) {
       const detail = (await response.text()).slice(0, 500);
