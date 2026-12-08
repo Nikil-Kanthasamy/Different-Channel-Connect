@@ -77,4 +77,56 @@ describe("email OAuth access-token refresh", () => {
       else process.env.GOOGLE_CLIENT_SECRET = previous.googleClientSecret;
     }
   });
+
+  it("returns a concurrently refreshed credential instead of overwriting it", async () => {
+    const key = randomBytes(32);
+    const previous = {
+      encryptionKey: process.env.TOKEN_ENCRYPTION_KEY,
+      googleClientId: process.env.GOOGLE_CLIENT_ID,
+      googleClientSecret: process.env.GOOGLE_CLIENT_SECRET,
+    };
+    process.env.TOKEN_ENCRYPTION_KEY = key.toString("base64");
+    process.env.GOOGLE_CLIENT_ID = "google-client";
+    process.env.GOOGLE_CLIENT_SECRET = "google-secret";
+    const account = {
+      id: "mailbox-race",
+      provider: "GMAIL",
+      credential: {
+        accessTokenCipher: cipher("old-access-token", key),
+        refreshTokenCipher: cipher("old-refresh-token", key),
+        expiresAt: new Date(Date.now() - 60_000),
+      },
+    };
+    const latest = {
+      accessTokenCipher: cipher("newer-access-token", key),
+      refreshTokenCipher: cipher("newer-refresh-token", key),
+      expiresAt: new Date(Date.now() + 60 * 60_000),
+    };
+    const prisma = {
+      channelAccount: { findUnique: async () => account },
+      encryptedCredential: {
+        findUnique: async () => latest,
+        updateMany: async () => ({ count: 0 }),
+      },
+    } as unknown as PrismaClient;
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = async () => new Response(JSON.stringify({
+      access_token: "stale-response-token",
+      refresh_token: "stale-response-refresh",
+      expires_in: 3600,
+    }), { status: 200 });
+    try {
+      const token = await resolveEmailAccessToken(prisma, "mailbox-race");
+      assert.equal(token, "newer-access-token");
+      assert.equal(open(latest.accessTokenCipher, key), "newer-access-token");
+    } finally {
+      globalThis.fetch = originalFetch;
+      if (previous.encryptionKey === undefined) delete process.env.TOKEN_ENCRYPTION_KEY;
+      else process.env.TOKEN_ENCRYPTION_KEY = previous.encryptionKey;
+      if (previous.googleClientId === undefined) delete process.env.GOOGLE_CLIENT_ID;
+      else process.env.GOOGLE_CLIENT_ID = previous.googleClientId;
+      if (previous.googleClientSecret === undefined) delete process.env.GOOGLE_CLIENT_SECRET;
+      else process.env.GOOGLE_CLIENT_SECRET = previous.googleClientSecret;
+    }
+  });
 });
