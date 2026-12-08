@@ -87,6 +87,15 @@ export class S3CompatibleMediaStorage implements MediaStorage {
   }
 
   async put(key: string, bytes: Uint8Array, contentType: string): Promise<void> {
+    // MIME types are supplied by upstream media metadata. Keep them to a
+    // strict type/subtype token so untrusted values cannot inject headers.
+    if (!/^[A-Za-z0-9][A-Za-z0-9!#  async put(key: string, bytes: Uint8Array, contentType: string): Promise<void> {
+    await this.request("PUT", key, bytes, contentType);
+  }^_.+-]*\/[A-Za-z0-9][A-Za-z0-9!#  async put(key: string, bytes: Uint8Array, contentType: string): Promise<void> {
+    await this.request("PUT", key, bytes, contentType);
+  }^_.+-]*$/.test(contentType)) {
+      throw new Error("Invalid media content type");
+    }
     await this.request("PUT", key, bytes, contentType);
   }
   async get(key: string): Promise<Buffer> {
