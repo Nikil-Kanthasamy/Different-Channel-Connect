@@ -4,6 +4,7 @@ import { decodeEncryptionKey, decryptSecret, encryptSecret } from "../security/t
 import { runWithRedisLease, type RedisLeaseClient } from "../email/distributed-lease.js";
 
 const REFRESH_WINDOW_MS = 14 * 24 * 60 * 60 * 1000;
+const REFRESH_BATCH_SIZE = 100;
 const POLL_INTERVAL_MS = 6 * 60 * 60 * 1000;
 
 function sealToken(token: string): Uint8Array<ArrayBuffer> {
@@ -43,6 +44,7 @@ export async function refreshDueInstagramTokens(
     },
     select: { channelAccountId: true, accessTokenCipher: true },
     orderBy: { expiresAt: "asc" },
+    take: REFRESH_BATCH_SIZE,
   });
   const accountById = new Map(accounts.map((account) => [account.id, account]));
   const due = credentials.flatMap((credential) => {
@@ -60,8 +62,9 @@ export async function refreshDueInstagramTokens(
         where: { channelAccountId: accountId },
         select: { accessTokenCipher: true, expiresAt: true },
       });
+      const checkedAt = (options.now ?? (() => new Date()))();
       if (!current?.accessTokenCipher || !current.expiresAt ||
-          current.expiresAt <= now || current.expiresAt.getTime() > now.getTime() + REFRESH_WINDOW_MS) return;
+          current.expiresAt <= checkedAt || current.expiresAt.getTime() > checkedAt.getTime() + REFRESH_WINDOW_MS) return;
       const token = openToken(current.accessTokenCipher);
       const result = await refreshInstagramLongLivedToken(token, options.fetcher, signal);
       if (signal?.aborted) throw signal.reason ?? new Error("Instagram token refresh lease was lost");
