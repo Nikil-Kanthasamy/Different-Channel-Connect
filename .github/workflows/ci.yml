@@ -70,6 +70,8 @@ jobs:
           DROP INDEX "Session_expiresAt_idx";
           DROP INDEX "OAuthAttempt_expiresAt_idx";
           DROP INDEX "UnipileConnectionAttempt_expiresAt_idx";
+          DROP INDEX "ChannelAccount_status_syncRetryAt_lastSyncAt_idx";
+          ALTER TABLE "ChannelAccount" DROP COLUMN "syncRetryAttempts", DROP COLUMN "syncRetryAt";
           INSERT INTO "Tenant" ("id", "name") VALUES ('baseline-tenant', 'Baseline rehearsal');
           INSERT INTO "User" ("id", "tenantId", "email", "passwordHash")
             VALUES ('baseline-user', 'baseline-tenant', 'baseline@example.invalid', 'test-only-hash');
@@ -82,6 +84,8 @@ jobs:
           test "$(psql "$LEGACY_DATABASE_URL" -Atc "SELECT count(*) FROM \"User\" WHERE \"id\" = 'baseline-user' AND \"tenantId\" = 'baseline-tenant'")" = "1"
           test "$(psql "$LEGACY_DATABASE_URL" -Atc "SELECT count(*) FROM \"Session\" WHERE \"id\" = 'baseline-session' AND \"userId\" = 'baseline-user'")" = "1"
           test "$(psql "$LEGACY_DATABASE_URL" -Atc "SELECT count(*) FROM pg_indexes WHERE schemaname = 'public' AND indexname IN ('Session_expiresAt_idx', 'OAuthAttempt_expiresAt_idx', 'UnipileConnectionAttempt_expiresAt_idx')")" = "3"
+          test "$(psql "$LEGACY_DATABASE_URL" -Atc "SELECT count(*) FROM pg_indexes WHERE schemaname = 'public' AND indexname = 'ChannelAccount_status_syncRetryAt_lastSyncAt_idx'")" = "1"
+          test "$(psql "$LEGACY_DATABASE_URL" -Atc "SELECT count(*) FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'ChannelAccount' AND column_name IN ('syncRetryAttempts', 'syncRetryAt')")" = "2"
 
   web:
     runs-on: ubuntu-latest
