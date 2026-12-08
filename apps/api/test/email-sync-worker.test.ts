@@ -149,7 +149,7 @@ describe("native IMAP worker expunge reconciliation", () => {
 describe("native IMAP UIDVALIDITY reset", () => {
   it("clears only the owning account snapshot and persists fresh baselines for every folder", async () => {
     const calls: Array<{ model: string; args: unknown }> = [];
-    const prisma = {
+    const tx = {
       conversation: {
         deleteMany: async (args: unknown) => { calls.push({ model: "conversation", args }); return { count: 3 }; },
       },
@@ -160,6 +160,7 @@ describe("native IMAP UIDVALIDITY reset", () => {
         update: async (args: unknown) => { calls.push({ model: "channelAccount", args }); return {}; },
       },
     };
+    const prisma = { ...tx, $transaction: async (work: (transaction: typeof tx) => Promise<unknown>) => work(tx) };
     const requestedFolders: string[] = [];
     const progress = await resetImapAccountForUidValidityChange(
       prisma as never,
@@ -193,11 +194,12 @@ describe("native IMAP UIDVALIDITY reset", () => {
 
   it("does not persist a partial reset when a fresh folder checkpoint cannot be read", async () => {
     let writes = 0;
-    const prisma = {
+    const tx = {
       conversation: { deleteMany: async () => { writes += 1; return { count: 0 }; } },
       syncCursor: { upsert: async () => { writes += 1; return {}; } },
       channelAccount: { update: async () => { writes += 1; return {}; } },
     };
+    const prisma = { ...tx, $transaction: async (work: (transaction: typeof tx) => Promise<unknown>) => work(tx) };
     await assert.rejects(
       resetImapAccountForUidValidityChange(prisma as never, "account-A", ["INBOX", "Sent"], async (folderId) => {
         if (folderId === "Sent") throw new Error("IMAP status unavailable");
