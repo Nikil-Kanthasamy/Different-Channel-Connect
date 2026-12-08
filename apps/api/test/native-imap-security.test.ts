@@ -64,6 +64,18 @@ describe("native IMAP/SMTP host validation", () => {
     ]), /public IP addresses/);
   });
 
+  it("rejects inconsistent or invalid DNS address-family results", () => {
+    assert.throws(() => selectPublicMailTarget("imap.example.test", [
+      { address: "2001:4860:4860::8888", family: 4 },
+    ]), /public IP addresses/);
+    assert.throws(() => selectPublicMailTarget("imap.example.test", [
+      { address: "8.8.8.8", family: 6 },
+    ]), /public IP addresses/);
+    assert.throws(() => selectPublicMailTarget("imap.example.test", [
+      { address: "8.8.8.8", family: 99 },
+    ]), /public IP addresses/);
+  });
+
   it("rejects literal IP addresses and local hostnames before connecting", async () => {
     await assert.rejects(resolvePublicMailHost("127.0.0.1"), /public DNS hostname/);
     await assert.rejects(resolvePublicMailHost("localhost"), /Private mail server hostnames/);
