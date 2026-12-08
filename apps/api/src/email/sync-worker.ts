@@ -681,15 +681,20 @@ export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWor
           limit: pageSize,
         });
       } catch (error) {
+        // A lease can be lost while the provider request is in flight. Never
+        // interpret cancellation as an expired cursor or issue a second request.
+        throwIfLeaseLost(signal);
         if (!folderProgress.nextCursor) throw error;
         // Expired provider cursors must not strand an account permanently; restart
         // this folder from its first page. Upserts make replay safe.
         delete progress.folders[folder.id];
+        throwIfLeaseLost(signal);
         page = await adapter.listThreads({
           account: connected,
           folderId: folder.id,
           limit: pageSize,
         });
+        throwIfLeaseLost(signal);
       }
       await persistThreadPage(prisma, account.id, connected, adapter, page.items, signal);
       if (page.nextCursor) {
