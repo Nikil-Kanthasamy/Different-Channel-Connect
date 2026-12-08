@@ -1,7 +1,7 @@
 import { Router, type RequestHandler } from "express";
 import { Prisma, PrismaClient, Provider } from "@prisma/client";
 import { z } from "zod";
-import { evaluateAccountCapacity } from "./capacity.js";
+import { configuredProviderAccountMaximum, evaluateAccountCapacity } from "./capacity.js";
 import { getInstagramProfile, refreshInstagramLongLivedToken, sendInstagramReaction } from "./instagram-cloud.js";
 import { decodeEncryptionKey, decryptSecret, encryptSecret } from "../security/token-crypto.js";
 
@@ -121,7 +121,7 @@ export function createInstagramRouter(
           const count = await tx.channelAccount.count({
             where: { tenantId: auth.tenantId, agentId: agent.id, provider, status: { not: "DISCONNECTED" } },
           });
-          const maximum = Number(process.env.MAX_ACCOUNTS_PER_PROVIDER_PER_AGENT) || 10;
+          const maximum = configuredProviderAccountMaximum();
           const capacity = evaluateAccountCapacity({
             providerId: "instagram", currentCount: count, requestedCount: 1, configuredMaximum: maximum,
           });
