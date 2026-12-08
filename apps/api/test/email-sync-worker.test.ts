@@ -1,6 +1,22 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { buildSyncedAttachmentId, isGmailHistoryMessageNotFound, isOutlookDeltaCursorExpired, parseEmailSyncProgress, reconcileImapFolderExpunges, resetImapAccountForUidValidityChange } from "../src/email/sync-worker.js";
+import { buildSyncedAttachmentId, getEmailSyncRetryDelayMs, isGmailHistoryMessageNotFound, isOutlookDeltaCursorExpired, parseEmailSyncProgress, reconcileImapFolderExpunges, resetImapAccountForUidValidityChange } from "../src/email/sync-worker.js";
+
+describe("email sync retry backoff", () => {
+  it("uses bounded exponential delays and caps at thirty minutes", () => {
+    assert.equal(getEmailSyncRetryDelayMs(1), 60_000);
+    assert.equal(getEmailSyncRetryDelayMs(2), 120_000);
+    assert.equal(getEmailSyncRetryDelayMs(3), 240_000);
+    assert.equal(getEmailSyncRetryDelayMs(10), 30 * 60_000);
+    assert.equal(getEmailSyncRetryDelayMs(50), 30 * 60_000);
+  });
+
+  it("rejects invalid retry attempt counts", () => {
+    assert.throws(() => getEmailSyncRetryDelayMs(0), /positive safe integer/);
+    assert.throws(() => getEmailSyncRetryDelayMs(1.5), /positive safe integer/);
+    assert.throws(() => getEmailSyncRetryDelayMs(Number.MAX_SAFE_INTEGER + 1), /positive safe integer/);
+  });
+});
 
 describe("email sync attachment identifiers", () => {
   it("keeps duplicate filenames distinct and provider IDs stable", () => {
