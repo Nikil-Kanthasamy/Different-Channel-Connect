@@ -18,8 +18,12 @@ export async function unipileRequest<T>(
   init: RequestInit = {},
   fetcher: typeof fetch = fetch,
 ): Promise<T> {
+  const timeoutSignal = AbortSignal.timeout(30_000);
+  const signal = init.signal ? AbortSignal.any([init.signal, timeoutSignal]) : timeoutSignal;
   const response = await fetcher(unipileOrigin() + path, {
     ...init,
+    redirect: "error",
+    signal,
     headers: {
       "X-API-KEY": unipileApiKey(),
       Accept: "application/json",
