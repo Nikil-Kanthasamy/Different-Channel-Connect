@@ -36,7 +36,7 @@ import { createSenderRuleRouter } from "./channels/sender-rule-routes.js";
 import { handleUnipileWebhook } from "./channels/unipile-webhook.js";
 import { startUnipileWebhookRecoveryWorker } from "./channels/unipile-webhook-recovery.js";
 import { createSessionToken, hashPassword, sessionAuth, verifyPasswordOrDummy } from "./security/auth.js";
-import { createApiRateLimit, createAuthRateLimit, createRedisApiRateLimit, createRedisAuthRateLimit } from "./security/rate-limit.js";
+import { createApiRateLimit, createAuthRateLimit, createRedisApiRateLimit, createRedisAuthRateLimit, createRedisTenantApiRateLimit, createTenantApiRateLimit } from "./security/rate-limit.js";
 import { parseAllowedOrigins } from "./security/http-config.js";
 import { startSessionCleanupWorker } from "./security/session-cleanup-worker.js";
 
@@ -198,7 +198,23 @@ app.post("/api/v1/auth/login", authRateLimit, async (request, response) => {
 const apiRateLimit = redis ? createRedisApiRateLimit(redis) : createApiRateLimit();
 app.use("/api/v1", apiRateLimit);
 
-const requireAuth = sessionAuth(prisma);
+const sessionAuthentication = sessionAuth(prisma);
+const requireAuth: express.RequestHandler = (request, response, next) => {
+  if (request.auth) {
+    next();
+    return;
+  }
+  void sessionAuthentication(request, response, next);
+};
+const configuredTenantRateLimit = Number(process.env.TENANT_API_RATE_LIMIT_PER_MINUTE);
+const tenantRateLimitPerMinute = Number.isSafeInteger(configuredTenantRateLimit) && configuredTenantRateLimit > 0
+  ? configuredTenantRateLimit
+  : 600;
+const tenantApiRateLimit = redis
+  ? createRedisTenantApiRateLimit(redis, { maxRequests: tenantRateLimitPerMinute })
+  : createTenantApiRateLimit({ maxRequests: tenantRateLimitPerMinute });
+// Every route registered below this point is authenticated; public readiness and auth endpoints are registered above.
+app.use("/api/v1", requireAuth, tenantApiRateLimit);
 app.use("/api/v1", createWhatsAppUploadRouter(prisma, requireAuth));
 app.use("/api/v1", createTelegramMediaRouter(prisma, requireAuth));
 app.use("/api/v1", createWhatsAppMediaRouter(prisma, requireAuth));
