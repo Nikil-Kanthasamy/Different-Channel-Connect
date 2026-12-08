@@ -119,6 +119,7 @@ export class MicrosoftGraphAdapter implements EmailProviderAdapter {
     const signal = init.signal ? AbortSignal.any([init.signal, timeoutSignal]) : timeoutSignal;
     const response = await this.fetcher("https://graph.microsoft.com/v1.0" + path, {
       ...init,
+      redirect: "error",
       signal,
       headers: {
         Authorization: "Bearer " + token,
