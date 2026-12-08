@@ -54,7 +54,7 @@ export async function refreshDueInstagramTokens(
   for (const credential of due) {
     const accountId = credential.channelAccountId;
     let didRefresh = false;
-    const work = async (): Promise<void> => {
+    const work = async (signal?: AbortSignal): Promise<void> => {
       // Re-read immediately before refresh so a stale worker cannot overwrite a newer token.
       const current = await prisma.encryptedCredential.findUnique({
         where: { channelAccountId: accountId },
@@ -63,28 +63,35 @@ export async function refreshDueInstagramTokens(
       if (!current?.accessTokenCipher || !current.expiresAt ||
           current.expiresAt <= now || current.expiresAt.getTime() > now.getTime() + REFRESH_WINDOW_MS) return;
       const token = openToken(current.accessTokenCipher);
-      const result = await refreshInstagramLongLivedToken(token, options.fetcher);
+      const result = await refreshInstagramLongLivedToken(token, options.fetcher, signal);
+      if (signal?.aborted) throw signal.reason ?? new Error("Instagram token refresh lease was lost");
       const expiresAt = new Date((options.now ?? (() => new Date()))().getTime() + result.expiresIn * 1000);
-      const updated = await prisma.encryptedCredential.updateMany({
-        where: { channelAccountId: accountId, accessTokenCipher: current.accessTokenCipher, expiresAt: current.expiresAt },
-        data: {
-          accessTokenCipher: sealToken(result.accessToken),
-          encryptionKeyId: process.env.TOKEN_ENCRYPTION_KEY_ID || "local-v1",
-          expiresAt,
-        },
+      const updated = await prisma.$transaction(async (tx) => {
+        if (signal?.aborted) throw signal.reason ?? new Error("Instagram token refresh lease was lost");
+        const write = await tx.encryptedCredential.updateMany({
+          where: { channelAccountId: accountId, accessTokenCipher: current.accessTokenCipher, expiresAt: current.expiresAt },
+          data: {
+            accessTokenCipher: sealToken(result.accessToken),
+            encryptionKeyId: process.env.TOKEN_ENCRYPTION_KEY_ID || "local-v1",
+            expiresAt,
+          },
+        });
+        if (write.count !== 1) return 0;
+        if (signal?.aborted) throw signal.reason ?? new Error("Instagram token refresh lease was lost");
+        await tx.auditLog.create({
+          data: {
+            tenantId: credential.channelAccount.tenantId,
+            agentId: credential.channelAccount.agentId,
+            action: "channel_account.token_refreshed",
+            resourceType: "channel_account",
+            resourceId: accountId,
+            metadata: { provider: "instagram", source: "automatic", expiresAt: expiresAt.toISOString() } as Prisma.InputJsonValue,
+          },
+        });
+        if (signal?.aborted) throw signal.reason ?? new Error("Instagram token refresh lease was lost");
+        return 1;
       });
-      if (updated.count !== 1) return;
-      await prisma.auditLog.create({
-        data: {
-          tenantId: credential.channelAccount.tenantId,
-          agentId: credential.channelAccount.agentId,
-          action: "channel_account.token_refreshed",
-          resourceType: "channel_account",
-          resourceId: accountId,
-          metadata: { provider: "instagram", source: "automatic", expiresAt: expiresAt.toISOString() } as Prisma.InputJsonValue,
-        },
-      });
-      didRefresh = true;
+      didRefresh = updated === 1;
     };
     try {
       if (options.leaseClient) {
