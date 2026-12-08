@@ -161,6 +161,8 @@ describe("Instagram Login messaging", () => {
     }, async (url, init) => {
       assert.equal(String(url), "https://graph.instagram.com/v23.0/17841400000000001/messages");
       assert.equal(new Headers(init?.headers).get("Authorization"), "Bearer token");
+      assert.equal(init?.redirect, "error");
+      assert.ok(init?.signal, "Instagram reaction requests must have a timeout");
       assert.deepEqual(JSON.parse(String(init?.body)), {
         recipient: { id: "1234567890123" }, sender_action: "react",
         payload: { message_id: "mid.inbound", reaction: "❤️" },
