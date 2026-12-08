@@ -32,6 +32,7 @@ describe("Telegram Bot API client", () => {
       text: "Hello from our connector",
     }, async (_input, init) => {
       assert.ok(init?.signal, "Telegram requests must have a bounded timeout");
+      assert.equal(init?.redirect, "error");
       requestBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
       return new Response(JSON.stringify({ ok: true, result: { message_id: 77 } }), { status: 200 });
     });
