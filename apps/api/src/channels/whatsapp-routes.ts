@@ -1,7 +1,7 @@
 import { Router, type RequestHandler } from "express";
 import { Prisma, PrismaClient, Provider } from "@prisma/client";
 import { z } from "zod";
-import { evaluateAccountCapacity } from "./capacity.js";
+import { configuredProviderAccountMaximum, evaluateAccountCapacity } from "./capacity.js";
 import { decodeEncryptionKey, encryptSecret } from "../security/token-crypto.js";
 
 function sealAccessToken(token: string): Uint8Array<ArrayBuffer> {
@@ -95,7 +95,7 @@ export function createWhatsAppRouter(
           const count = await tx.channelAccount.count({
             where: { tenantId: auth.tenantId, agentId: agent.id, provider, status: { not: "DISCONNECTED" } },
           });
-          const maximum = Number(process.env.MAX_ACCOUNTS_PER_PROVIDER_PER_AGENT) || 10;
+          const maximum = configuredProviderAccountMaximum();
           const capacity = evaluateAccountCapacity({
             providerId: "whatsapp",
             currentCount: count,
