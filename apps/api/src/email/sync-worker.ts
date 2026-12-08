@@ -60,19 +60,24 @@ export async function resetImapAccountForUidValidityChange(
   accountId: string,
   folderIds: string[],
   getCheckpoint: (folderId: string) => Promise<string>,
+  signal?: AbortSignal,
 ): Promise<AccountProgress> {
   const progress: AccountProgress = { folders: {} };
   for (const folderId of folderIds) {
     progress.folders[folderId] = { uidBaseline: await getCheckpoint(folderId) };
+    throwIfLeaseLost(signal);
   }
+  throwIfLeaseLost(signal);
   // Resolve every remote checkpoint before deleting the local snapshot. A
   // transient IMAP status failure must not erase data while leaving no rebuild cursor.
   await prisma.conversation.deleteMany({ where: { channelAccountId: accountId } });
+  throwIfLeaseLost(signal);
   await prisma.syncCursor.upsert({
     where: { channelAccountId: accountId },
     create: { channelAccountId: accountId, cursor: JSON.stringify(progress) },
     update: { cursor: JSON.stringify(progress) },
   });
+  throwIfLeaseLost(signal);
   await prisma.channelAccount.update({ where: { id: accountId }, data: { lastSyncAt: null } });
   return progress;
 }
@@ -83,15 +88,18 @@ export async function reconcileImapFolderExpunges(
   folderId: string,
   indexedExternalMessageIds: string[],
   inventoryUids: number[],
+  signal?: AbortSignal,
 ): Promise<string[]> {
   const missingIds = findMissingImapMessageIds(folderId, indexedExternalMessageIds, inventoryUids);
   if (!missingIds.length) return [];
+  throwIfLeaseLost(signal);
   await prisma.message.deleteMany({
     where: {
       externalMessageId: { in: missingIds },
       conversation: { channelAccountId: accountId },
     },
   });
+  throwIfLeaseLost(signal);
   await prisma.conversation.deleteMany({
     where: {
       channelAccountId: accountId,
@@ -363,6 +371,7 @@ export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWor
     if (account.provider === "GMAIL" && !progress.gmailHistoryId && !progress.gmailInitialHistoryId && "getCurrentHistoryId" in adapter) {
       const gmailAdapter = adapter as EmailProviderAdapter & { getCurrentHistoryId(account: ConnectedAccount): Promise<string> };
       progress.gmailInitialHistoryId = await gmailAdapter.getCurrentHistoryId(connected);
+      throwIfLeaseLost(signal);
       await prisma.syncCursor.upsert({
         where: { channelAccountId: account.id },
         create: { channelAccountId: account.id, cursor: JSON.stringify(progress) },
@@ -403,6 +412,7 @@ export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWor
         }
         const deletedMessageIds = [...new Set([...page.deletedMessageIds, ...missingDuringHydration])];
         if (deletedMessageIds.length) {
+          throwIfLeaseLost(signal);
           await prisma.message.deleteMany({
             where: {
               externalMessageId: { in: deletedMessageIds },
@@ -417,8 +427,10 @@ export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWor
           progress.gmailHistoryId = page.historyId ?? progress.gmailTargetHistoryId ?? progress.gmailHistoryId;
           delete progress.gmailPageToken;
           delete progress.gmailTargetHistoryId;
+          throwIfLeaseLost(signal);
           await prisma.channelAccount.update({ where: { id: account.id }, data: { lastSyncAt: new Date() } });
         }
+        throwIfLeaseLost(signal);
         await prisma.syncCursor.upsert({
           where: { channelAccountId: account.id },
           create: { channelAccountId: account.id, cursor: JSON.stringify(progress) },
@@ -433,6 +445,7 @@ export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWor
         delete progress.gmailPageToken;
         delete progress.gmailTargetHistoryId;
         progress.gmailInitialHistoryId = await gmailAdapter.getCurrentHistoryId(connected);
+        throwIfLeaseLost(signal);
         throwIfLeaseLost(signal);
         await prisma.syncCursor.upsert({
           where: { channelAccountId: account.id },
@@ -466,13 +479,16 @@ export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWor
           // Microsoft Graph can invalidate an old delta token. Rebuild the
           // account snapshot rather than risk retaining messages whose folder
           // membership was not tracked by an older checkpoint format.
+          throwIfLeaseLost(signal);
           await prisma.conversation.deleteMany({ where: { channelAccountId: account.id } });
           progress.folders = {};
+          throwIfLeaseLost(signal);
           await prisma.syncCursor.upsert({
             where: { channelAccountId: account.id },
             create: { channelAccountId: account.id, cursor: JSON.stringify(progress) },
             update: { cursor: JSON.stringify(progress) },
           });
+          throwIfLeaseLost(signal);
           await prisma.channelAccount.update({ where: { id: account.id }, data: { lastSyncAt: null } });
           retryState.delete(account.id);
           return;          page = await deltaAdapter.syncFolderDelta({
@@ -500,8 +516,10 @@ export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWor
             const remainingFolders = metadata.folderIds.filter((value): value is string => typeof value === "string" && value !== folder.id);
             if (remainingFolders.length === metadata.folderIds.length) continue;
             if (remainingFolders.length === 0) {
+              throwIfLeaseLost(signal);
               await prisma.message.delete({ where: { id: saved.id } });
             } else {
+              throwIfLeaseLost(signal);
               await prisma.message.update({
                 where: { id: saved.id },
                 data: { metadata: jsonValue({ ...metadata, folderIds: remainingFolders }) },
@@ -516,6 +534,7 @@ export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWor
         } else {
           delete progress.folders[folder.id];
         }
+        throwIfLeaseLost(signal);
         await prisma.syncCursor.upsert({
           where: { channelAccountId: account.id },
           create: { channelAccountId: account.id, cursor: JSON.stringify(progress) },
@@ -523,6 +542,7 @@ export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWor
         });
       }
       if (!Object.values(progress.folders).some((state) => state.nextCursor)) {
+        throwIfLeaseLost(signal);
         await prisma.channelAccount.update({ where: { id: account.id }, data: { lastSyncAt: new Date() } });
       }
       retryState.delete(account.id);
@@ -562,6 +582,7 @@ export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWor
               account.id,
               folders.map((currentFolder) => currentFolder.id),
               (folderId) => imapAdapter.getFolderUidCheckpoint({ account: connected, folderId }),
+              signal,
             ));
             retryState.delete(account.id);
             return;
@@ -612,6 +633,7 @@ export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWor
               account.id,
               folders.map((currentFolder) => currentFolder.id),
               (folderId) => imapAdapter.getFolderUidCheckpoint({ account: connected, folderId }),
+              signal,
             ));
             retryState.delete(account.id);
             return;
@@ -629,12 +651,14 @@ export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWor
             folder.id,
             indexed.map((message) => message.externalMessageId),
             inventory.uids,
+            signal,
           );
           progress.folders[folder.id] = {
             ...(progress.folders[folder.id] ?? {}),
             uidAuditAt: new Date().toISOString(),
           };
         }
+        throwIfLeaseLost(signal);
         await prisma.syncCursor.upsert({
           where: { channelAccountId: account.id },
           create: { channelAccountId: account.id, cursor: JSON.stringify(progress) },
@@ -642,6 +666,7 @@ export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWor
         });
       }
       if (allFoldersComplete) {
+        throwIfLeaseLost(signal);
         await prisma.channelAccount.update({ where: { id: account.id }, data: { lastSyncAt: new Date() } });
       }
       retryState.delete(account.id);
@@ -679,24 +704,28 @@ export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWor
       }
       // Commit each folder checkpoint independently so a later folder failure
       // cannot force already-indexed folders to replay from their first page.
+      throwIfLeaseLost(signal);
       await prisma.syncCursor.upsert({
         where: { channelAccountId: account.id },
         create: { channelAccountId: account.id, cursor: JSON.stringify(progress) },
         update: { cursor: JSON.stringify(progress) },
       });
     }
+    throwIfLeaseLost(signal);
     await prisma.syncCursor.upsert({
       where: { channelAccountId: account.id },
       create: { channelAccountId: account.id, cursor: JSON.stringify(progress) },
       update: { cursor: JSON.stringify(progress) },
     });
     if (allFoldersComplete) {
+      throwIfLeaseLost(signal);
       await prisma.channelAccount.update({ where: { id: account.id }, data: { lastSyncAt: new Date() } });
       if (account.provider === "GMAIL" && progress.gmailInitialHistoryId) {
         progress.gmailHistoryId = progress.gmailInitialHistoryId;
         delete progress.gmailInitialHistoryId;
         delete progress.gmailPageToken;
         delete progress.gmailTargetHistoryId;
+        throwIfLeaseLost(signal);
         await prisma.syncCursor.upsert({
           where: { channelAccountId: account.id },
           create: { channelAccountId: account.id, cursor: JSON.stringify(progress) },
