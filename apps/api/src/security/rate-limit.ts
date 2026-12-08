@@ -2,6 +2,22 @@ import type { RequestHandler } from "express";
 
 type Bucket = { startedAt: number; count: number };
 
+/** Use a default only when an operational limit is absent; malformed explicit values fail closed. */
+export function configuredPositiveInteger(
+  name: string,
+  defaultValue: number,
+  env: NodeJS.ProcessEnv = process.env,
+): number {
+  if (!Number.isSafeInteger(defaultValue) || defaultValue < 1) {
+    throw new Error("defaultValue must be a positive safe integer");
+  }
+  const configured = env[name];
+  if (configured === undefined) return defaultValue;
+  if (!/^[0-9]+$/.test(configured)) return Number.NaN;
+  const parsed = Number(configured);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : Number.NaN;
+}
+
 export class FixedWindowRateLimiter {
   private readonly buckets = new Map<string, Bucket>();
 
