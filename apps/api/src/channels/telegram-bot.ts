@@ -18,6 +18,7 @@ async function telegramRequest<T>(
 ): Promise<T> {
   const response = await fetcher(`https://api.telegram.org/bot${token}/${method}`, {
     method: "POST",
+    redirect: "error",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(30_000),
