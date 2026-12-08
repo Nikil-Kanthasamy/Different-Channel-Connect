@@ -55,6 +55,7 @@ export async function downloadWhatsAppAttachment(
   const metadataResponse = await fetcher(`https://graph.facebook.com/${version}/${encodeURIComponent(media.mediaId)}`, {
     headers: { Authorization: "Bearer " + accessToken },
     redirect: "error",
+    signal: AbortSignal.timeout(30_000),
   });
   const metadata = await metadataResponse.json() as { url?: string; mime_type?: string; file_size?: number; error?: { message?: string } };
   if (!metadataResponse.ok || !metadata.url) {
@@ -68,6 +69,7 @@ export async function downloadWhatsAppAttachment(
   const fileResponse = await fetcher(downloadUrl, {
     headers: { Authorization: "Bearer " + accessToken },
     redirect: "error",
+    signal: AbortSignal.timeout(30_000),
   });
   if (!fileResponse.ok || !fileResponse.body) throw new Error("WhatsApp media download failed");
   const declaredLength = Number(fileResponse.headers.get("content-length"));
