@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import express, { type RequestHandler } from "express";
 import { createServer, type Server } from "node:http";
@@ -117,7 +117,7 @@ describe("WhatsApp media handling", () => {
           ? new Response(JSON.stringify({ url: "https://lookaside.fbsbx.com/file", file_size: 0 }))
           : new Response(new Uint8Array()),
       }), /empty attachment/);
-      assert.deepEqual((await import("node:fs/promises")).readdir ? await (await import("node:fs/promises")).readdir(directory) : [], []);
+      assert.deepEqual(await readdir(directory), []);
     } finally {
       await rm(directory, { recursive: true, force: true });
     }
