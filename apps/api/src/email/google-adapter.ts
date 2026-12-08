@@ -114,6 +114,7 @@ export class GmailAdapter implements EmailProviderAdapter {
     const signal = init.signal ? AbortSignal.any([init.signal, timeoutSignal]) : timeoutSignal;
     const response = await this.fetcher("https://gmail.googleapis.com/gmail/v1/users/me" + path, {
       ...init,
+      redirect: "error",
       signal,
       headers: {
         Authorization: "Bearer " + token,
