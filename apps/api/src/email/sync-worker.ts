@@ -489,17 +489,20 @@ export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWor
           // Microsoft Graph can invalidate an old delta token. Rebuild the
           // account snapshot rather than risk retaining messages whose folder
           // membership was not tracked by an older checkpoint format.
-          throwIfLeaseLost(signal);
-          await prisma.conversation.deleteMany({ where: { channelAccountId: account.id } });
           progress.folders = {};
-          throwIfLeaseLost(signal);
-          await prisma.syncCursor.upsert({
-            where: { channelAccountId: account.id },
-            create: { channelAccountId: account.id, cursor: JSON.stringify(progress) },
-            update: { cursor: JSON.stringify(progress) },
+          await prisma.$transaction(async (tx) => {
+            throwIfLeaseLost(signal);
+            await tx.conversation.deleteMany({ where: { channelAccountId: account.id } });
+            throwIfLeaseLost(signal);
+            await tx.syncCursor.upsert({
+              where: { channelAccountId: account.id },
+              create: { channelAccountId: account.id, cursor: JSON.stringify(progress) },
+              update: { cursor: JSON.stringify(progress) },
+            });
+            throwIfLeaseLost(signal);
+            await tx.channelAccount.update({ where: { id: account.id }, data: { lastSyncAt: null } });
+            throwIfLeaseLost(signal);
           });
-          throwIfLeaseLost(signal);
-          await prisma.channelAccount.update({ where: { id: account.id }, data: { lastSyncAt: null } });
           return;
         }
         for (const message of page.items) {
