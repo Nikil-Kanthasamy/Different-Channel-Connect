@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { Router, type RequestHandler } from "express";
 import { PrismaClient, Provider } from "@prisma/client";
-import { evaluateAccountCapacity } from "./capacity.js";
+import { configuredProviderAccountMaximum, evaluateAccountCapacity } from "./capacity.js";
 import { unipileOrigin, unipileRequest } from "./unipile-client.js";
 
 const HOSTED_PROVIDERS = ["whatsapp", "instagram", "linkedin", "telegram", "imap_smtp"] as const;
@@ -69,7 +69,7 @@ export function createUnipileRouter(prisma: PrismaClient, requireAuth: RequestHa
         status: { not: "DISCONNECTED" },
       },
     });
-    const maximum = Number(process.env.MAX_ACCOUNTS_PER_PROVIDER_PER_AGENT) || 10;
+    const maximum = configuredProviderAccountMaximum();
     const capacity = evaluateAccountCapacity({
       providerId: provider,
       currentCount,
@@ -188,7 +188,7 @@ export function createUnipileRouter(prisma: PrismaClient, requireAuth: RequestHa
               status: { not: "DISCONNECTED" },
             },
           });
-          const maximum = Number(process.env.MAX_ACCOUNTS_PER_PROVIDER_PER_AGENT) || 10;
+          const maximum = configuredProviderAccountMaximum();
           if (activeCount >= maximum) throw new Error("Provider account capacity reached");
         }
         const status = statusFromUnipile(accountInfo.status ?? callbackStatus);
