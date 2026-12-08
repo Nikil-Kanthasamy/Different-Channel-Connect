@@ -59,6 +59,7 @@ describe("GmailAdapter", () => {
     let requestSignal: AbortSignal | undefined;
     const adapter = new GmailAdapter(async () => "test-token", async (_input, init) => {
       requestSignal = init?.signal as AbortSignal | undefined;
+      assert.equal(init?.redirect, "error");
       return new Response(JSON.stringify({ historyId: "123456789" }), { status: 200 });
     });
     await adapter.getCurrentHistoryId(account);
@@ -412,6 +413,7 @@ describe("MicrosoftGraphAdapter", () => {
     let requestSignal: AbortSignal | undefined;
     const adapter = new MicrosoftGraphAdapter(async () => "test-token", async (_input, init) => {
       requestSignal = init?.signal as AbortSignal | undefined;
+      assert.equal(init?.redirect, "error");
       return new Response(JSON.stringify({ value: [] }), { status: 200 });
     });
     await adapter.listFolders(account);
