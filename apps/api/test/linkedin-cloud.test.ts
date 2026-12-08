@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { buildLinkedInAuthorizationUrl, createLinkedInMemberPost, createLinkedInOrganizationPost, getLinkedInProfile, LinkedInApiError, refreshLinkedInToken, uploadLinkedInOrganizationImage } from "../src/channels/linkedin-cloud.js";
+import { buildLinkedInAuthorizationUrl, exchangeLinkedInCode, createLinkedInMemberPost, createLinkedInOrganizationPost, getLinkedInProfile, LinkedInApiError, refreshLinkedInToken, uploadLinkedInOrganizationImage } from "../src/channels/linkedin-cloud.js";
 
 describe("LinkedIn native member posting", () => {
 
@@ -28,6 +28,28 @@ describe("LinkedIn native member posting", () => {
       return new Response(JSON.stringify({ sub: "abc123_member", name: "Member", email: "member@example.com" }));
     });
     assert.deepEqual(profile, { id: "abc123_member", name: "Member", email: "member@example.com" });
+  });
+
+  it("bounds the LinkedIn authorization-code exchange and rejects redirects", async () => {
+    const result = await exchangeLinkedInCode({
+      code: "authorization-code",
+      env: {
+        LINKEDIN_CLIENT_ID: "client-id",
+        LINKEDIN_CLIENT_SECRET: "client-secret",
+        LINKEDIN_REDIRECT_URI: "https://app.example.test/oauth/linkedin/callback",
+      } as NodeJS.ProcessEnv,
+      fetcher: async (url, init) => {
+        assert.equal(String(url), "https://www.linkedin.com/oauth/v2/accessToken");
+        assert.equal(init?.method, "POST");
+        assert.equal(init?.redirect, "error");
+        assert.ok(init?.signal, "LinkedIn authorization-code exchange must have a timeout");
+        const form = new URLSearchParams(String(init?.body));
+        assert.equal(form.get("grant_type"), "authorization_code");
+        assert.equal(form.get("code"), "authorization-code");
+        return new Response(JSON.stringify({ access_token: "exchanged-token", expires_in: 3600 }), { status: 200 });
+      },
+    });
+    assert.equal(result.access_token, "exchanged-token");
   });
 
   it("refreshes LinkedIn OAuth tokens using the refresh-token grant", async () => {
@@ -190,6 +212,29 @@ describe("LinkedIn organization publishing and media", () => {
       accessToken: "token", organizationId: "123", image: new Uint8Array([1]), mimeType: "image/svg+xml", version: "202612",
     }, fetcher), /JPEG, PNG, or GIF/);
     assert.equal(calls, 1);
+  });
+
+  it("rejects LinkedIn upload URLs containing credentials or nonstandard ports", async () => {
+    for (const uploadUrl of [
+      "https://user:secret@www.linkedin.com/dms-uploads/test-upload",
+      "https://www.linkedin.com:8443/dms-uploads/test-upload",
+      "https://attacker.licdn.com.evil.example/upload",
+    ]) {
+      let calls = 0;
+      await assert.rejects(() => uploadLinkedInOrganizationImage({
+        accessToken: "token",
+        organizationId: "123",
+        image: new Uint8Array([1]),
+        mimeType: "image/png",
+        version: "202612",
+      }, async () => {
+        calls += 1;
+        return new Response(JSON.stringify({
+          value: { uploadUrl, image: "urn:li:image:asset_123" },
+        }));
+      }), /untrusted image upload URL/);
+      assert.equal(calls, 1);
+    }
   });
 
   it("publishes an organization post with its organization URN and optional image asset", async () => {
