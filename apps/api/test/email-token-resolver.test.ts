@@ -49,6 +49,8 @@ describe("email OAuth access-token refresh", () => {
     globalThis.fetch = async (input, init) => {
       assert.equal(String(input), "https://oauth2.googleapis.com/token");
       assert.equal(init?.method, "POST");
+      assert.equal(init?.redirect, "error");
+      assert.ok(init?.signal, "OAuth token refresh must have a bounded timeout");
       const body = new URLSearchParams(String(init?.body ?? ""));
       assert.equal(body.get("grant_type"), "refresh_token");
       assert.equal(body.get("refresh_token"), "refresh-token-original");
