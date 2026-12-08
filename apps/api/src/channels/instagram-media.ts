@@ -55,7 +55,11 @@ export async function downloadInstagramAttachment(
   }
   const url = allowedInstagramMediaUrl(media.url);
   const fetcher = options.fetcher ?? fetch;
-  const response = await fetcher(url, { redirect: "error", headers: { Accept: "*/*" } });
+  const response = await fetcher(url, {
+    redirect: "error",
+    headers: { Accept: "*/*" },
+    signal: AbortSignal.timeout(30_000),
+  });
   if (!response.ok || !response.body) throw new Error("Instagram media download failed");
   const declaredLength = Number(response.headers.get("content-length"));
   if (Number.isFinite(declaredLength) && declaredLength > INSTAGRAM_MAX_MEDIA_BYTES) {
