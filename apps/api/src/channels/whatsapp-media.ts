@@ -30,8 +30,7 @@ function allowedMediaUrl(value: string): URL {
   const url = new URL(value);
   const host = url.hostname.toLowerCase();
   if (url.protocol !== "https:" || url.username || url.password || (url.port && url.port !== "443") ||
-      !(host === "facebook.com" || host.endsWith(".facebook.com") ||
-        host === "fbcdn.net" || host.endsWith(".fbcdn.net") ||
+      !(host === "fbcdn.net" || host.endsWith(".fbcdn.net") ||
         host === "fbsbx.com" || host.endsWith(".fbsbx.com"))) {
     throw new Error("Meta returned an invalid media download URL");
   }
