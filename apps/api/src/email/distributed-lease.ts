@@ -57,7 +57,7 @@ export async function runWithRedisLease(
   const reportLeaseLost = (error: unknown) => {
     // Observability callbacks must never interfere with cancellation or lock cleanup.
     try {
-      reportLeaseLost(error);
+      options.onLeaseLost?.(error);
     } catch {
       // The lease remains lost even if an observer fails.
     }
@@ -83,12 +83,12 @@ export async function runWithRedisLease(
         leaseLost = true;
         const error = new Error("Redis lease ownership was lost");
         abortController.abort(error);
-        options.onLeaseLost?.(error);
+        reportLeaseLost(error);
       }
     } catch (error) {
       leaseLost = true;
       abortController.abort(error);
-      options.onLeaseLost?.(error);
+      reportLeaseLost(error);
     } finally {
       renewalInFlight = false;
       if (!stopped && !leaseLost) {
