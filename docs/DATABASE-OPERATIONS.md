@@ -35,6 +35,8 @@ pg_restore --exit-on-error --no-owner --no-acl \
   --dbname="$RESTORE_DATABASE_URL" "$BACKUP_FILE"
 ```
 
+Use `pg_dump` and `pg_restore` clients compatible with the source/target PostgreSQL major version. A newer client can emit server settings unsupported by an older server; the CI rehearsal deliberately uses the PostgreSQL 16 client image for its PostgreSQL 16 service.
+
 Then:
 
 - Run `npx prisma migrate status --schema ../../prisma/schema.prisma` with `DATABASE_URL` set to the restore target.
