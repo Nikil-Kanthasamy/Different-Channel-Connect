@@ -72,6 +72,18 @@ describe("Instagram attachment storage", () => {
     }
   });
 
+  it("rejects invalid media retention settings instead of silently changing the retention window", async () => {
+    const prisma = {
+      messageAttachment: { findMany: async () => { throw new Error("query should not run"); } },
+    } as unknown as PrismaClient;
+    for (const retentionDays of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, 3651]) {
+      await assert.rejects(
+        () => purgeExpiredInstagramMedia(prisma, { retentionDays }),
+        /retention days must be a positive integer from 1 to 3650/,
+      );
+    }
+  });
+
   it("keeps the database storage key when an expired media file cannot be removed", async () => {
     const directory = await mkdtemp(path.join(os.tmpdir(), "instagram-media-retention-missing-"));
     try {
