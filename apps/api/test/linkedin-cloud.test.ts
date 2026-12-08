@@ -24,6 +24,7 @@ describe("LinkedIn native member posting", () => {
     const profile = await getLinkedInProfile("member-token", async (url, init) => {
       assert.equal(String(url), "https://api.linkedin.com/v2/userinfo");
       assert.equal(new Headers(init?.headers).get("Authorization"), "Bearer member-token");
+      assert.ok(init?.signal, "LinkedIn profile requests must have a timeout");
       return new Response(JSON.stringify({ sub: "abc123_member", name: "Member", email: "member@example.com" }));
     });
     assert.deepEqual(profile, { id: "abc123_member", name: "Member", email: "member@example.com" });
@@ -61,6 +62,7 @@ describe("LinkedIn native member posting", () => {
       const headers = new Headers(init?.headers);
       assert.equal(headers.get("LinkedIn-Version"), "202612");
       assert.equal(headers.get("X-Restli-Protocol-Version"), "2.0.0");
+      assert.ok(init?.signal, "LinkedIn publishing requests must have a timeout");
       assert.deepEqual(JSON.parse(String(init?.body)), {
         author: "urn:li:person:abc123_member",
         commentary: "Hello LinkedIn",
@@ -112,6 +114,7 @@ describe("LinkedIn organization publishing and media", () => {
     }, async (url, init) => {
       const headers = new Headers(init?.headers);
       calls.push({ url: String(url), method: init?.method ?? "GET", headers });
+      assert.ok(init?.signal, "LinkedIn image requests must have a timeout");
       if (calls.length === 1) {
         assert.deepEqual(JSON.parse(String(init?.body)), {
           initializeUploadRequest: { owner: "urn:li:organization:123456" },
