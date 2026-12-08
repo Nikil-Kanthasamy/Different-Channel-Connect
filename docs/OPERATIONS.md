@@ -10,6 +10,8 @@ The protected metrics response includes webhook receipt backlog and age, provide
 
 When Redis is configured, cumulative email-sync counters and last-event timestamps are atomically shared across API instances in the Redis hash `dcc:metrics:email-sync:v1`. The active-cycle gauge and telemetry write-failure count remain process-local. The metrics response reports `telemetryScope: "redis_shared"` when the shared snapshot is readable and `"process_local"` when Redis is not configured or its snapshot cannot be read. Redis counters have no application TTL; their survival across Redis restarts depends on the deployment's Redis persistence and backup configuration. They are shared operational counters, not a per-account ledger. Without Redis, all email-sync counters are process-local and reset when the API process restarts. Monitor `telemetryWriteFailures` and verify Redis persistence separately; centralized monitoring/alerting is still recommended.
 
+Email account sync uses an owner-checked Redis lease with periodic renewal. If renewal fails or the lease owner changes, the worker aborts its task signal and checks it after provider reads and before subsequent persistence. Provider SDK calls that do not accept an `AbortSignal` cannot be forcibly interrupted; their results are discarded when control returns and the worker observes lease loss. Database operations already in progress at the instant of lease loss may complete, so persistence remains idempotent and the next lease holder can safely replay the checkpointed page.
+
 ## Alerting suggestions
 
 - Alert when `/health` returns 503.
