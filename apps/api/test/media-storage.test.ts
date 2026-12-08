@@ -4,7 +4,7 @@ import { S3CompatibleMediaStorage } from "../src/channels/media-storage.js";
 
 describe("S3-compatible media storage", () => {
   it("signs private object PUT, GET and DELETE requests with SigV4", async () => {
-    const calls: Array<{ url: string; method: string; headers: Headers; body?: string }> = [];
+    const calls: Array<{ url: string; method: string; headers: Headers; body?: string; signal?: AbortSignal; redirect?: RequestRedirect }> = [];
     const storage = new S3CompatibleMediaStorage({
       endpoint: "https://objects.example.test",
       bucket: "private-media-bucket",
@@ -16,6 +16,8 @@ describe("S3-compatible media storage", () => {
           url: String(input),
           method: String(init?.method),
           headers: new Headers(init?.headers),
+          signal: init?.signal as AbortSignal | undefined,
+          redirect: init?.redirect,
           ...(init?.body ? { body: Buffer.from(init.body as ArrayBuffer).toString() } : {}),
         });
         return new Response(init?.method === "GET" ? Buffer.from("stored-bytes") : null, { status: init?.method === "PUT" ? 200 : init?.method === "GET" ? 200 : 204 });
@@ -35,6 +37,18 @@ describe("S3-compatible media storage", () => {
     assert.equal(calls[0]?.headers.get("content-type"), "image/jpeg");
     assert.equal(calls[0]?.body, "upload");
     assert.deepEqual(calls.map((call) => call.method), ["PUT", "GET", "DELETE"]);
+    for (const call of calls) {
+      assert.ok(call.signal, "object storage requests must have a timeout signal");
+      assert.equal(call.signal.aborted, false);
+      assert.equal(call.redirect, "error");
+    }
+  });
+
+  it("rejects invalid request timeout configuration", () => {
+    assert.throws(() => new S3CompatibleMediaStorage({
+      endpoint: "https://objects.example.test", bucket: "private-media-bucket",
+      region: "us-east-1", accessKey: "a", secretKey: "b", requestTimeoutMs: 0,
+    }), /timeout must be a positive integer/);
   });
 
   it("rejects insecure endpoints and non-opaque object keys", async () => {
