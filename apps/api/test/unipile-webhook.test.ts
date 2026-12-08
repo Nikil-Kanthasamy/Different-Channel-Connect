@@ -175,7 +175,7 @@ describe("Unipile webhook recovery worker", () => {
       providerEvent: {
         findMany: async (args: Record<string, unknown>) => {
           queryArgs = args;
-          return [{ payload }];
+          return [{ id: "receipt_1", provider: "WHATSAPP", externalEventId: "evt_recovery_without_account", payload }];
         },
         create: async () => { throw { code: "P2002", meta: { target: ["provider", "externalEventId"] } }; },
         findUnique: async () => ({ processedAt }),
@@ -200,9 +200,17 @@ describe("Unipile webhook recovery worker", () => {
       });
       assert.deepEqual(result, { examined: 1, recovered: 1, failed: 0 });
       assert.equal(processedAt instanceof Date, true);
-      assert.deepEqual(queryArgs?.where, {
-        processedAt: null,
-        receivedAt: { lt: new Date("2026-12-02T23:59:59.000Z") },
+      assert.equal(queryArgs?.where && (queryArgs.where as Record<string, unknown>).processedAt, null);
+      assert.deepEqual((queryArgs?.where as Record<string, unknown>)?.receivedAt, {
+        lt: new Date("2026-12-02T23:59:59.000Z"),
+      });
+      const providerFilter = (queryArgs?.where as Record<string, unknown>)?.OR as unknown[];
+      assert.equal(providerFilter.length, 10);
+      assert.deepEqual(providerFilter[0], {
+        payload: { path: ["account_provider"], equals: "whatsapp" },
+      });
+      assert.deepEqual(queryArgs?.select, {
+        id: true, provider: true, externalEventId: true, payload: true,
       });
     } finally {
       if (previousSecret === undefined) delete process.env.UNIPILE_WEBHOOK_SECRET;
