@@ -38,6 +38,12 @@ export function isOutlookDeltaCursorExpired(error: unknown): boolean {
   return /^Microsoft Graph 410:/.test(error instanceof Error ? error.message : String(error));
 }
 
+export function getEmailSyncRetryDelayMs(attempts: number): number {
+  if (!Number.isSafeInteger(attempts) || attempts < 1) throw new Error("Retry attempts must be a positive safe integer");
+  const boundedAttempts = Math.min(attempts, 10);
+  return Math.min(60_000 * (2 ** (boundedAttempts - 1)), 30 * 60_000);
+}
+
 export function parseEmailSyncProgress(value: string | null | undefined): AccountProgress {
   if (!value) return { folders: {} };
   try {
@@ -786,7 +792,7 @@ export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWor
             }).catch(() => undefined);
           } else {
             const attempts = Math.min(account.syncRetryAttempts + 1, 10);
-            const delayMs = Math.min(60_000 * (2 ** (attempts - 1)), 30 * 60_000);
+            const delayMs = getEmailSyncRetryDelayMs(attempts);
             await prisma.channelAccount.updateMany({
               where: { id: account.id, status: "CONNECTED" },
               data: { syncRetryAttempts: attempts, syncRetryAt: new Date(Date.now() + delayMs) },
