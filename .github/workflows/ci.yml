@@ -61,6 +61,7 @@ jobs:
         env:
           PGPASSWORD: ci
           LEGACY_DATABASE_URL: postgresql://dcc:ci@localhost:5432/dcc_legacy
+          RESTORE_DATABASE_URL: postgresql://dcc:ci@localhost:5432/dcc_restore
         run: |
           sudo apt-get update
           sudo apt-get install --yes postgresql-client
@@ -86,6 +87,15 @@ jobs:
           test "$(psql "$LEGACY_DATABASE_URL" -Atc "SELECT count(*) FROM pg_indexes WHERE schemaname = 'public' AND indexname IN ('Session_expiresAt_idx', 'OAuthAttempt_expiresAt_idx', 'UnipileConnectionAttempt_expiresAt_idx')")" = "3"
           test "$(psql "$LEGACY_DATABASE_URL" -Atc "SELECT count(*) FROM pg_indexes WHERE schemaname = 'public' AND indexname = 'ChannelAccount_status_syncRetryAt_lastSyncAt_idx'")" = "1"
           test "$(psql "$LEGACY_DATABASE_URL" -Atc "SELECT count(*) FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'ChannelAccount' AND column_name IN ('syncRetryAttempts', 'syncRetryAt')")" = "2"
+          # Rehearse a custom-format backup and restore into a separate database.
+          pg_dump --format=custom --no-owner --no-acl --file="$RUNNER_TEMP/dcc-legacy.dump" "$LEGACY_DATABASE_URL"
+          pg_restore --list "$RUNNER_TEMP/dcc-legacy.dump" >/dev/null
+          createdb -h localhost -U dcc dcc_restore
+          pg_restore --exit-on-error --no-owner --no-acl --dbname="$RESTORE_DATABASE_URL" "$RUNNER_TEMP/dcc-legacy.dump"
+          DATABASE_URL="$RESTORE_DATABASE_URL" npm run db:migrate:status
+          test "$(psql "$RESTORE_DATABASE_URL" -Atc "SELECT count(*) FROM \"Tenant\" WHERE \"id\" = 'baseline-tenant'")" = "1"
+          test "$(psql "$RESTORE_DATABASE_URL" -Atc "SELECT count(*) FROM \"Session\" WHERE \"id\" = 'baseline-session'")" = "1"
+          test "$(psql "$RESTORE_DATABASE_URL" -Atc "SELECT count(*) FROM pg_indexes WHERE schemaname = 'public' AND indexname = 'ChannelAccount_status_syncRetryAt_lastSyncAt_idx'")" = "1"
 
   web:
     runs-on: ubuntu-latest
