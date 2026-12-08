@@ -38,18 +38,9 @@ export async function recoverUnprocessedUnipileWebhooks(
     where: {
       processedAt: null,
       receivedAt: { lt: new Date(now.getTime() - minimumAgeMs) },
-      OR: [
-      { payload: { path: ["account_provider"], equals: "whatsapp" } },
-      { payload: { path: ["account_provider"], equals: "instagram" } },
-      { payload: { path: ["account_provider"], equals: "linkedin" } },
-      { payload: { path: ["account_provider"], equals: "telegram" } },
-      { payload: { path: ["account_provider"], equals: "imap" } },
-      { payload: { path: ["account_provider"], equals: "WHATSAPP" } },
-      { payload: { path: ["account_provider"], equals: "INSTAGRAM" } },
-      { payload: { path: ["account_provider"], equals: "LINKEDIN" } },
-      { payload: { path: ["account_provider"], equals: "TELEGRAM" } },
-      { payload: { path: ["account_provider"], equals: "IMAP" } },
-      ],
+      provider: {
+        in: [Provider.WHATSAPP, Provider.INSTAGRAM, Provider.LINKEDIN, Provider.TELEGRAM, Provider.IMAP],
+      },
     },
     orderBy: { receivedAt: "asc" },
     take: batchSize,
