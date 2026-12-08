@@ -122,6 +122,7 @@ export async function getLinkedInProfile(accessToken: string, fetcher: typeof fe
   const response = await fetcher("https://api.linkedin.com/v2/userinfo", {
     headers: { Authorization: "Bearer " + accessToken },
     redirect: "error",
+    signal: AbortSignal.timeout(30_000),
   });
   if (!response.ok) throw new Error("LinkedIn profile lookup failed (" + response.status + "): " + await responseError(response));
   const profile = await response.json() as { sub?: string; name?: string; email?: string };
@@ -156,6 +157,7 @@ export async function uploadLinkedInOrganizationImage(input: {
     method: "POST",
     headers: { ...headers, "Content-Type": "application/json" },
     redirect: "error",
+    signal: AbortSignal.timeout(30_000),
     body: JSON.stringify({ initializeUploadRequest: { owner: "urn:li:organization:" + input.organizationId } }),
   });
   if (!initialized.ok) throw new LinkedInApiError(initialized.status, "LinkedIn image initialization failed (" + initialized.status + "): " + await responseError(initialized));
@@ -176,6 +178,7 @@ export async function uploadLinkedInOrganizationImage(input: {
     headers: { "Content-Type": input.mimeType },
     body: new Blob([uploadBytes], { type: input.mimeType }),
     redirect: "error",
+    signal: AbortSignal.timeout(60_000),
   });
   if (!uploaded.ok) throw new LinkedInApiError(uploaded.status, "LinkedIn image upload failed (" + uploaded.status + "): " + await responseError(uploaded));
 
@@ -241,6 +244,7 @@ export async function createLinkedInOrganizationPost(input: {
       "X-Restli-Protocol-Version": "2.0.0",
     },
     redirect: "error",
+    signal: AbortSignal.timeout(30_000),
     body: JSON.stringify(body),
   });
   if (!response.ok) throw new LinkedInApiError(response.status, "LinkedIn organization post failed (" + response.status + "): " + await responseError(response));
@@ -269,6 +273,7 @@ export async function createLinkedInMemberPost(input: {
       "X-Restli-Protocol-Version": "2.0.0",
     },
     redirect: "error",
+    signal: AbortSignal.timeout(30_000),
     body: JSON.stringify({
       author: "urn:li:person:" + input.memberId,
       commentary: input.text,
