@@ -196,6 +196,8 @@ describe("GmailAdapter", () => {
     const expected = Buffer.from("sample attachment");
     const adapter = new GmailAdapter(async () => "test-token", async (input) => {
       assert.match(String(input), /\/messages\/message-1\/attachments\/attachment-1$/);
+      assert.equal(init?.redirect, "error");
+      assert.ok(init?.signal, "Gmail attachment downloads must have a timeout");
       return new Response(JSON.stringify({
         data: expected.toString("base64url"),
         size: expected.byteLength,
@@ -651,6 +653,8 @@ describe("MicrosoftGraphAdapter", () => {
     const adapter = new MicrosoftGraphAdapter(async () => "test-token", async (input, init) => {
       assert.match(String(input), /\/attachments\/graph-file-1\/\$value$/);
       assert.equal(init?.headers && (init.headers as Record<string, string>).Authorization, "Bearer test-token");
+      assert.equal(init?.redirect, "error");
+      assert.ok(init?.signal, "Outlook attachment downloads must have a timeout");
       return new Response(expected, { status: 200 });
     });
     const result = await adapter.getAttachment({
