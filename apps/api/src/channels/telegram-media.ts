@@ -67,6 +67,8 @@ export async function downloadTelegramAttachment(
   }
   const infoResponse = await fetcher(`https://api.telegram.org/bot${token}/getFile`, {
     method: "POST", headers: { "Content-Type": "application/json" },
+    redirect: "error",
+    signal: AbortSignal.timeout(30_000),
     body: JSON.stringify({ file_id: attachment.fileId }),
   });
   const info = await infoResponse.json() as { ok?: boolean; result?: { file_path?: string; file_size?: number }; description?: string };
@@ -81,7 +83,10 @@ export async function downloadTelegramAttachment(
   if (filePath.startsWith("/") || filePath.split("/").some((part) => part === "..")) {
     throw new Error("Telegram returned an invalid attachment path");
   }
-  const fileResponse = await fetcher(`https://api.telegram.org/file/bot${token}/${filePath}`);
+  const fileResponse = await fetcher(`https://api.telegram.org/file/bot${token}/${filePath}`, {
+    redirect: "error",
+    signal: AbortSignal.timeout(30_000),
+  });
   if (!fileResponse.ok) throw new Error("Telegram attachment download failed");
   const declaredLength = Number(fileResponse.headers.get("content-length"));
   if (Number.isFinite(declaredLength) && declaredLength > TELEGRAM_MAX_FILE_BYTES) {
