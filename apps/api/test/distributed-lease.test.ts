@@ -77,6 +77,29 @@ describe("Redis worker leases", () => {
     assert.equal(lost, true);
   });
 
+  it("keeps cancellation reliable when the lease-loss observer throws", async () => {
+    const redis = new FakeRedis();
+    redis.failRenewal = true;
+    let receivedSignal: AbortSignal | undefined;
+    const acquired = await runWithRedisLease(
+      redis,
+      "account-observer-error",
+      async (signal) => {
+        receivedSignal = signal;
+        await new Promise<void>((resolve) => setTimeout(resolve, 20));
+      },
+      {
+        ttlMs: 30,
+        renewEveryMs: 5,
+        onLeaseLost: () => { throw new Error("metrics observer failed"); },
+      },
+    );
+    assert.equal(acquired, false);
+    assert.equal(receivedSignal?.aborted, true);
+    assert.equal(redis.values.size, 0);
+    assert.equal(redis.releases, 1);
+  });
+
   it("aborts the task signal when lease renewal loses ownership", async () => {
     const redis = new FakeRedis();
     redis.failRenewal = true;
