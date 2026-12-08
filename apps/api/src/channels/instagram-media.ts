@@ -140,7 +140,16 @@ export async function purgeExpiredInstagramMedia(
   prisma: PrismaClient,
   options: InstagramMediaRetentionOptions = {},
 ): Promise<{ examined: number; deleted: number; failed: number }> {
-  const retentionDays = Math.min(Math.max(options.retentionDays ?? (Number(process.env.INSTAGRAM_MEDIA_RETENTION_DAYS) || 30), 1), 3650);
+  const configuredDays = options.retentionDays ??
+    (process.env.INSTAGRAM_MEDIA_RETENTION_DAYS === undefined ? 30 : (
+      /^[0-9]+$/.test(process.env.INSTAGRAM_MEDIA_RETENTION_DAYS)
+        ? Number(process.env.INSTAGRAM_MEDIA_RETENTION_DAYS)
+        : Number.NaN
+    ));
+  if (!Number.isSafeInteger(configuredDays) || configuredDays < 1 || configuredDays > 3650) {
+    throw new Error("Instagram media retention days must be a positive integer from 1 to 3650");
+  }
+  const retentionDays = configuredDays;
   const cutoff = new Date(Date.now() - retentionDays * 24 * 60 * 60 * 1000);
   const attachments = await prisma.messageAttachment.findMany({
     where: {
