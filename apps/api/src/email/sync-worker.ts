@@ -326,7 +326,6 @@ export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWor
   let running = false;
   let resolveIdle: (() => void) | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const retryState = new Map<string, { attempts: number; retryAt: number }>();
 
   async function syncAccount(account: {
     id: string;
@@ -336,10 +335,12 @@ export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWor
     emailAddress: string | null;
     metadata: Prisma.JsonValue | null;
     lastSyncAt: Date | null;
+    syncRetryAttempts: number;
+    syncRetryAt: Date | null;
   }, signal?: AbortSignal) {
     throwIfLeaseLost(signal);
     if (!["GMAIL", "OUTLOOK", "IMAP_SMTP"].includes(account.provider)) return;
-    if ((retryState.get(account.id)?.retryAt ?? 0) > Date.now()) return;
+    if (account.syncRetryAt && account.syncRetryAt.getTime() > Date.now()) return;
     const cursorRow = await prisma.syncCursor.findUnique({ where: { channelAccountId: account.id } });
     const progress = parseEmailSyncProgress(cursorRow?.cursor);
     const hasPendingPage = Boolean(progress.gmailPageToken) || Object.values(progress.folders).some((state) => Boolean(state.nextCursor || state.uidNextCursor || state.uidBaseline));
@@ -436,7 +437,6 @@ export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWor
           create: { channelAccountId: account.id, cursor: JSON.stringify(progress) },
           update: { cursor: JSON.stringify(progress) },
         });
-        retryState.delete(account.id);
         return;
       } catch (error) {
         if (!isGmailHistoryMessageNotFound(error)) throw error;
@@ -445,7 +445,6 @@ export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWor
         delete progress.gmailPageToken;
         delete progress.gmailTargetHistoryId;
         progress.gmailInitialHistoryId = await gmailAdapter.getCurrentHistoryId(connected);
-        throwIfLeaseLost(signal);
         throwIfLeaseLost(signal);
         await prisma.syncCursor.upsert({
           where: { channelAccountId: account.id },
@@ -490,12 +489,7 @@ export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWor
           });
           throwIfLeaseLost(signal);
           await prisma.channelAccount.update({ where: { id: account.id }, data: { lastSyncAt: null } });
-          retryState.delete(account.id);
-          return;          page = await deltaAdapter.syncFolderDelta({
-            account: connected,
-            folderId: folder.id,
-            pageSize,
-          });
+          return;
         }
         for (const message of page.items) {
           await persistNormalizedMessage(prisma, account.id, message, folder.id, signal);
@@ -545,7 +539,6 @@ export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWor
         throwIfLeaseLost(signal);
         await prisma.channelAccount.update({ where: { id: account.id }, data: { lastSyncAt: new Date() } });
       }
-      retryState.delete(account.id);
       return;
     }
     if (account.provider === "IMAP_SMTP" && "syncFolderSinceUid" in adapter && "getFolderUidCheckpoint" in adapter) {
@@ -584,7 +577,6 @@ export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWor
               (folderId) => imapAdapter.getFolderUidCheckpoint({ account: connected, folderId }),
               signal,
             ));
-            retryState.delete(account.id);
             return;
           }
           for (const message of page.items) {
@@ -635,7 +627,6 @@ export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWor
               (folderId) => imapAdapter.getFolderUidCheckpoint({ account: connected, folderId }),
               signal,
             ));
-            retryState.delete(account.id);
             return;
           }
           const indexed = await prisma.message.findMany({
@@ -669,7 +660,6 @@ export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWor
         throwIfLeaseLost(signal);
         await prisma.channelAccount.update({ where: { id: account.id }, data: { lastSyncAt: new Date() } });
       }
-      retryState.delete(account.id);
       return;
     }
 
@@ -733,7 +723,6 @@ export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWor
         });
       }
     }
-    retryState.delete(account.id);
   }
 
   async function tick() {
@@ -741,21 +730,19 @@ export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWor
     running = true;
     recordEmailSyncCycleStarted();
     try {
-      const now = Date.now();
-      const retryBlockedAccountIds = [...retryState.entries()]
-        .filter(([, state]) => state.retryAt > now)
-        .map(([accountId]) => accountId);
+      const now = new Date();
       const accounts = await prisma.channelAccount.findMany({
         where: {
           status: "CONNECTED",
           provider: { in: ["GMAIL", "OUTLOOK", "IMAP_SMTP"] },
-          id: { notIn: retryBlockedAccountIds },
+          OR: [{ syncRetryAt: null }, { syncRetryAt: { lte: now } }],
         },
         select: {
           id: true, provider: true, externalAccountId: true, displayName: true,
           emailAddress: true, metadata: true, lastSyncAt: true,
+          syncRetryAttempts: true, syncRetryAt: true,
         },
-        orderBy: { lastSyncAt: "asc" },
+        orderBy: [{ lastSyncAt: "asc" }, { createdAt: "asc" }],
         take: 50,
       });
       for (const account of accounts) {
@@ -783,6 +770,10 @@ export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWor
           } else {
             await syncAccount(account);
           }
+          await prisma.channelAccount.updateMany({
+            where: { id: account.id, status: "CONNECTED" },
+            data: { syncRetryAttempts: 0, syncRetryAt: null },
+          });
           recordEmailSyncAccountWithoutError();
         } catch (error) {
           recordEmailSyncAccountRunFailure();
@@ -791,13 +782,17 @@ export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWor
           if (/^(?:Gmail API|Microsoft Graph) 401:/.test(message)) {
             await prisma.channelAccount.updateMany({
               where: { id: account.id, status: "CONNECTED" },
-              data: { status: "RECONNECT_REQUIRED" },
+              data: { status: "RECONNECT_REQUIRED", syncRetryAttempts: 0, syncRetryAt: null },
             }).catch(() => undefined);
           } else {
-            const previous = retryState.get(account.id);
-            const attempts = Math.min((previous?.attempts ?? 0) + 1, 10);
+            const attempts = Math.min(account.syncRetryAttempts + 1, 10);
             const delayMs = Math.min(60_000 * (2 ** (attempts - 1)), 30 * 60_000);
-            retryState.set(account.id, { attempts, retryAt: Date.now() + delayMs });
+            await prisma.channelAccount.updateMany({
+              where: { id: account.id, status: "CONNECTED" },
+              data: { syncRetryAttempts: attempts, syncRetryAt: new Date(Date.now() + delayMs) },
+            }).catch((persistError) => {
+              console.error("Could not persist email sync retry schedule", { accountId: account.id, error: persistError });
+            });
           }
           console.error("Email background sync failed", { accountId: account.id, error });
         }
