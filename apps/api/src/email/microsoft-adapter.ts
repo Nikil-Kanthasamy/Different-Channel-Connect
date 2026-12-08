@@ -267,7 +267,11 @@ export class MicrosoftGraphAdapter implements EmailProviderAdapter {
     const response = await this.fetcher(
       "https://graph.microsoft.com/v1.0/me/messages/" + encodeURIComponent(input.messageId) +
         "/attachments/" + encodeURIComponent(input.attachmentId) + "/$value",
-      { headers: { Authorization: "Bearer " + token } },
+      {
+        headers: { Authorization: "Bearer " + token },
+        redirect: "error",
+        signal: AbortSignal.timeout(30_000),
+      },
     );
     if (!response.ok) {
       const detail = await response.text();
