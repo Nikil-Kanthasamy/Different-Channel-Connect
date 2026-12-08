@@ -204,7 +204,7 @@ describe("Unipile webhook recovery worker", () => {
         lt: new Date("2026-12-02T23:59:59.000Z"),
       });
       assert.deepEqual((queryArgs?.where as Record<string, unknown>)?.provider, {
-        in: ["WHATSAPP", "INSTAGRAM", "LINKEDIN", "TELEGRAM", "IMAP"],
+        in: ["WHATSAPP", "INSTAGRAM", "LINKEDIN", "TELEGRAM", "IMAP_SMTP"],
       });
       assert.deepEqual(queryArgs?.select, {
         id: true, provider: true, externalEventId: true, payload: true,
