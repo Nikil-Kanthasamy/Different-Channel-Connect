@@ -34,7 +34,7 @@ export interface RedisLeaseOptions {
 export async function runWithRedisLease(
   redis: RedisLeaseClient,
   resourceId: string,
-  task: () => Promise<void>,
+  task: (signal: AbortSignal) => Promise<void>,
   options: RedisLeaseOptions = {},
 ): Promise<boolean> {
   const ttlMs = options.ttlMs ?? 5 * 60_000;
