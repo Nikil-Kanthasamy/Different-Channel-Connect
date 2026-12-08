@@ -44,6 +44,23 @@ describe("S3-compatible media storage", () => {
     }
   });
 
+  it("rejects malformed or header-injecting content types before upload", async () => {
+    let requests = 0;
+    const storage = new S3CompatibleMediaStorage({
+      endpoint: "https://objects.example.test", bucket: "private-media-bucket",
+      region: "us-east-1", accessKey: "a", secretKey: "b",
+      fetcher: async () => { requests += 1; return new Response(null, { status: 200 }); },
+    });
+    for (const contentType of ["", "image/jpeg\\r\\nX-Injected: yes", "text/plain; charset=utf-8", "image", "/jpeg", "image/"]) {
+      await assert.rejects(() => storage.put(
+        "123e4567-e89b-12d3-a456-426614174000", Buffer.from("x"), contentType,
+      ), /Invalid media content type/);
+    }
+    assert.equal(requests, 0, "invalid content types must be rejected before network access");
+    await storage.put("123e4567-e89b-12d3-a456-426614174000", Buffer.from("x"), "image/webp");
+    assert.equal(requests, 1);
+  });
+
   it("rejects invalid request timeout configuration", () => {
     assert.throws(() => new S3CompatibleMediaStorage({
       endpoint: "https://objects.example.test", bucket: "private-media-bucket",
