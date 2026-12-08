@@ -51,7 +51,7 @@ describe("S3-compatible media storage", () => {
       region: "us-east-1", accessKey: "a", secretKey: "b",
       fetcher: async () => { requests += 1; return new Response(null, { status: 200 }); },
     });
-    for (const contentType of ["", "image/jpeg\\r\\nX-Injected: yes", "text/plain; charset=utf-8", "image", "/jpeg", "image/"]) {
+    for (const contentType of ["", "image/jpeg\r\nX-Injected: yes", "text/plain; charset=utf-8", "image", "/jpeg", "image/"]) {
       await assert.rejects(() => storage.put(
         "123e4567-e89b-12d3-a456-426614174000", Buffer.from("x"), contentType,
       ), /Invalid media content type/);
