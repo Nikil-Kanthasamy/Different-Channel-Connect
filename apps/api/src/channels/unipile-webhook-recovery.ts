@@ -39,7 +39,7 @@ export async function recoverUnprocessedUnipileWebhooks(
       processedAt: null,
       receivedAt: { lt: new Date(now.getTime() - minimumAgeMs) },
       provider: {
-        in: [Provider.WHATSAPP, Provider.INSTAGRAM, Provider.LINKEDIN, Provider.TELEGRAM, Provider.IMAP],
+        in: [Provider.WHATSAPP, Provider.INSTAGRAM, Provider.LINKEDIN, Provider.TELEGRAM, Provider.IMAP_SMTP],
       },
     },
     orderBy: { receivedAt: "asc" },
