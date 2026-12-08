@@ -26,7 +26,8 @@ describe("Instagram automatic token refresh worker", () => {
     let audit: Record<string, unknown> | undefined;
     const prismaData = {
       encryptedCredential: {
-        findMany: async (args: { where: Record<string, unknown> }) => {
+        findMany: async (args: { where: Record<string, unknown>; take: number }) => {
+          assert.equal(args.take, 100);
           assert.deepEqual(args.where, {
             channelAccountId: { in: ["account-1"] },
             expiresAt: { gt: now, lte: new Date(now.getTime() + 14 * 24 * 60 * 60 * 1000) },
