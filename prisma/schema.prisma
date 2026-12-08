@@ -134,6 +134,7 @@ model ChannelAccount {
   @@unique([provider, externalAccountId])
   @@index([tenantId, agentId, provider])
   @@index([agentId, status])
+  @@index([status, syncRetryAt, lastSyncAt])
 }
 
 model EncryptedCredential {
