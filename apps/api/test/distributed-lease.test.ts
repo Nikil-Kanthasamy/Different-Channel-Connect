@@ -77,6 +77,24 @@ describe("Redis worker leases", () => {
     assert.equal(lost, true);
   });
 
+  it("aborts the task signal when lease renewal loses ownership", async () => {
+    const redis = new FakeRedis();
+    redis.failRenewal = true;
+    let receivedSignal: AbortSignal | undefined;
+    const acquired = await runWithRedisLease(
+      redis,
+      "account-abort",
+      async (signal) => {
+        receivedSignal = signal;
+        await new Promise<void>((resolve) => setTimeout(resolve, 20));
+      },
+      { ttlMs: 30, renewEveryMs: 5 },
+    );
+    assert.equal(acquired, false);
+    assert.equal(receivedSignal?.aborted, true);
+    assert.match(String(receivedSignal?.reason), /lease ownership was lost/);
+  });
+
   it("never releases a replacement owner's lock after lease loss", async () => {
     const redis = new FakeRedis();
     let lost = false;
