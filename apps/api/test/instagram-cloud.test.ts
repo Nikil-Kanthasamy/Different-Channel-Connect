@@ -10,6 +10,8 @@ describe("Instagram Login messaging", () => {
     const profile = await getInstagramProfile("instagram-token", "v23.0", async (url, init) => {
       assert.equal(String(url), "https://graph.instagram.com/v23.0/me?fields=user_id%2Cusername");
       assert.equal(new Headers(init?.headers).get("Authorization"), "Bearer instagram-token");
+      assert.equal(init?.redirect, "error");
+      assert.ok(init?.signal, "Instagram profile requests must have a timeout");
       return new Response(JSON.stringify({ user_id: "17841400000000001", username: "brand" }));
     });
     assert.deepEqual(profile, { id: "17841400000000001", username: "brand" });
@@ -50,6 +52,8 @@ describe("Instagram Login messaging", () => {
     }, async (url, init) => {
       assert.equal(String(url), "https://graph.instagram.com/v23.0/17841400000000001/messages");
       assert.equal(new Headers(init?.headers).get("Authorization"), "Bearer token");
+      assert.equal(init?.redirect, "error");
+      assert.ok(init?.signal, "Instagram messaging requests must have a timeout");
       assert.deepEqual(JSON.parse(String(init?.body)), {
         recipient: { id: "1234567890123" }, message: { text: "Thanks for reaching out" },
       });
