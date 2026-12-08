@@ -24,7 +24,7 @@ describe("Instagram automatic token refresh worker", () => {
     const cipher = Buffer.from(JSON.stringify(encryptSecret("old-instagram-long-lived-token", key, "worker-test-key")));
     let update: Record<string, unknown> | undefined;
     let audit: Record<string, unknown> | undefined;
-    const prisma = {
+    const prismaData = {
       encryptedCredential: {
         findMany: async (args: { where: Record<string, unknown> }) => {
           assert.deepEqual(args.where, {
@@ -45,6 +45,10 @@ describe("Instagram automatic token refresh worker", () => {
         return [{ id: "account-1", tenantId: "tenant-1", agentId: "agent-1" }];
       } },
       auditLog: { create: async (args: { data: Record<string, unknown> }) => { audit = args.data; return {}; } },
+    };
+    const prisma = {
+      ...prismaData,
+      $transaction: async (work: (tx: typeof prismaData) => Promise<unknown>) => work(prismaData),
     } as unknown as PrismaClient;
     const result = await refreshDueInstagramTokens(prisma, {
       now: () => now,
@@ -84,7 +88,7 @@ describe("Instagram automatic token refresh worker", () => {
     const expiresAt = new Date("2026-12-10T00:00:00.000Z");
     const cipher = Buffer.from(JSON.stringify(encryptSecret("old-token-for-race", key, "local-v1")));
     let auditWrites = 0;
-    const prisma = {
+    const prismaData = {
       encryptedCredential: {
         findMany: async () => [{ channelAccountId: "account-race", accessTokenCipher: cipher }],
         findUnique: async () => ({ accessTokenCipher: cipher, expiresAt }),
@@ -92,6 +96,10 @@ describe("Instagram automatic token refresh worker", () => {
       },
       channelAccount: { findMany: async () => [{ id: "account-race", tenantId: "tenant-1", agentId: "agent-1" }] },
       auditLog: { create: async () => { auditWrites++; return {}; } },
+    };
+    const prisma = {
+      ...prismaData,
+      $transaction: async (work: (tx: typeof prismaData) => Promise<unknown>) => work(prismaData),
     } as unknown as PrismaClient;
     const result = await refreshDueInstagramTokens(prisma, {
       now: () => now,
