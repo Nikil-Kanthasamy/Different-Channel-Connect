@@ -1,6 +1,31 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { evaluateAccountCapacity } from "../src/channels/capacity.js";
+import { configuredProviderAccountMaximum, evaluateAccountCapacity } from "../src/channels/capacity.js";
+
+describe("configuredProviderAccountMaximum", () => {
+  it("uses the default only when the environment setting is absent", () => {
+    assert.equal(configuredProviderAccountMaximum({} as NodeJS.ProcessEnv), 10);
+    assert.equal(configuredProviderAccountMaximum({
+      MAX_ACCOUNTS_PER_PROVIDER_PER_AGENT: "12",
+    } as NodeJS.ProcessEnv), 12);
+  });
+
+  it("preserves explicitly invalid settings so capacity evaluation fails closed", () => {
+    for (const value of ["", "0", "-1", "NaN", "Infinity", "10.5", "9007199254740992"]) {
+      const configuredMaximum = configuredProviderAccountMaximum({
+        MAX_ACCOUNTS_PER_PROVIDER_PER_AGENT: value,
+      } as NodeJS.ProcessEnv);
+      const decision = evaluateAccountCapacity({
+        providerId: "gmail",
+        currentCount: 0,
+        requestedCount: 1,
+        configuredMaximum,
+      });
+      assert.equal(decision?.allowed, false, `expected ${JSON.stringify(value)} to fail closed`);
+      assert.equal(decision?.configuredMaximum, 0);
+    }
+  });
+});
 
 describe("evaluateAccountCapacity", () => {
   it("allows adding accounts up to the configured limit", () => {
