@@ -19,6 +19,24 @@ describe("native IMAP/SMTP host validation", () => {
     }
   });
 
+  it("rejects IPv6 special-purpose and non-global address space", () => {
+    for (const address of [
+      "2001::1",
+      "2001:2::1",
+      "2001:20::1",
+      "2002:0808:0808::1",
+      "3fff::1",
+      "fec0::1",
+      "abcd::1",
+      "64:ff9b::808:808",
+    ]) {
+      assert.equal(isPrivateMailAddress(address), true, address);
+    }
+    assert.equal(isPrivateMailAddress("2001:4860:4860::8888"), false);
+    assert.equal(isPrivateMailAddress("2606:4700:4700::1111"), false);
+    assert.equal(isPrivateMailAddress("8.8.8.8"), false);
+  });
+
   it("blocks loopback, unique-local, link-local and mapped-private IPv6", () => {
     for (const address of [
       "::",
