@@ -20,6 +20,7 @@ async function telegramRequest<T>(
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
+    signal: AbortSignal.timeout(30_000),
   });
   const text = await response.text();
   const data = text ? JSON.parse(text) as { ok?: boolean; result?: T; description?: string } : {};
