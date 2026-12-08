@@ -110,8 +110,11 @@ export class GmailAdapter implements EmailProviderAdapter {
 
   private async request<T>(account: ConnectedAccount, path: string, init: RequestInit = {}): Promise<T> {
     const token = await this.accessToken(account);
+    const timeoutSignal = AbortSignal.timeout(30_000);
+    const signal = init.signal ? AbortSignal.any([init.signal, timeoutSignal]) : timeoutSignal;
     const response = await this.fetcher("https://gmail.googleapis.com/gmail/v1/users/me" + path, {
       ...init,
+      signal,
       headers: {
         Authorization: "Bearer " + token,
         "Content-Type": "application/json",
