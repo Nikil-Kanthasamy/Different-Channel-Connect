@@ -40,7 +40,11 @@ export async function getInstagramProfile(
   const version = graphVersion(graphApiVersion);
   const url = new URL("https://graph.instagram.com/" + version + "/me");
   url.searchParams.set("fields", "user_id,username");
-  const data = await readJson<{ user_id?: string; id?: string; username?: string }>(await fetcher(url, { headers: { Authorization: "Bearer " + accessToken }, redirect: "error" }));
+  const data = await readJson<{ user_id?: string; id?: string; username?: string }>(await fetcher(url, {
+    headers: { Authorization: "Bearer " + accessToken },
+    redirect: "error",
+    signal: AbortSignal.timeout(30_000),
+  }));
   const id = data.user_id ?? data.id;
   if (!id || !/^\d{5,32}$/.test(id)) throw new Error("Instagram profile response did not include a valid professional account ID");
   return { id, username: data.username };
@@ -59,6 +63,7 @@ export async function sendInstagramText(
     method: "POST",
     headers: { Authorization: "Bearer " + input.accessToken, "Content-Type": "application/json" },
     redirect: "error",
+    signal: AbortSignal.timeout(30_000),
     body: JSON.stringify({ recipient: { id: input.recipientId }, message: { text: input.text } }),
   });
   const data = await readJson<{ message_id?: string; recipient_id?: string }>(response);
@@ -98,6 +103,7 @@ export async function sendInstagramReaction(
       method: "POST",
       headers: { Authorization: "Bearer " + input.accessToken, "Content-Type": "application/json" },
       redirect: "error",
+      signal: AbortSignal.timeout(30_000),
       body: JSON.stringify(body),
     },
   ));
