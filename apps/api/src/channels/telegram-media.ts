@@ -117,7 +117,11 @@ export async function downloadTelegramAttachment(
   return { storageKey, byteSize: bytes.byteLength };
 }
 
-export function createTelegramMediaRouter(prisma: PrismaClient, requireAuth: RequestHandler): Router {
+export function createTelegramMediaRouter(
+  prisma: PrismaClient,
+  requireAuth: RequestHandler,
+  directory = STORAGE_DIR,
+): Router {
   const router = Router();
   router.get("/attachments/telegram/:attachmentId", requireAuth, async (request, response) => {
     const attachment = await prisma.messageAttachment.findFirst({
@@ -138,7 +142,7 @@ export function createTelegramMediaRouter(prisma: PrismaClient, requireAuth: Req
       return;
     }
     try {
-      const bytes = await readFile(path.join(STORAGE_DIR, attachment.storageKey));
+      const bytes = await readFile(path.join(path.resolve(directory), attachment.storageKey));
       response.setHeader("Content-Type", attachment.mimeType || "application/octet-stream");
       response.setHeader("Content-Length", String(bytes.byteLength));
       response.setHeader("Content-Disposition", `attachment; filename="${safeFileName(attachment.fileName, "attachment").replace(/["\\\\]/g, "_")}"`);
