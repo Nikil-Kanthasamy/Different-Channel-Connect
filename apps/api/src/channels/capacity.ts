@@ -3,9 +3,8 @@ import { DEFAULT_MAX_ACCOUNTS_PER_PROVIDER_PER_AGENT, getProvider } from "./cata
 /** Preserves the default only when the setting is absent; malformed explicit values fail closed. */
 export function configuredProviderAccountMaximum(env: NodeJS.ProcessEnv = process.env): number {
   const configured = env.MAX_ACCOUNTS_PER_PROVIDER_PER_AGENT;
-  return configured === undefined
-    ? DEFAULT_MAX_ACCOUNTS_PER_PROVIDER_PER_AGENT
-    : Number(configured);
+  if (configured === undefined) return DEFAULT_MAX_ACCOUNTS_PER_PROVIDER_PER_AGENT;
+  return /^[0-9]+$/.test(configured) ? Number(configured) : Number.NaN;
 }
 
 export interface CapacityDecision {
