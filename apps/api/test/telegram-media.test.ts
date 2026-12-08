@@ -33,13 +33,15 @@ describe("Telegram media handling", () => {
     const directory = await mkdtemp(path.join(os.tmpdir(), "telegram-media-"));
     try {
       let calls = 0;
+      const requests: RequestInit[] = [];
       const result = await downloadTelegramAttachment("123456:token", {
         fileId: "file-id", fileUniqueId: "unique-id", fileName: "document.pdf",
         mimeType: "application/pdf", byteSize: 5,
       }, {
         directory,
-        fetcher: async (input) => {
+        fetcher: async (input, init) => {
           calls += 1;
+          requests.push(init ?? {});
           if (String(input).endsWith("/getFile")) {
             return new Response(JSON.stringify({ ok: true, result: { file_path: "documents/file.pdf", file_size: 5 } }));
           }
@@ -47,6 +49,8 @@ describe("Telegram media handling", () => {
         },
       });
       assert.equal(calls, 2);
+      assert.ok(requests.every((request) => request.redirect === "error"));
+      assert.ok(requests.every((request) => request.signal instanceof AbortSignal));
       assert.equal(result.byteSize, 5);
       assert.equal((await readFile(path.join(directory, result.storageKey))).byteLength, 5);
     } finally {
