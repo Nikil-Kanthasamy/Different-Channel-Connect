@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
@@ -53,6 +53,23 @@ describe("Telegram media handling", () => {
       assert.ok(requests.every((request) => request.signal instanceof AbortSignal));
       assert.equal(result.byteSize, 5);
       assert.equal((await readFile(path.join(directory, result.storageKey))).byteLength, 5);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("rejects an empty media object instead of persisting a zero-byte attachment", async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), "telegram-empty-media-"));
+    try {
+      await assert.rejects(() => downloadTelegramAttachment("123456:token", {
+        fileId: "empty-file", fileName: "empty.bin",
+      }, {
+        directory,
+        fetcher: async (input) => String(input).endsWith("/getFile")
+          ? new Response(JSON.stringify({ ok: true, result: { file_path: "empty/file.bin", file_size: 0 } }))
+          : new Response(new Uint8Array()),
+      }), /empty attachment/);
+      assert.deepEqual(await readdir(directory), []);
     } finally {
       await rm(directory, { recursive: true, force: true });
     }
