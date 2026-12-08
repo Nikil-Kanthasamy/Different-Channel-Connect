@@ -105,6 +105,24 @@ describe("WhatsApp media handling", () => {
     }
   });
 
+  it("rejects an empty media object instead of persisting a zero-byte attachment", async () => {
+    process.env.WHATSAPP_GRAPH_API_VERSION = "v99.0";
+    const directory = await mkdtemp(path.join(os.tmpdir(), "whatsapp-empty-media-"));
+    try {
+      await assert.rejects(() => downloadWhatsAppAttachment("token", {
+        mediaId: "media-empty", fileName: "empty.bin",
+      }, {
+        directory,
+        fetcher: async (input) => String(input).includes("/media-empty")
+          ? new Response(JSON.stringify({ url: "https://lookaside.fbsbx.com/file", file_size: 0 }))
+          : new Response(new Uint8Array()),
+      }), /empty attachment/);
+      assert.deepEqual((await import("node:fs/promises")).readdir ? await (await import("node:fs/promises")).readdir(directory) : [], []);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
   it("rejects media with an unexpected download size", async () => {
     process.env.WHATSAPP_GRAPH_API_VERSION = "v99.0";
     const directory = await mkdtemp(path.join(os.tmpdir(), "whatsapp-size-mismatch-"));
