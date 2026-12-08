@@ -36,7 +36,7 @@ import { createSenderRuleRouter } from "./channels/sender-rule-routes.js";
 import { handleUnipileWebhook } from "./channels/unipile-webhook.js";
 import { startUnipileWebhookRecoveryWorker } from "./channels/unipile-webhook-recovery.js";
 import { createSessionToken, hashPassword, sessionAuth, verifyPasswordOrDummy } from "./security/auth.js";
-import { createApiRateLimit, createAuthRateLimit, createRedisApiRateLimit, createRedisAuthRateLimit, createRedisTenantApiRateLimit, createTenantApiRateLimit } from "./security/rate-limit.js";
+import { configuredPositiveInteger, createApiRateLimit, createAuthRateLimit, createRedisApiRateLimit, createRedisAuthRateLimit, createRedisTenantApiRateLimit, createTenantApiRateLimit } from "./security/rate-limit.js";
 import { parseAllowedOrigins } from "./security/http-config.js";
 import { startSessionCleanupWorker } from "./security/session-cleanup-worker.js";
 
@@ -209,10 +209,7 @@ const requireAuth: express.RequestHandler = (request, response, next) => {
   }
   void sessionAuthentication(request, response, next);
 };
-const configuredTenantRateLimit = Number(process.env.TENANT_API_RATE_LIMIT_PER_MINUTE);
-const tenantRateLimitPerMinute = Number.isSafeInteger(configuredTenantRateLimit) && configuredTenantRateLimit > 0
-  ? configuredTenantRateLimit
-  : 600;
+const tenantRateLimitPerMinute = configuredPositiveInteger("TENANT_API_RATE_LIMIT_PER_MINUTE", 600);
 const tenantApiRateLimit = redis
   ? createRedisTenantApiRateLimit(redis, { maxRequests: tenantRateLimitPerMinute })
   : createTenantApiRateLimit({ maxRequests: tenantRateLimitPerMinute });
