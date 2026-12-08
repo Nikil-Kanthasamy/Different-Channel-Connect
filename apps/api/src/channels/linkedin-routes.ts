@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { Router, type RequestHandler } from "express";
 import { Prisma, PrismaClient, Provider } from "@prisma/client";
 import { z } from "zod";
-import { evaluateAccountCapacity } from "./capacity.js";
+import { configuredProviderAccountMaximum, evaluateAccountCapacity } from "./capacity.js";
 import { buildLinkedInAuthorizationUrl, createLinkedInMemberPost, createLinkedInOrganizationPost, exchangeLinkedInCode, getLinkedInOAuthConfig, getLinkedInProfile, LinkedInApiError, refreshLinkedInToken, uploadLinkedInOrganizationImage } from "./linkedin-cloud.js";
 import { createOAuthState, verifyOAuthState } from "../email/oauth.js";
 import { decodeEncryptionKey, decryptSecret, encryptSecret } from "../security/token-crypto.js";
@@ -62,7 +62,7 @@ export function createLinkedInRouter(
           });
           const capacity = evaluateAccountCapacity({
             providerId: "linkedin", currentCount: count, requestedCount: 1,
-            configuredMaximum: Number(process.env.MAX_ACCOUNTS_PER_PROVIDER_PER_AGENT) || 10,
+            configuredMaximum: configuredProviderAccountMaximum(),
           });
           if (!capacity?.allowed) throw new Error("LinkedIn provider account capacity reached");
         }
@@ -221,7 +221,7 @@ export function createLinkedInRouter(
             providerId: "linkedin",
             currentCount: activeCount,
             requestedCount: 1,
-            configuredMaximum: Number(process.env.MAX_ACCOUNTS_PER_PROVIDER_PER_AGENT) || 10,
+            configuredMaximum: configuredProviderAccountMaximum(),
           });
           if (!capacity?.allowed) {
             throw new Error("LinkedIn provider account capacity reached");
