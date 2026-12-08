@@ -89,6 +89,7 @@ export async function downloadWhatsAppAttachment(
     }
     chunks.push(value);
   }
+  if (totalBytes === 0) throw new Error("WhatsApp returned an empty attachment");
   if (metadata.file_size !== undefined && totalBytes !== metadata.file_size) {
     throw new Error("WhatsApp media size does not match Meta's metadata");
   }
