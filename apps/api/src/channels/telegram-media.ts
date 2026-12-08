@@ -80,7 +80,12 @@ export async function downloadTelegramAttachment(
     throw new Error("Telegram attachment exceeds the supported 20 MB limit");
   }
   const filePath = info.result.file_path;
-  if (filePath.startsWith("/") || filePath.split("/").some((part) => part === "..")) {
+  // Telegram returns a relative file path, not a URL. Restrict its alphabet so
+  // query, fragment, encoded separators, backslashes, and control characters
+  // cannot alter the authenticated download URL's meaning.
+  if (!/^[A-Za-z0-9._/-]+$/.test(filePath) ||
+      filePath.startsWith("/") || filePath.includes("//") ||
+      filePath.split("/").some((part) => part === "." || part === "..")) {
     throw new Error("Telegram returned an invalid attachment path");
   }
   const fileResponse = await fetcher(`https://api.telegram.org/file/bot${token}/${filePath}`, {
