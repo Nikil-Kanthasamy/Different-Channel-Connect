@@ -38,9 +38,10 @@ describe("email OAuth access-token refresh", () => {
     const prisma = {
       channelAccount: { findUnique: async () => account },
       encryptedCredential: {
-        update: async (args: { data: Record<string, unknown> }) => {
+        findUnique: async () => account.credential,
+        updateMany: async (args: { data: Record<string, unknown> }) => {
           saved = args;
-          return {};
+          return { count: 1 };
         },
       },
     } as unknown as PrismaClient;
