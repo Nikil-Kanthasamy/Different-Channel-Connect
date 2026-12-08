@@ -11,7 +11,7 @@ describe("configuredProviderAccountMaximum", () => {
   });
 
   it("preserves explicitly invalid settings so capacity evaluation fails closed", () => {
-    for (const value of ["", "0", "-1", "NaN", "Infinity", "10.5", "9007199254740992"]) {
+    for (const value of ["", "0", "-1", "NaN", "Infinity", "10.5", "1e3", "0x10", "9007199254740992"]) {
       const configuredMaximum = configuredProviderAccountMaximum({
         MAX_ACCOUNTS_PER_PROVIDER_PER_AGENT: value,
       } as NodeJS.ProcessEnv);
