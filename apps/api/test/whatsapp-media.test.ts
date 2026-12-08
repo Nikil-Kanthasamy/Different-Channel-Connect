@@ -76,6 +76,7 @@ describe("WhatsApp media handling", () => {
       });
       assert.equal(options.length, 2);
       assert.ok(options.every((option) => option.redirect === "error"));
+      assert.ok(options.every((option) => option.signal instanceof AbortSignal));
     } finally {
       await rm(directory, { recursive: true, force: true });
     }
