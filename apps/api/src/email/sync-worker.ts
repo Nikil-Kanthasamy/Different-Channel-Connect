@@ -74,17 +74,22 @@ export async function resetImapAccountForUidValidityChange(
     throwIfLeaseLost(signal);
   }
   throwIfLeaseLost(signal);
-  // Resolve every remote checkpoint before deleting the local snapshot. A
-  // transient IMAP status failure must not erase data while leaving no rebuild cursor.
-  await prisma.conversation.deleteMany({ where: { channelAccountId: accountId } });
-  throwIfLeaseLost(signal);
-  await prisma.syncCursor.upsert({
-    where: { channelAccountId: accountId },
-    create: { channelAccountId: accountId, cursor: JSON.stringify(progress) },
-    update: { cursor: JSON.stringify(progress) },
+  // Resolve every remote checkpoint before deleting the local snapshot. Keep
+  // deletion and checkpoint replacement atomic so a DB error cannot strand an
+  // empty account with no cursor from which to rebuild.
+  await prisma.$transaction(async (tx) => {
+    throwIfLeaseLost(signal);
+    await tx.conversation.deleteMany({ where: { channelAccountId: accountId } });
+    throwIfLeaseLost(signal);
+    await tx.syncCursor.upsert({
+      where: { channelAccountId: accountId },
+      create: { channelAccountId: accountId, cursor: JSON.stringify(progress) },
+      update: { cursor: JSON.stringify(progress) },
+    });
+    throwIfLeaseLost(signal);
+    await tx.channelAccount.update({ where: { id: accountId }, data: { lastSyncAt: null } });
+    throwIfLeaseLost(signal);
   });
-  throwIfLeaseLost(signal);
-  await prisma.channelAccount.update({ where: { id: accountId }, data: { lastSyncAt: null } });
   return progress;
 }
 
