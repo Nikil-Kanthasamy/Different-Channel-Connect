@@ -48,6 +48,7 @@ export async function runWithRedisLease(
 
   const key = keyPrefix + resourceId;
   const owner = randomUUID();
+  const abortController = new AbortController();
   const acquired = await redis.set(key, owner, "PX", ttlMs, "NX");
   if (acquired !== "OK") return false;
 
@@ -72,10 +73,13 @@ export async function runWithRedisLease(
       const result = await redis.eval(RENEW_SCRIPT, 1, key, owner, String(ttlMs));
       if (Number(result) !== 1) {
         leaseLost = true;
-        options.onLeaseLost?.(new Error("Redis lease ownership was lost"));
+        const error = new Error("Redis lease ownership was lost");
+        abortController.abort(error);
+        options.onLeaseLost?.(error);
       }
     } catch (error) {
       leaseLost = true;
+      abortController.abort(error);
       options.onLeaseLost?.(error);
     } finally {
       renewalInFlight = false;
@@ -89,7 +93,7 @@ export async function runWithRedisLease(
   renewalTimer = setTimeout(scheduleRenewal, renewEveryMs);
   renewalTimer.unref?.();
   try {
-    await task();
+    await task(abortController.signal);
     stopped = true;
     if (renewalTimer) clearTimeout(renewalTimer);
     // A renewal may already be in flight when the task finishes. Wait for its
