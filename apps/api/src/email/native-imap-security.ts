@@ -69,7 +69,11 @@ export function selectPublicMailTarget(
   addresses: Array<{ address: string; family: number }>,
 ): { address: string; family: 4 | 6 } {
   assertPublicHostname(host);
-  if (!addresses.length || addresses.some((item) => isPrivateMailAddress(item.address))) {
+  if (!addresses.length || addresses.some((item) =>
+    (item.family !== 4 && item.family !== 6) ||
+    isIP(item.address) !== item.family ||
+    isPrivateMailAddress(item.address)
+  )) {
     throw new Error("Mail server host must resolve only to public IP addresses");
   }
   const selected = addresses.find((item) => item.family === 4) ?? addresses[0]!;
