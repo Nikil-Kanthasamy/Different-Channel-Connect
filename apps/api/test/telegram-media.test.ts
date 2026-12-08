@@ -75,6 +75,26 @@ describe("Telegram media handling", () => {
     }
   });
 
+  it("rejects Telegram file paths that could alter the authenticated download URL", async () => {
+    const unsafePaths = [
+      "../secret", "folder/../secret", "folder\\\\secret", "folder/%2e%2e/secret",
+      "folder/file.pdf?redirect=https://attacker.example", "folder/file.pdf#fragment",
+      "/absolute/file.pdf", "folder//file.pdf",
+    ];
+    for (const file_path of unsafePaths) {
+      const requested: string[] = [];
+      await assert.rejects(() => downloadTelegramAttachment("123456:token", {
+        fileId: "file-id", fileName: "document.pdf",
+      }, {
+        fetcher: async (input) => {
+          requested.push(String(input));
+          return new Response(JSON.stringify({ ok: true, result: { file_path } }));
+        },
+      }), /invalid attachment path/);
+      assert.equal(requested.length, 1, "unsafe file path must be rejected before the download request");
+    }
+  });
+
   it("rejects files larger than Telegram's supported download limit", async () => {
     await assert.rejects(() => downloadTelegramAttachment("token", {
       fileId: "file-id", fileUniqueId: "unique-id", fileName: "large.bin",
