@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { createApiRateLimit, createRedisApiRateLimit, createRedisAuthRateLimit, FixedWindowRateLimiter } from "../src/security/rate-limit.js";
+import { createApiRateLimit, createRedisApiRateLimit, createRedisAuthRateLimit, createRedisTenantApiRateLimit, createTenantApiRateLimit, FixedWindowRateLimiter } from "../src/security/rate-limit.js";
 
 describe("FixedWindowRateLimiter", () => {
   it("allows requests up to the limit and rejects the next request", () => {
@@ -92,6 +92,69 @@ describe("general API rate limiting", () => {
     assert.deepEqual(await invoke(second), { status: 429, nextCalled: false });
     const unavailable = createRedisApiRateLimit({ async eval() { throw new Error("offline"); } });
     assert.deepEqual(await invoke(unavailable), { status: 503, nextCalled: false });
+  });
+});
+
+describe("tenant-scoped API rate limiting", () => {
+  it("isolates tenants in the local fallback limiter", async () => {
+    const middleware = createTenantApiRateLimit({ maxRequests: 1 });
+    const invoke = async (tenantId: string) => {
+      let status = 200;
+      let nextCalled = false;
+      const response = {
+        setHeader() {},
+        status(value: number) { status = value; return response; },
+        json() { return response; },
+      } as never;
+      await middleware({ auth: { tenantId } } as never, response, (() => { nextCalled = true; }) as never);
+      return { status, nextCalled };
+    };
+    assert.deepEqual(await invoke("tenant-a"), { status: 200, nextCalled: true });
+    assert.deepEqual(await invoke("tenant-b"), { status: 200, nextCalled: true });
+    assert.deepEqual(await invoke("tenant-a"), { status: 429, nextCalled: false });
+  });
+
+  it("shares per-tenant Redis counters across middleware instances and fails closed", async () => {
+    const counts = new Map<string, number>();
+    const redis = {
+      async eval(_script: string, _keys: number, key: string, windowMs: number) {
+        const count = (counts.get(key) ?? 0) + 1;
+        counts.set(key, count);
+        return [count, windowMs];
+      },
+    };
+    const first = createRedisTenantApiRateLimit(redis, { maxRequests: 1 });
+    const second = createRedisTenantApiRateLimit(redis, { maxRequests: 1 });
+    const invoke = async (middleware: typeof first, tenantId: string) => {
+      let status = 200;
+      let nextCalled = false;
+      const response = {
+        setHeader() {},
+        status(value: number) { status = value; return response; },
+        json() { return response; },
+      } as never;
+      await middleware({ auth: { tenantId } } as never, response, (() => { nextCalled = true; }) as never);
+      return { status, nextCalled };
+    };
+    assert.deepEqual(await invoke(first, "tenant-a"), { status: 200, nextCalled: true });
+    assert.deepEqual(await invoke(second, "tenant-a"), { status: 429, nextCalled: false });
+    assert.deepEqual(await invoke(first, "tenant-b"), { status: 200, nextCalled: true });
+    const unavailable = createRedisTenantApiRateLimit({ async eval() { throw new Error("offline"); } });
+    assert.deepEqual(await invoke(unavailable, "tenant-a"), { status: 503, nextCalled: false });
+  });
+
+  it("rejects missing tenant identity before consuming a quota", async () => {
+    const middleware = createTenantApiRateLimit();
+    let status = 200;
+    let nextCalled = false;
+    const response = {
+      setHeader() {},
+      status(value: number) { status = value; return response; },
+      json() { return response; },
+    } as never;
+    await middleware({ auth: undefined } as never, response, (() => { nextCalled = true; }) as never);
+    assert.equal(status, 401);
+    assert.equal(nextCalled, false);
   });
 });
 
