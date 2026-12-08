@@ -194,7 +194,7 @@ describe("GmailAdapter", () => {
 
   it("downloads Gmail attachment bytes by provider attachment ID", async () => {
     const expected = Buffer.from("sample attachment");
-    const adapter = new GmailAdapter(async () => "test-token", async (input) => {
+    const adapter = new GmailAdapter(async () => "test-token", async (input, init) => {
       assert.match(String(input), /\/messages\/message-1\/attachments\/attachment-1$/);
       assert.equal(init?.redirect, "error");
       assert.ok(init?.signal, "Gmail attachment downloads must have a timeout");
