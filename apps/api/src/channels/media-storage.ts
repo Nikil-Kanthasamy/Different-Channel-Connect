@@ -27,8 +27,9 @@ export class S3CompatibleMediaStorage implements MediaStorage {
   private readonly accessKey: string;
   private readonly secretKey: string;
   private readonly fetcher: typeof fetch;
+  private readonly requestTimeoutMs: number;
 
-  constructor(options: { endpoint: string; bucket: string; region: string; accessKey: string; secretKey: string; fetcher?: typeof fetch }) {
+  constructor(options: { endpoint: string; bucket: string; region: string; accessKey: string; secretKey: string; fetcher?: typeof fetch; requestTimeoutMs?: number }) {
     this.endpoint = new URL(options.endpoint);
     if (this.endpoint.protocol !== "https:" || this.endpoint.username || this.endpoint.password || this.endpoint.search || this.endpoint.hash) {
       throw new Error("Media S3 endpoint must be a clean HTTPS URL");
@@ -40,6 +41,10 @@ export class S3CompatibleMediaStorage implements MediaStorage {
     this.accessKey = options.accessKey;
     this.secretKey = options.secretKey;
     this.fetcher = options.fetcher ?? fetch;
+    this.requestTimeoutMs = options.requestTimeoutMs ?? 30_000;
+    if (!Number.isSafeInteger(this.requestTimeoutMs) || this.requestTimeoutMs < 1) {
+      throw new Error("Media object storage request timeout must be a positive integer");
+    }
   }
 
   private async request(method: "PUT" | "GET" | "DELETE", key: string, body?: Uint8Array, contentType = "application/octet-stream"): Promise<Response> {
@@ -68,7 +73,13 @@ export class S3CompatibleMediaStorage implements MediaStorage {
     const kSigning = hmac(kService, "aws4_request");
     const signature = createHmac("sha256", kSigning).update(stringToSign).digest("hex");
     headers.authorization = "AWS4-HMAC-SHA256 Credential=" + this.accessKey + "/" + scope + ", SignedHeaders=" + signedHeaders + ", Signature=" + signature;
-    const response = await this.fetcher(url, { method, headers, ...(body ? { body: Buffer.from(body) } : {}), redirect: "error" });
+    const response = await this.fetcher(url, {
+      method,
+      headers,
+      ...(body ? { body: Buffer.from(body) } : {}),
+      redirect: "error",
+      signal: AbortSignal.timeout(this.requestTimeoutMs),
+    });
     if (!response.ok && !(method === "DELETE" && response.status === 404)) {
       throw new Error("Object storage " + method + " failed with HTTP " + response.status);
     }
