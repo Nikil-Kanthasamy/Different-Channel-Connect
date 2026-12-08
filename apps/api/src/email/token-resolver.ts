@@ -44,6 +44,8 @@ export async function resolveEmailAccessToken(prisma: PrismaClient, channelAccou
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams(body),
+    redirect: "error",
+    signal: AbortSignal.timeout(15_000),
   });
   const result = await response.json() as {
     access_token?: string; refresh_token?: string; expires_in?: number;
