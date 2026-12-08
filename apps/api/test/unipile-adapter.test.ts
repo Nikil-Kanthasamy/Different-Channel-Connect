@@ -16,6 +16,8 @@ describe("UnipileMessagingAdapter", () => {
     const adapter = new UnipileMessagingAdapter("whatsapp", account, account.capabilities, async (input, init) => {
       assert.equal(String(input), "https://api.unipile.com/v2/acc_test/chats?limit=20");
       assert.equal(new Headers(init?.headers).get("X-API-KEY"), "test-key");
+      assert.equal(init?.redirect, "error");
+      assert.ok(init?.signal, "Unipile messaging requests must have a timeout");
       return new Response(JSON.stringify({
         items: [{
           id: "chat-1",
