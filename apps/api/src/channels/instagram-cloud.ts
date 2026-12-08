@@ -252,6 +252,7 @@ export interface InstagramTokenRefreshResult {
 export async function refreshInstagramLongLivedToken(
   accessToken: string,
   fetcher: typeof fetch = fetch,
+  signal?: AbortSignal,
 ): Promise<InstagramTokenRefreshResult> {
   if (!accessToken.trim() || accessToken.length > 4096) {
     throw new Error("Instagram access token is required");
@@ -259,8 +260,12 @@ export async function refreshInstagramLongLivedToken(
   const url = new URL("https://graph.instagram.com/refresh_access_token");
   url.searchParams.set("grant_type", "ig_refresh_token");
   url.searchParams.set("access_token", accessToken);
+  const timeoutSignal = AbortSignal.timeout(30_000);
+  const requestSignal = signal
+    ? AbortSignal.any([signal, timeoutSignal])
+    : timeoutSignal;
   const data = await readJson<{ access_token?: string; token_type?: string; expires_in?: number }>(
-    await fetcher(url, { method: "GET", redirect: "error" }),
+    await fetcher(url, { method: "GET", redirect: "error", signal: requestSignal }),
   );
   if (typeof data.access_token !== "string" || data.access_token.length < 20 || data.access_token.length > 4096) {
     throw new Error("Instagram token refresh response did not include a valid access token");
