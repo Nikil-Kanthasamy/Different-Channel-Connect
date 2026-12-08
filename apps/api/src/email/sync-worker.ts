@@ -57,6 +57,29 @@ export function parseEmailSyncProgress(value: string | null | undefined): Accoun
   }
 }
 
+async function replaceEmailAccountSnapshot(
+  prisma: PrismaClient,
+  accountId: string,
+  progress: AccountProgress,
+  signal?: AbortSignal,
+): Promise<void> {
+  // Snapshot deletion, cursor replacement, and sync marker reset must commit
+  // together; otherwise a DB error can strand an empty account without a cursor.
+  await prisma.$transaction(async (tx) => {
+    throwIfLeaseLost(signal);
+    await tx.conversation.deleteMany({ where: { channelAccountId: accountId } });
+    throwIfLeaseLost(signal);
+    await tx.syncCursor.upsert({
+      where: { channelAccountId: accountId },
+      create: { channelAccountId: accountId, cursor: JSON.stringify(progress) },
+      update: { cursor: JSON.stringify(progress) },
+    });
+    throwIfLeaseLost(signal);
+    await tx.channelAccount.update({ where: { id: accountId }, data: { lastSyncAt: null } });
+    throwIfLeaseLost(signal);
+  });
+}
+
 /**
  * Reconcile one IMAP folder's local index against a successful live UID
  * inventory. Scope both deletions to the owning account and folder.
@@ -73,23 +96,7 @@ export async function resetImapAccountForUidValidityChange(
     progress.folders[folderId] = { uidBaseline: await getCheckpoint(folderId) };
     throwIfLeaseLost(signal);
   }
-  throwIfLeaseLost(signal);
-  // Resolve every remote checkpoint before deleting the local snapshot. Keep
-  // deletion and checkpoint replacement atomic so a DB error cannot strand an
-  // empty account with no cursor from which to rebuild.
-  await prisma.$transaction(async (tx) => {
-    throwIfLeaseLost(signal);
-    await tx.conversation.deleteMany({ where: { channelAccountId: accountId } });
-    throwIfLeaseLost(signal);
-    await tx.syncCursor.upsert({
-      where: { channelAccountId: accountId },
-      create: { channelAccountId: accountId, cursor: JSON.stringify(progress) },
-      update: { cursor: JSON.stringify(progress) },
-    });
-    throwIfLeaseLost(signal);
-    await tx.channelAccount.update({ where: { id: accountId }, data: { lastSyncAt: null } });
-    throwIfLeaseLost(signal);
-  });
+  await replaceEmailAccountSnapshot(prisma, accountId, progress, signal);
   return progress;
 }
 
@@ -490,19 +497,7 @@ export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWor
           // account snapshot rather than risk retaining messages whose folder
           // membership was not tracked by an older checkpoint format.
           progress.folders = {};
-          await prisma.$transaction(async (tx) => {
-            throwIfLeaseLost(signal);
-            await tx.conversation.deleteMany({ where: { channelAccountId: account.id } });
-            throwIfLeaseLost(signal);
-            await tx.syncCursor.upsert({
-              where: { channelAccountId: account.id },
-              create: { channelAccountId: account.id, cursor: JSON.stringify(progress) },
-              update: { cursor: JSON.stringify(progress) },
-            });
-            throwIfLeaseLost(signal);
-            await tx.channelAccount.update({ where: { id: account.id }, data: { lastSyncAt: null } });
-            throwIfLeaseLost(signal);
-          });
+          await replaceEmailAccountSnapshot(prisma, account.id, progress, signal);
           return;
         }
         for (const message of page.items) {
