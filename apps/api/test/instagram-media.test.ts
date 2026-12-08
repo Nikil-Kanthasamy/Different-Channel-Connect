@@ -20,6 +20,7 @@ describe("Instagram attachment storage", () => {
         fetcher: async (url, init) => {
           assert.equal(String(url), "https://scontent.cdninstagram.com/photo.jpg");
           assert.equal(init?.redirect, "error");
+          assert.ok(init?.signal, "Instagram media downloads must have a timeout");
           return new Response(Buffer.from("image-bytes"), {
             headers: { "content-type": "image/jpeg", "content-length": "11" },
           });
