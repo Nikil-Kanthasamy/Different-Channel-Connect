@@ -160,7 +160,7 @@ describe("native IMAP UIDVALIDITY reset", () => {
         update: async (args: unknown) => { calls.push({ model: "channelAccount", args }); return {}; },
       },
     };
-    const prisma = { ...tx, $transaction: async (work: (transaction: typeof tx) => Promise<unknown>) => work(tx) };
+    const prisma = { $transaction: async (work: (transaction: typeof tx) => Promise<unknown>) => work(tx) };
     const requestedFolders: string[] = [];
     const progress = await resetImapAccountForUidValidityChange(
       prisma as never,
@@ -199,7 +199,7 @@ describe("native IMAP UIDVALIDITY reset", () => {
       syncCursor: { upsert: async () => { writes += 1; return {}; } },
       channelAccount: { update: async () => { writes += 1; return {}; } },
     };
-    const prisma = { ...tx, $transaction: async (work: (transaction: typeof tx) => Promise<unknown>) => work(tx) };
+    const prisma = { $transaction: async (work: (transaction: typeof tx) => Promise<unknown>) => work(tx) };
     await assert.rejects(
       resetImapAccountForUidValidityChange(prisma as never, "account-A", ["INBOX", "Sent"], async (folderId) => {
         if (folderId === "Sent") throw new Error("IMAP status unavailable");
