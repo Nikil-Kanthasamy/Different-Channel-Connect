@@ -146,8 +146,8 @@ export function createTenantApiRateLimit(
       return;
     }
     const decision = limiter.consume(tenantId);
-    response.setHeader("RateLimit-Limit", String(maxRequests));
-    response.setHeader("RateLimit-Remaining", String(decision.remaining));
+    response.setHeader("RateLimit-Tenant-Limit", String(maxRequests));
+    response.setHeader("RateLimit-Tenant-Remaining", String(decision.remaining));
     if (!decision.allowed) {
       response.setHeader("Retry-After", String(decision.retryAfterSeconds));
       response.status(429).json({ error: "Tenant API request rate limit exceeded. Please retry later." });
@@ -178,8 +178,8 @@ export function createRedisTenantApiRateLimit(
       const count = Number(result[0]);
       const ttl = Number(result[1]);
       if (!Number.isFinite(count) || !Number.isFinite(ttl)) throw new Error("Invalid Redis rate-limit response");
-      response.setHeader("RateLimit-Limit", String(maxRequests));
-      response.setHeader("RateLimit-Remaining", String(Math.max(0, maxRequests - count)));
+      response.setHeader("RateLimit-Tenant-Limit", String(maxRequests));
+      response.setHeader("RateLimit-Tenant-Remaining", String(Math.max(0, maxRequests - count)));
       if (count > maxRequests) {
         response.setHeader("Retry-After", String(Math.max(1, Math.ceil(Math.max(0, ttl) / 1000))));
         response.status(429).json({ error: "Tenant API request rate limit exceeded. Please retry later." });
