@@ -120,8 +120,7 @@ async function persistThreadPage(
 ) {
   for (const thread of threads) {
     throwIfLeaseLost(signal);
-    throwIfLeaseLost(signal);
-  const conversation = await prisma.conversation.upsert({
+    const conversation = await prisma.conversation.upsert({
       where: { channelAccountId_externalThreadId: { channelAccountId: accountId, externalThreadId: thread.externalThreadId } },
       create: {
         channelAccountId: accountId,
@@ -149,9 +148,8 @@ async function persistThreadPage(
       });
       throwIfLeaseLost(signal);
       for (const message of page.items) {
-      throwIfLeaseLost(signal);
-      throwIfLeaseLost(signal);
-  const saved = await prisma.message.upsert({
+        throwIfLeaseLost(signal);
+        const saved = await prisma.message.upsert({
         where: { conversationId_externalMessageId: { conversationId: conversation.id, externalMessageId: message.externalMessageId } },
         create: {
           conversationId: conversation.id,
@@ -180,6 +178,7 @@ async function persistThreadPage(
         select: { id: true },
       });
       for (const [attachmentIndex, attachment] of (message.attachments ?? []).entries()) {
+        throwIfLeaseLost(signal);
         const attachmentId = buildSyncedAttachmentId(saved.id, attachment, attachmentIndex);
         await prisma.messageAttachment.upsert({
           where: { id: attachmentId },
@@ -217,6 +216,7 @@ async function persistNormalizedMessage(
   folderId?: string,
   signal?: AbortSignal,
 ) {
+  throwIfLeaseLost(signal);
   const conversation = await prisma.conversation.upsert({
     where: { channelAccountId_externalThreadId: { channelAccountId: accountId, externalThreadId: message.externalThreadId } },
     create: {
@@ -433,6 +433,7 @@ export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWor
         delete progress.gmailPageToken;
         delete progress.gmailTargetHistoryId;
         progress.gmailInitialHistoryId = await gmailAdapter.getCurrentHistoryId(connected);
+        throwIfLeaseLost(signal);
         await prisma.syncCursor.upsert({
           where: { channelAccountId: account.id },
           create: { channelAccountId: account.id, cursor: JSON.stringify(progress) },
@@ -600,6 +601,7 @@ export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWor
           // the incremental checkpoint. A daily inventory pass reconciles those
           // deletions without resetting the mailbox's incremental sync cursor.
           const inventory = await imapAdapter.getFolderUidInventory({ account: connected, folderId: folder.id });
+          throwIfLeaseLost(signal);
           const checkpointValue = currentFolderProgress.uidNextCursor ?? currentFolderProgress.uidCursor ?? currentFolderProgress.uidBaseline;
           const knownUidValidity = checkpointValue ? parseNativeImapUidCheckpoint(checkpointValue).uidValidity : undefined;
           if (knownUidValidity && inventory.uidValidity && knownUidValidity !== inventory.uidValidity) {
