@@ -84,6 +84,23 @@ describe("Instagram attachment storage", () => {
     }
   });
 
+  it("fails closed on malformed environment retention values", async () => {
+    const previous = process.env.INSTAGRAM_MEDIA_RETENTION_DAYS;
+    process.env.INSTAGRAM_MEDIA_RETENTION_DAYS = "1e2";
+    const prisma = {
+      messageAttachment: { findMany: async () => { throw new Error("query should not run"); } },
+    } as unknown as PrismaClient;
+    try {
+      await assert.rejects(
+        () => purgeExpiredInstagramMedia(prisma),
+        /retention days must be a positive integer from 1 to 3650/,
+      );
+    } finally {
+      if (previous === undefined) delete process.env.INSTAGRAM_MEDIA_RETENTION_DAYS;
+      else process.env.INSTAGRAM_MEDIA_RETENTION_DAYS = previous;
+    }
+  });
+
   it("keeps the database storage key when an expired media file cannot be removed", async () => {
     const directory = await mkdtemp(path.join(os.tmpdir(), "instagram-media-retention-missing-"));
     try {
