@@ -23,6 +23,7 @@ describe("WhatsApp Cloud API primitives", () => {
     }, async (url, init) => {
       assert.equal(String(url), "https://graph.facebook.com/v23.0/123456789/messages");
       assert.equal(new Headers(init?.headers).get("Authorization"), "Bearer test-token");
+      assert.ok(init?.signal, "Meta requests must have a bounded timeout");
       requestBody = JSON.parse(String(init?.body));
       return new Response(JSON.stringify({ messages: [{ id: "wamid.test" }] }), { status: 200 });
     });
