@@ -133,6 +133,65 @@ export function createRedisApiRateLimit(
   };
 }
 
+export function createTenantApiRateLimit(
+  options?: { windowMs?: number; maxRequests?: number },
+): RequestHandler {
+  const windowMs = options?.windowMs ?? 60_000;
+  const maxRequests = options?.maxRequests ?? 600;
+  const limiter = new FixedWindowRateLimiter(windowMs, maxRequests);
+  return (request, response, next) => {
+    const tenantId = request.auth?.tenantId;
+    if (!tenantId) {
+      response.status(401).json({ error: "Authentication required" });
+      return;
+    }
+    const decision = limiter.consume(tenantId);
+    response.setHeader("RateLimit-Limit", String(maxRequests));
+    response.setHeader("RateLimit-Remaining", String(decision.remaining));
+    if (!decision.allowed) {
+      response.setHeader("Retry-After", String(decision.retryAfterSeconds));
+      response.status(429).json({ error: "Tenant API request rate limit exceeded. Please retry later." });
+      return;
+    }
+    next();
+  };
+}
+
+export function createRedisTenantApiRateLimit(
+  redis: RedisEvalClient,
+  options?: { windowMs?: number; maxRequests?: number; keyPrefix?: string },
+): RequestHandler {
+  const windowMs = options?.windowMs ?? 60_000;
+  const maxRequests = options?.maxRequests ?? 600;
+  const prefix = options?.keyPrefix ?? "dcc:rate-limit:tenant:";
+  if (!Number.isSafeInteger(windowMs) || windowMs < 1) throw new Error("windowMs must be a positive integer");
+  if (!Number.isSafeInteger(maxRequests) || maxRequests < 1) throw new Error("maxRequests must be a positive integer");
+  return async (request, response, next) => {
+    const tenantId = request.auth?.tenantId;
+    if (!tenantId) {
+      response.status(401).json({ error: "Authentication required" });
+      return;
+    }
+    try {
+      const result = await redis.eval(REDIS_FIXED_WINDOW_SCRIPT, 1, prefix + tenantId, windowMs);
+      if (!Array.isArray(result) || result.length < 2) throw new Error("Unexpected Redis rate-limit response");
+      const count = Number(result[0]);
+      const ttl = Number(result[1]);
+      if (!Number.isFinite(count) || !Number.isFinite(ttl)) throw new Error("Invalid Redis rate-limit response");
+      response.setHeader("RateLimit-Limit", String(maxRequests));
+      response.setHeader("RateLimit-Remaining", String(Math.max(0, maxRequests - count)));
+      if (count > maxRequests) {
+        response.setHeader("Retry-After", String(Math.max(1, Math.ceil(Math.max(0, ttl) / 1000))));
+        response.status(429).json({ error: "Tenant API request rate limit exceeded. Please retry later." });
+        return;
+      }
+      next();
+    } catch {
+      response.status(503).json({ error: "Tenant API rate protection is temporarily unavailable" });
+    }
+  };
+}
+
 export function createRedisAuthRateLimit(
   redis: RedisEvalClient,
   options?: { windowMs?: number; maxRequests?: number; keyPrefix?: string },
