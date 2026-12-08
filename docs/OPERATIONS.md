@@ -23,3 +23,5 @@ Email account sync uses an owner-checked Redis lease with periodic renewal. If r
 - Alert when connected accounts require reconnection and investigate provider credential expiry or revoked permissions.
 
 Do not expose `/health/metrics` publicly. Restrict access at the network layer in addition to its bearer token.
+
+Authenticated API traffic is additionally rate-limited per tenant across API replicas when Redis is configured. The default is 600 requests per tenant per minute and can be changed with `TENANT_API_RATE_LIMIT_PER_MINUTE`. The existing source-IP API limiter remains in force as a separate outer bound. Without Redis, tenant quotas fall back to process-local counters; run a single API instance or configure Redis when cross-replica enforcement is required. Public provider-readiness and authentication endpoints are outside the tenant quota and retain their own source-IP protections.
