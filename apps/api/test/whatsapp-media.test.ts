@@ -60,6 +60,17 @@ describe("WhatsApp media handling", () => {
   });
 
 
+  it("rejects Facebook API hosts as media download destinations", async () => {
+    process.env.WHATSAPP_GRAPH_API_VERSION = "v99.0";
+    for (const url of ["https://graph.facebook.com/file", "https://attacker.facebook.com/file"]) {
+      await assert.rejects(() => downloadWhatsAppAttachment("token", {
+        mediaId: "media-1", fileName: "x.bin",
+      }, {
+        fetcher: async () => new Response(JSON.stringify({ url, file_size: 1 })),
+      }), /invalid media download URL/);
+    }
+  });
+
   it("disables redirects for both authenticated Meta media requests", async () => {
     process.env.WHATSAPP_GRAPH_API_VERSION = "v99.0";
     const options: RequestInit[] = [];
