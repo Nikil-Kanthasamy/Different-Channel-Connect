@@ -54,7 +54,18 @@ describe("email adapter registry", () => {
   });
 });
 
-describe("GmailAdapter", () => {  it("returns deduplicated Gmail history changes and opaque page tokens", async () => {
+describe("GmailAdapter", () => {
+  it("bounds Gmail API requests with an abort timeout", async () => {
+    let requestSignal: AbortSignal | undefined;
+    const adapter = new GmailAdapter(async () => "test-token", async (_input, init) => {
+      requestSignal = init?.signal as AbortSignal | undefined;
+      return new Response(JSON.stringify({ historyId: "123456789" }), { status: 200 });
+    });
+    await adapter.getCurrentHistoryId(account);
+    assert.ok(requestSignal);
+    assert.equal(requestSignal.aborted, false);
+  });
+  it("returns deduplicated Gmail history changes and opaque page tokens", async () => {
     let requested = "";
     const adapter = new GmailAdapter(async () => "test-token", async (input) => {
       requested = String(input);
@@ -394,7 +405,18 @@ describe("GmailAdapter", () => {  it("returns deduplicated Gmail history changes
   });
 });
 
-describe("MicrosoftGraphAdapter", () => {  it("reads one page of Outlook folder delta changes and returns opaque continuation tokens", async () => {
+describe("MicrosoftGraphAdapter", () => {
+  it("bounds Microsoft Graph requests with an abort timeout", async () => {
+    let requestSignal: AbortSignal | undefined;
+    const adapter = new MicrosoftGraphAdapter(async () => "test-token", async (_input, init) => {
+      requestSignal = init?.signal as AbortSignal | undefined;
+      return new Response(JSON.stringify({ value: [] }), { status: 200 });
+    });
+    await adapter.listFolders(account);
+    assert.ok(requestSignal);
+    assert.equal(requestSignal.aborted, false);
+  });
+  it("reads one page of Outlook folder delta changes and returns opaque continuation tokens", async () => {
     const requested: string[] = [];
     const adapter = new MicrosoftGraphAdapter(async () => "test-token", async (input) => {
       requested.push(String(input));
