@@ -758,20 +758,20 @@ export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWor
       });
       for (const account of accounts) {
         if (stopped) break;
+        let leaseLostDuringRun = false;
         try {
           recordEmailSyncAccountConsidered();
           if (options.leaseClient) {
-            let leaseLost = false;
             const acquired = await runWithRedisLease(
               options.leaseClient,
               "email-sync:account:" + account.id,
               (signal) => syncAccount(account, signal),
               {
                 ttlMs: options.leaseTtlMs ?? 5 * 60_000,
-                onLeaseLost: () => { leaseLost = true; },
+                onLeaseLost: () => { leaseLostDuringRun = true; },
               },
             );
-            if (!acquired && leaseLost) {
+            if (!acquired && leaseLostDuringRun) {
               throw new Error("Redis email sync lease was lost while processing the account");
             }
             if (!acquired) {
@@ -789,6 +789,12 @@ export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWor
         } catch (error) {
           recordEmailSyncAccountRunFailure();
           options.onError?.(account.id, error);
+          if (leaseLostDuringRun) {
+            // The next lease owner is responsible for retry scheduling. Writing
+            // backoff here could race with that owner's successful completion.
+            console.error("Email sync lease lost; leaving retry state to the next owner", { accountId: account.id, error });
+            continue;
+          }
           const message = error instanceof Error ? error.message : String(error);
           if (/^(?:Gmail API|Microsoft Graph) 401:/.test(message)) {
             await prisma.channelAccount.updateMany({
