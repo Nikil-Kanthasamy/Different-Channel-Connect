@@ -51,15 +51,36 @@ export async function resolveEmailAccessToken(prisma: PrismaClient, channelAccou
     access_token?: string; refresh_token?: string; expires_in?: number;
     error?: string; error_description?: string;
   };
+  const latestCredential = await prisma.encryptedCredential.findUnique({
+    where: { channelAccountId: account.id },
+  });
+  const sameCredential = Boolean(
+    latestCredential?.accessTokenCipher && credential.accessTokenCipher &&
+    Buffer.from(latestCredential.accessTokenCipher).equals(Buffer.from(credential.accessTokenCipher)) &&
+    Buffer.from(latestCredential.refreshTokenCipher ?? []).equals(Buffer.from(credential.refreshTokenCipher ?? [])),
+  );
+  const concurrentToken = latestCredential?.accessTokenCipher && latestCredential.expiresAt &&
+    latestCredential.expiresAt.getTime() > Date.now() + 120_000
+      ? open(latestCredential.accessTokenCipher)
+      : undefined;
   if (!response.ok || !result.access_token) {
-    await prisma.channelAccount.update({
-      where: { id: account.id },
-      data: { status: "RECONNECT_REQUIRED" },
-    });
+    // A parallel request may have already rotated this credential. Never mark
+    // that successfully refreshed account as requiring reconnection.
+    if (!sameCredential && concurrentToken) return concurrentToken;
+    if (sameCredential) {
+      await prisma.channelAccount.update({
+        where: { id: account.id },
+        data: { status: "RECONNECT_REQUIRED" },
+      });
+    }
     throw new Error(result.error_description ?? result.error ?? "Mailbox token refresh failed");
   }
-  await prisma.encryptedCredential.update({
-    where: { channelAccountId: account.id },
+  const updated = await prisma.encryptedCredential.updateMany({
+    where: {
+      channelAccountId: account.id,
+      accessTokenCipher: credential.accessTokenCipher,
+      refreshTokenCipher: credential.refreshTokenCipher,
+    },
     data: {
       accessTokenCipher: seal(result.access_token),
       refreshTokenCipher: result.refresh_token ? seal(result.refresh_token) : undefined,
@@ -67,7 +88,15 @@ export async function resolveEmailAccessToken(prisma: PrismaClient, channelAccou
       encryptionKeyId: process.env.TOKEN_ENCRYPTION_KEY_ID || "local-v1",
     },
   });
-  return result.access_token;
+  if (updated.count === 1) return result.access_token;
+  const refreshed = await prisma.encryptedCredential.findUnique({
+    where: { channelAccountId: account.id },
+  });
+  if (refreshed?.accessTokenCipher && refreshed.expiresAt &&
+      refreshed.expiresAt.getTime() > Date.now() + 120_000) {
+    return open(refreshed.accessTokenCipher);
+  }
+  throw new Error("Mailbox credentials changed during token refresh; retry the request");
 }
 
 export interface NativeImapSmtpCredentials {
