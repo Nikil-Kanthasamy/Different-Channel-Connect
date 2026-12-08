@@ -53,6 +53,7 @@ describe("Instagram automatic token refresh worker", () => {
     const result = await refreshDueInstagramTokens(prisma, {
       now: () => now,
       fetcher: async (url, init) => {
+        assert.ok(init?.signal, "provider request must be cancellable by lease loss");
         const parsed = new URL(String(url));
         assert.equal(parsed.hostname, "graph.instagram.com");
         assert.equal(parsed.pathname, "/refresh_access_token");
