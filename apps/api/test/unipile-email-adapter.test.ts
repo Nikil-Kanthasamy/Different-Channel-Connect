@@ -48,6 +48,8 @@ describe("UnipileEmailAdapter", () => {
         "https://api.unipile.com/v2/acc_imap/emails/email-1/attachments/attachment-1",
       );
       assert.equal(new Headers(init?.headers).get("X-API-KEY"), "test-key");
+      assert.equal(init?.redirect, "error");
+      assert.ok(init?.signal, "Unipile attachment downloads must have a timeout");
       return new Response(expected, { status: 200, headers: { "Content-Type": "application/octet-stream" } });
     });
     const result = await adapter.getAttachment({
