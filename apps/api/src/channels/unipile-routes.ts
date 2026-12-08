@@ -189,7 +189,13 @@ export function createUnipileRouter(prisma: PrismaClient, requireAuth: RequestHa
             },
           });
           const maximum = configuredProviderAccountMaximum();
-          if (activeCount >= maximum) throw new Error("Provider account capacity reached");
+          const capacity = evaluateAccountCapacity({
+            providerId: attempt.provider === "IMAP_SMTP" ? "imap_smtp" : attempt.provider.toLowerCase(),
+            currentCount: activeCount,
+            requestedCount: 1,
+            configuredMaximum: maximum,
+          });
+          if (!capacity?.allowed) throw new Error("Provider account capacity reached");
         }
         const status = statusFromUnipile(accountInfo.status ?? callbackStatus);
         const saved = existing
