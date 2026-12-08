@@ -54,6 +54,14 @@ export async function runWithRedisLease(
 
   let stopped = false;
   let leaseLost = false;
+  const reportLeaseLost = (error: unknown) => {
+    // Observability callbacks must never interfere with cancellation or lock cleanup.
+    try {
+      reportLeaseLost(error);
+    } catch {
+      // The lease remains lost even if an observer fails.
+    }
+  };
   let renewalTimer: ReturnType<typeof setTimeout> | undefined;
   let renewalInFlight = false;
   let renewalInFlightPromise: Promise<void> | undefined;
