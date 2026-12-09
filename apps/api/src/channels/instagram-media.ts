@@ -9,9 +9,7 @@ export const INSTAGRAM_MAX_MEDIA_BYTES = 20 * 1024 * 1024;
 const STORAGE_DIR = path.resolve(process.env.INSTAGRAM_MEDIA_DIR || "./var/instagram-media");
 
 function isSafeMimeType(value: string): boolean {
-  return /^[A-Za-z0-9][A-Za-z0-9!#const STORAGE_DIR = path.resolve(process.env.INSTAGRAM_MEDIA_DIR || "./var/instagram-media");
-^_.+-]*\/[A-Za-z0-9][A-Za-z0-9!#const STORAGE_DIR = path.resolve(process.env.INSTAGRAM_MEDIA_DIR || "./var/instagram-media");
-^_.+-]*$/.test(value);
+  return /^[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]*\/[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]*$/.test(value);
 }
 
 export interface InstagramMediaDownload {
