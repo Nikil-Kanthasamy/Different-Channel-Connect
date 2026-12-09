@@ -7,6 +7,12 @@ import { PrismaClient, Provider } from "@prisma/client";
 export const TELEGRAM_MAX_FILE_BYTES = 20 * 1024 * 1024;
 const STORAGE_DIR = path.resolve(process.env.TELEGRAM_MEDIA_DIR || "./var/telegram-media");
 
+function isSafeMimeType(value: string): boolean {
+  return /^[A-Za-z0-9][A-Za-z0-9!#const STORAGE_DIR = path.resolve(process.env.TELEGRAM_MEDIA_DIR || "./var/telegram-media");
+^_.+-]*\/[A-Za-z0-9][A-Za-z0-9!#const STORAGE_DIR = path.resolve(process.env.TELEGRAM_MEDIA_DIR || "./var/telegram-media");
+^_.+-]*$/.test(value);
+}
+
 export type TelegramFile = { file_id: string; file_unique_id?: string; file_size?: number; file_name?: string; mime_type?: string };
 export type TelegramMessage = {
   message_id?: number;
@@ -148,7 +154,7 @@ export function createTelegramMediaRouter(
     }
     try {
       const bytes = await readFile(path.join(path.resolve(directory), attachment.storageKey));
-      response.setHeader("Content-Type", attachment.mimeType || "application/octet-stream");
+      response.setHeader("Content-Type", attachment.mimeType && isSafeMimeType(attachment.mimeType) ? attachment.mimeType : "application/octet-stream");
       response.setHeader("Content-Length", String(bytes.byteLength));
       response.setHeader("Content-Disposition", `attachment; filename="${safeFileName(attachment.fileName, "attachment").replace(/["\\\\]/g, "_")}"`);
       response.setHeader("X-Content-Type-Options", "nosniff");
