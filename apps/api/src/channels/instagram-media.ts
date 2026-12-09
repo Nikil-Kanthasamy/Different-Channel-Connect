@@ -14,7 +14,6 @@ function safeFileName(value: string | undefined, fallback: string): string {
 }
 
 function isSafeMimeType(value: string): boolean {
-  return /^[A-Za-z0-9][A-Za-z0-9!#function isSafeMimeType(value: string): boolean {
   return /^[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]*\/[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]*$/.test(value);
 }^_.+-]*\/[A-Za-z0-9][A-Za-z0-9!#function isSafeMimeType(value: string): boolean {
   return /^[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]*\/[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]*$/.test(value);
