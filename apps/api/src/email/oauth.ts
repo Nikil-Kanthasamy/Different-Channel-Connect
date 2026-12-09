@@ -52,15 +52,26 @@ export function verifyOAuthState(
   now = Date.now(),
 ): OAuthStatePayload {
   if (secret.length < 32) throw new Error("OAuth state signing secret must be at least 32 characters");
-  const [body, signature, extra] = state.split(".");
-  if (!body || !signature || extra) throw new Error("Invalid OAuth state");
+  if (typeof state !== "string" || state.length > 4096 || !/^[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]{43}$/.test(state)) {
+    throw new Error("Invalid OAuth state");
+  }
+  const [body, signature] = state.split(".");
+  if (!body || !signature) throw new Error("Invalid OAuth state");
   const expected = createHmac("sha256", secret).update(body).digest();
   const actual = Buffer.from(signature, "base64url");
-  if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) {
+  if (actual.toString("base64url") !== signature || actual.length !== expected.length || !timingSafeEqual(actual, expected)) {
     throw new Error("Invalid OAuth state signature");
   }
-  const payload = JSON.parse(Buffer.from(body, "base64url").toString("utf8")) as OAuthStatePayload;
-  if (!payload.tenantId || !payload.agentId || !payload.nonce || !Number.isFinite(payload.expiresAt)) {
+  const decodedBody = Buffer.from(body, "base64url");
+  if (decodedBody.toString("base64url") !== body) throw new Error("Invalid OAuth state payload");
+  const payload = JSON.parse(decodedBody.toString("utf8")) as OAuthStatePayload;
+  if (
+    !payload ||
+    typeof payload.tenantId !== "string" || !payload.tenantId || payload.tenantId.length > 128 ||
+    typeof payload.agentId !== "string" || !payload.agentId || payload.agentId.length > 128 ||
+    typeof payload.nonce !== "string" || !/^[A-Za-z0-9_-]{32}$/.test(payload.nonce) ||
+    !Number.isSafeInteger(payload.expiresAt)
+  ) {
     throw new Error("Invalid OAuth state payload");
   }
   if (payload.expiresAt <= now) throw new Error("OAuth state expired");
