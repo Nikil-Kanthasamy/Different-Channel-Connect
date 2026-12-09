@@ -52,8 +52,16 @@ app.post("/api/v1/channels/webhook/unipile", express.raw({ type: "application/js
     const result = await handleUnipileWebhook(prisma, rawBody, request.header("unipile-signature"));
     response.status(200).json({ received: true, duplicate: result.duplicate });
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Unipile webhook processing failed";
-    response.status(message.includes("signature") ? 401 : error instanceof SyntaxError ? 400 : 503).json({ error: message });
+    const signatureFailure = error instanceof Error && /signature/i.test(error.message);
+    const invalidPayload = error instanceof SyntaxError;
+    const status = signatureFailure ? 401 : invalidPayload ? 400 : 503;
+    const message = signatureFailure
+      ? "Invalid webhook signature"
+      : invalidPayload
+        ? "Invalid webhook payload"
+        : "Webhook processing temporarily unavailable";
+    // Never expose provider, database, or internal exception details to webhook callers.
+    response.status(status).json({ error: message });
   }
 });
 app.use("/api/v1", createWhatsAppWebhookRouter(prisma));
