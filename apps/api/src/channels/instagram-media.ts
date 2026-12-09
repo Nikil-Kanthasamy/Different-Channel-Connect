@@ -8,6 +8,12 @@ import { createInstagramMediaStorage } from "./media-storage.js";
 export const INSTAGRAM_MAX_MEDIA_BYTES = 20 * 1024 * 1024;
 const STORAGE_DIR = path.resolve(process.env.INSTAGRAM_MEDIA_DIR || "./var/instagram-media");
 
+function isSafeMimeType(value: string): boolean {
+  return /^[A-Za-z0-9][A-Za-z0-9!#const STORAGE_DIR = path.resolve(process.env.INSTAGRAM_MEDIA_DIR || "./var/instagram-media");
+^_.+-]*\/[A-Za-z0-9][A-Za-z0-9!#const STORAGE_DIR = path.resolve(process.env.INSTAGRAM_MEDIA_DIR || "./var/instagram-media");
+^_.+-]*$/.test(value);
+}
+
 export interface InstagramMediaDownload {
   url: string;
   type: string;
@@ -115,7 +121,7 @@ export function createInstagramMediaRouter(
     }
     try {
       const bytes = await createInstagramMediaStorage({ directory }).get(attachment.storageKey);
-      response.setHeader("Content-Type", attachment.mimeType || "application/octet-stream");
+      response.setHeader("Content-Type", attachment.mimeType && isSafeMimeType(attachment.mimeType) ? attachment.mimeType : "application/octet-stream");
       response.setHeader("Content-Length", String(bytes.byteLength));
       response.setHeader("Content-Disposition", `attachment; filename="${path.basename(attachment.fileName).replace(/["\\\\]/g, "_")}"`);
       response.setHeader("X-Content-Type-Options", "nosniff");
