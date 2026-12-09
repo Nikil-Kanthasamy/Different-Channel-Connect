@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
 import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import express, { type RequestHandler } from "express";
+import { createServer, type Server } from "node:http";
+import type { PrismaClient } from "@prisma/client";
 import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
 import {
-  downloadTelegramAttachment, extractTelegramFile, removeTelegramAttachment, TELEGRAM_MAX_FILE_BYTES,
+  createTelegramMediaRouter, downloadTelegramAttachment, extractTelegramFile, removeTelegramAttachment, TELEGRAM_MAX_FILE_BYTES,
 } from "../src/channels/telegram-media.js";
 
 describe("Telegram media handling", () => {
@@ -116,6 +120,40 @@ describe("Telegram media cleanup", () => {
       await removeTelegramAttachment(key, directory);
       await assert.rejects(() => readFile(path.join(directory, key)), { code: "ENOENT" });
     } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("falls back to a safe content type for malformed stored MIME metadata", async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), "telegram-media-mime-"));
+    const storageKey = randomUUID();
+    await writeFile(path.join(directory, storageKey), "private");
+    const prisma = {
+      messageAttachment: {
+        findFirst: async () => ({
+          fileName: "private.txt",
+          mimeType: "text/plain\\r\\nX-Injected: yes",
+          storageKey,
+        }),
+      },
+    } as unknown as PrismaClient;
+    const requireAuth: RequestHandler = (request, _response, next) => {
+      request.auth = { tenantId: "tenant-a", userId: "user-a", sessionId: "session-a", email: "a@example.test" };
+      next();
+    };
+    const app = express();
+    app.use(createTelegramMediaRouter(prisma, requireAuth, directory));
+    const server: Server = createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("Test server did not bind to a TCP port");
+    try {
+      const response = await fetch(`http://127.0.0.1:${address.port}/attachments/telegram/attachment-a`);
+      assert.equal(response.status, 200);
+      assert.equal(response.headers.get("content-type"), "application/octet-stream");
+      assert.equal(await response.text(), "private");
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
       await rm(directory, { recursive: true, force: true });
     }
   });
