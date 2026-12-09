@@ -132,7 +132,7 @@ describe("Telegram media cleanup", () => {
       messageAttachment: {
         findFirst: async () => ({
           fileName: "private.txt",
-          mimeType: "text/plain\\r\\nX-Injected: yes",
+          mimeType: "text/plain\r\nX-Injected: yes",
           storageKey,
         }),
       },
