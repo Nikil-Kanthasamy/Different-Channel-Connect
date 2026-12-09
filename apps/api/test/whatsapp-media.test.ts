@@ -61,7 +61,7 @@ describe("WhatsApp media handling", () => {
         fetcher: async (input) => String(input).includes("/media-mime")
           ? new Response(JSON.stringify({
               url: "https://lookaside.fbsbx.com/file",
-              mime_type: "application/pdf\\r\\nX-Injected: yes",
+              mime_type: "application/pdf\r\nX-Injected: yes",
               file_size: 1,
             }))
           : new Response(new Uint8Array([1])),
@@ -186,7 +186,7 @@ describe("WhatsApp media handling", () => {
           lookups.push(where);
           const message = where.message as { conversation: { account: { tenantId: string } } };
           if (message.conversation.account.tenantId !== "tenant-owner") return null;
-          return { fileName: "private.txt", mimeType: "text/plain\\r\\nX-Injected: yes", storageKey };
+          return { fileName: "private.txt", mimeType: "text/plain\r\nX-Injected: yes", storageKey };
         },
       },
     } as unknown as PrismaClient;
