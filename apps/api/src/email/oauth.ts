@@ -52,7 +52,7 @@ export function verifyOAuthState(
   now = Date.now(),
 ): OAuthStatePayload {
   if (secret.length < 32) throw new Error("OAuth state signing secret must be at least 32 characters");
-  if (typeof state !== "string" || state.length > 4096 || !/^[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]{43}$/.test(state)) {
+  if (typeof state !== "string" || state.length > 4096 || !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}$/.test(state)) {
     throw new Error("Invalid OAuth state");
   }
   const [body, signature] = state.split(".");
