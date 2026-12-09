@@ -25,7 +25,7 @@ export class InvalidUnipileWebhookSignatureError extends Error {
 }
 
 export function unipileWebhookErrorResponse(error: unknown): { status: number; error: string } {
-  if (error instanceof InvalidUnipileWebhookSignatureError) {
+  if (error instanceof Error && error.name === "InvalidUnipileWebhookSignatureError") {
     return { status: 401, error: "Invalid webhook signature" };
   }
   if (error instanceof SyntaxError) {
