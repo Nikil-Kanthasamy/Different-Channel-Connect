@@ -33,7 +33,7 @@ import { createWhatsAppUploadRouter } from "./channels/whatsapp-upload-routes.js
 import { startWhatsAppWebhookRecoveryWorker } from "./channels/whatsapp-webhook-recovery.js";
 import { createLegacyMessagingAdapterRegistry } from "./channels/messaging-registry.js";
 import { createSenderRuleRouter } from "./channels/sender-rule-routes.js";
-import { handleUnipileWebhook } from "./channels/unipile-webhook.js";
+import { handleUnipileWebhook, unipileWebhookErrorResponse } from "./channels/unipile-webhook.js";
 import { startUnipileWebhookRecoveryWorker } from "./channels/unipile-webhook-recovery.js";
 import { createSessionToken, hashPassword, sessionAuth, verifyPasswordOrDummy } from "./security/auth.js";
 import { configuredPositiveInteger, createApiRateLimit, createAuthRateLimit, createRedisApiRateLimit, createRedisAuthRateLimit, createRedisTenantApiRateLimit, createTenantApiRateLimit } from "./security/rate-limit.js";
@@ -52,16 +52,9 @@ app.post("/api/v1/channels/webhook/unipile", express.raw({ type: "application/js
     const result = await handleUnipileWebhook(prisma, rawBody, request.header("unipile-signature"));
     response.status(200).json({ received: true, duplicate: result.duplicate });
   } catch (error) {
-    const signatureFailure = error instanceof Error && /signature/i.test(error.message);
-    const invalidPayload = error instanceof SyntaxError;
-    const status = signatureFailure ? 401 : invalidPayload ? 400 : 503;
-    const message = signatureFailure
-      ? "Invalid webhook signature"
-      : invalidPayload
-        ? "Invalid webhook payload"
-        : "Webhook processing temporarily unavailable";
     // Never expose provider, database, or internal exception details to webhook callers.
-    response.status(status).json({ error: message });
+    const safeError = unipileWebhookErrorResponse(error);
+    response.status(safeError.status).json({ error: safeError.error });
   }
 });
 app.use("/api/v1", createWhatsAppWebhookRouter(prisma));
