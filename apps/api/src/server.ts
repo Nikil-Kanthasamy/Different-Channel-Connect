@@ -43,9 +43,25 @@ import { startSessionCleanupWorker } from "./security/session-cleanup-worker.js"
 const app = express();
 const prisma = new PrismaClient();
 const port = Number(process.env.PORT ?? 4101);
+const redis = process.env.REDIS_URL
+  ? new Redis(process.env.REDIS_URL, { lazyConnect: true, maxRetriesPerRequest: 1, enableOfflineQueue: false })
+  : undefined;
+if (redis) {
+  configureRedisEmailSyncTelemetry({
+    hincrby: (key, field, increment) => redis.hincrby(key, field, increment),
+    eval: (script, numberOfKeys, ...args) => redis.eval(script, numberOfKeys, ...args),
+    hgetall: (key) => redis.hgetall(key),
+  });
+}
+const webhookRateLimit = redis
+  ? createRedisApiRateLimit(redis, { maxRequests: 300, keyPrefix: "dcc:rate-limit:webhook:" })
+  : createApiRateLimit({ maxRequests: 300 });
 
 app.use(helmet());
 app.use(cors({ origin: parseAllowedOrigins(process.env.WEB_ORIGIN) }));
+// Signed provider callbacks are public routes and must be rate-limited before body parsing and signature verification.
+app.use("/api/v1/channels/webhook", webhookRateLimit);
+app.use("/api/v1/webhooks", webhookRateLimit);
 app.post("/api/v1/channels/webhook/unipile", express.raw({ type: "application/json", limit: "2mb" }), async (request, response) => {
   try {
     const rawBody = Buffer.isBuffer(request.body) ? request.body : Buffer.from([]);
@@ -67,16 +83,6 @@ app.use(express.json({ limit: "1mb" }));
 
 app.use(createHealthRouter(prisma));
 
-const redis = process.env.REDIS_URL
-  ? new Redis(process.env.REDIS_URL, { lazyConnect: true, maxRetriesPerRequest: 1, enableOfflineQueue: false })
-  : undefined;
-if (redis) {
-  configureRedisEmailSyncTelemetry({
-    hincrby: (key, field, increment) => redis.hincrby(key, field, increment),
-    eval: (script, numberOfKeys, ...args) => redis.eval(script, numberOfKeys, ...args),
-    hgetall: (key) => redis.hgetall(key),
-  });
-}
 const authRateLimit = redis ? createRedisAuthRateLimit(redis) : createAuthRateLimit();
 const apiRateLimit = redis ? createRedisApiRateLimit(redis) : createApiRateLimit();
 // Public provider catalog/readiness and auth routes are source-IP limited too; signed webhooks above keep their own verification/recovery path.
