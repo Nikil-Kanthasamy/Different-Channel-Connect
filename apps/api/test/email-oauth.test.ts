@@ -7,6 +7,7 @@ import {
   createPkcePair,
   exchangeGoogleCode,
   exchangeMicrosoftCode,
+  fetchEmailOAuthProfile,
   verifyOAuthState,
 } from "../src/email/oauth.js";
 
@@ -74,6 +75,31 @@ describe("email OAuth helpers", () => {
         ? await exchangeGoogleCode(input)
         : await exchangeMicrosoftCode(input);
       assert.equal(tokens.access_token, "access-token");
+      assert.equal(requestInit?.redirect, "error");
+      assert.ok(requestInit?.signal instanceof AbortSignal);
+      assert.equal(requestInit.signal.aborted, false);
+    }
+  });
+
+  it("bounds OAuth mailbox profile requests and rejects redirects", async () => {
+    for (const provider of ["gmail", "outlook"] as const) {
+      let requestedUrl = "";
+      let requestInit: RequestInit | undefined;
+      const fetcher: typeof fetch = async (input, init) => {
+        requestedUrl = String(input);
+        requestInit = init;
+        return new Response(JSON.stringify(provider === "gmail"
+          ? { emailAddress: "user@example.test" }
+          : { id: "user-id", mail: "user@example.test" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      };
+      const profile = await fetchEmailOAuthProfile(provider, "access-token", fetcher);
+      assert.equal(profile.emailAddress ?? profile.mail, "user@example.test");
+      assert.ok(requestedUrl.startsWith(provider === "gmail"
+        ? "https://gmail.googleapis.com/"
+        : "https://graph.microsoft.com/"));
       assert.equal(requestInit?.redirect, "error");
       assert.ok(requestInit?.signal instanceof AbortSignal);
       assert.equal(requestInit.signal.aborted, false);
