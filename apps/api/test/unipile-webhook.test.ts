@@ -2,8 +2,29 @@ import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import type { PrismaClient } from "@prisma/client";
 import { describe, it } from "node:test";
-import { handleUnipileWebhook, isDuplicateProviderEventError, resolveUnipileProvider, verifyUnipileSignature } from "../src/channels/unipile-webhook.js";
+import { handleUnipileWebhook, isDuplicateProviderEventError, resolveUnipileProvider, unipileWebhookErrorResponse, verifyUnipileSignature } from "../src/channels/unipile-webhook.js";
 import { assertUnipileAccountIdentity } from "../src/channels/unipile-routes.js";
+
+describe("Unipile webhook error responses", () => {
+  it("classifies signature and payload errors without exposing internal exception details", () => {
+    assert.deepEqual(unipileWebhookErrorResponse(new Error("Invalid Unipile webhook signature")), {
+      status: 401,
+      error: "Invalid webhook signature",
+    });
+    assert.deepEqual(unipileWebhookErrorResponse(new SyntaxError("Unexpected token in private payload")), {
+      status: 400,
+      error: "Invalid webhook payload",
+    });
+    assert.deepEqual(unipileWebhookErrorResponse(new Error("database password leaked in internal exception")), {
+      status: 503,
+      error: "Webhook processing temporarily unavailable",
+    });
+    assert.deepEqual(unipileWebhookErrorResponse("arbitrary failure"), {
+      status: 503,
+      error: "Webhook processing temporarily unavailable",
+    });
+  });
+});
 
 describe("Unipile webhook signature", () => {
   it("verifies the raw-body HMAC signature", () => {
