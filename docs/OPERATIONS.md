@@ -1,5 +1,9 @@
 # Operations and monitoring
 
+## Credential encryption key handling
+
+Provider credentials are encrypted with AES-256-GCM using the active `TOKEN_ENCRYPTION_KEY`. `TOKEN_ENCRYPTION_KEY_ID` is stored as key metadata; it is not currently a multi-key decryption keyring. Do not replace the active key in place: existing credentials will no longer decrypt. Before rotating the key, take a verified database backup and perform a reviewed re-encryption migration that decrypts every credential with the old key and writes it with the new key, preserving the original records until validation succeeds. Use a secret manager or KMS to protect key delivery, and rehearse the rotation on a restored database copy first.
+
 ## Health endpoints
 
 - `GET /health/live` is a liveness check and does not access PostgreSQL.
