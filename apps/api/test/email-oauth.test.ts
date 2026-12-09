@@ -24,6 +24,8 @@ describe("email OAuth helpers", () => {
   it("rejects tampered and expired OAuth state", () => {
     const { state } = createOAuthState({ tenantId: "tenant-1", agentId: "agent-1" }, secret, 1000);
     assert.throws(() => verifyOAuthState(state + "x", secret, 2000));
+    assert.throws(() => verifyOAuthState("a".repeat(5000), secret, 2000));
+    assert.throws(() => verifyOAuthState("not-a-state", secret, 2000));
     assert.throws(() => verifyOAuthState(state, secret, 700_000));
   });
 
