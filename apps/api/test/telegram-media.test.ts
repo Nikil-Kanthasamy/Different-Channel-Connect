@@ -131,7 +131,7 @@ describe("Telegram media cleanup", () => {
     const prisma = {
       messageAttachment: {
         findFirst: async () => ({
-          fileName: "private.txt",
+          fileName: "private.txt\r\nX-Injected: yes",
           mimeType: "text/plain\r\nX-Injected: yes",
           storageKey,
         }),
@@ -151,6 +151,9 @@ describe("Telegram media cleanup", () => {
       const response = await fetch(`http://127.0.0.1:${address.port}/attachments/telegram/attachment-a`);
       assert.equal(response.status, 200);
       assert.equal(response.headers.get("content-type"), "application/octet-stream");
+      const disposition = response.headers.get("content-disposition") || "";
+      assert.ok(!disposition.includes("\r") && !disposition.includes("\n"));
+      assert.ok(!disposition.includes("X-Injected:"));
       assert.equal(await response.text(), "private");
     } finally {
       await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
