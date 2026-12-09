@@ -2,7 +2,7 @@ import { Router, type RequestHandler } from "express";
 import { Prisma, PrismaClient } from "@prisma/client";
 import { ImapFlow } from "imapflow";
 import nodemailer from "nodemailer";
-import { evaluateAccountCapacity } from "../channels/capacity.js";
+import { configuredProviderAccountMaximum, evaluateAccountCapacity } from "../channels/capacity.js";
 import { decodeEncryptionKey, encryptSecret } from "../security/token-crypto.js";
 import type { NativeImapSmtpCredentials } from "./native-imap-smtp-adapter.js";
 import { resolvePublicMailHost } from "./native-imap-security.js";
@@ -133,7 +133,7 @@ export function createNativeImapRouter(prisma: PrismaClient, requireAuth: Reques
           const count = await tx.channelAccount.count({
             where: { tenantId: auth.tenantId, agentId: agent.id, provider, status: { not: "DISCONNECTED" } },
           });
-          const maximum = Number(process.env.MAX_ACCOUNTS_PER_PROVIDER_PER_AGENT) || 10;
+          const maximum = configuredProviderAccountMaximum();
           const capacity = evaluateAccountCapacity({
             providerId: "imap_smtp", currentCount: count, requestedCount: 1, configuredMaximum: maximum,
           });
