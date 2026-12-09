@@ -186,7 +186,7 @@ describe("WhatsApp media handling", () => {
           lookups.push(where);
           const message = where.message as { conversation: { account: { tenantId: string } } };
           if (message.conversation.account.tenantId !== "tenant-owner") return null;
-          return { fileName: "private.txt", mimeType: "text/plain\r\nX-Injected: yes", storageKey };
+          return { fileName: "private.txt\r\nX-Injected: yes", mimeType: "text/plain\r\nX-Injected: yes", storageKey };
         },
       },
     } as unknown as PrismaClient;
@@ -211,6 +211,9 @@ describe("WhatsApp media handling", () => {
       assert.equal(allowed.status, 200);
       assert.equal(await allowed.text(), "private-media");
       assert.equal(allowed.headers.get("content-type"), "application/octet-stream");
+      const disposition = allowed.headers.get("content-disposition") || "";
+      assert.ok(!disposition.includes("\r") && !disposition.includes("\n"));
+      assert.ok(!disposition.includes("X-Injected:"));
       assert.equal(allowed.headers.get("cache-control"), "private, no-store");
       assert.equal(allowed.headers.get("x-content-type-options"), "nosniff");
       assert.equal(lookups.length, 2);
