@@ -144,6 +144,8 @@ async function exchangeCode(input: {
       redirect_uri: input.redirectUri,
       code_verifier: input.codeVerifier,
     }),
+    redirect: "error",
+    signal: AbortSignal.timeout(15_000),
   });
   const data = await response.json() as OAuthTokenResponse & { error?: string; error_description?: string };
   if (!response.ok) throw new Error("OAuth token exchange failed: " + (data.error_description ?? data.error ?? response.status));
