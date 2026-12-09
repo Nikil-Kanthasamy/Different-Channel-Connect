@@ -26,6 +26,8 @@ Do not expose `/health/metrics` publicly. Restrict access at the network layer i
 
 Authenticated API traffic is additionally rate-limited per tenant across API replicas when Redis is configured. The default is 600 requests per tenant per minute and can be changed with `TENANT_API_RATE_LIMIT_PER_MINUTE`. The existing source-IP API limiter remains in force as a separate outer bound. Without Redis, tenant quotas fall back to process-local counters; run a single API instance or configure Redis when cross-replica enforcement is required. Public provider-readiness and authentication endpoints are outside the tenant quota and retain their own source-IP protections.
 
+Public provider webhook routes are rate-limited by source IP to 300 requests per minute before request-body parsing and signature verification. When Redis is configured, the webhook counter is shared across API replicas; without Redis it is process-local. This is an outer abuse-control layer and does not replace provider signature/token verification.
+
 Provider account connections are capped per tenant, agent, and provider by `MAX_ACCOUNTS_PER_PROVIDER_PER_AGENT` (default: 10 when unset). Set it to a positive safe integer at or above each provider's supported minimum. An explicitly malformed, zero, negative, fractional, or unsafe value fails closed and prevents new connections; it is not replaced with the default.
 
 The authenticated per-tenant API quota is configured with `TENANT_API_RATE_LIMIT_PER_MINUTE` (default: 600 when unset). The value must be a positive decimal safe integer. An explicitly malformed, zero, negative, fractional, or unsafe value prevents API startup rather than silently restoring the default.
