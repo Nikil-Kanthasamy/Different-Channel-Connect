@@ -10,6 +10,7 @@ import {
   createPkcePair,
   exchangeGoogleCode,
   exchangeMicrosoftCode,
+  fetchEmailOAuthProfile,
   verifyOAuthState,
 } from "./oauth.js";
 
@@ -132,14 +133,7 @@ export function createEmailOAuthRouter(prisma: PrismaClient, requireAuth: Reques
         ? await exchangeGoogleCode({ code, codeVerifier: verifier })
         : await exchangeMicrosoftCode({ code, codeVerifier: verifier });
 
-      const profileUrl = providerId === "gmail"
-        ? "https://gmail.googleapis.com/gmail/v1/users/me/profile"
-        : "https://graph.microsoft.com/v1.0/me?$select=id,displayName,mail,userPrincipalName";
-      const profileResponse = await fetch(profileUrl, {
-        headers: { Authorization: "Bearer " + tokens.access_token },
-      });
-      if (!profileResponse.ok) throw new Error("Could not retrieve mailbox profile");
-      const profile = await profileResponse.json() as {
+      const profile = await fetchEmailOAuthProfile(providerId, tokens.access_token) as {
         emailAddress?: string; id?: string; displayName?: string; mail?: string; userPrincipalName?: string;
       };
       const externalAccountId = providerId === "gmail" ? profile.emailAddress : profile.id;
