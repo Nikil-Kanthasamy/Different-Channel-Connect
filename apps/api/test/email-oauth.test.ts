@@ -5,6 +5,8 @@ import {
   buildMicrosoftAuthorizationUrl,
   createOAuthState,
   createPkcePair,
+  exchangeGoogleCode,
+  exchangeMicrosoftCode,
   verifyOAuthState,
 } from "../src/email/oauth.js";
 
@@ -44,6 +46,38 @@ describe("email OAuth helpers", () => {
     assert.equal(url.searchParams.get("access_type"), "offline");
     assert.equal(url.searchParams.get("code_challenge_method"), "S256");
     assert.ok(url.searchParams.get("scope")?.includes("gmail.send"));
+  });
+
+  it("bounds Google and Microsoft token exchanges and rejects redirects", async () => {
+    for (const provider of ["google", "microsoft"] as const) {
+      let requestInit: RequestInit | undefined;
+      const fetcher: typeof fetch = async (_input, init) => {
+        requestInit = init;
+        return new Response(JSON.stringify({ access_token: "access-token" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      };
+      const env = provider === "google"
+        ? {
+            GOOGLE_CLIENT_ID: "client",
+            GOOGLE_CLIENT_SECRET: "secret",
+            GOOGLE_REDIRECT_URI: "https://example.com/callback",
+          }
+        : {
+            MICROSOFT_CLIENT_ID: "client",
+            MICROSOFT_CLIENT_SECRET: "secret",
+            MICROSOFT_REDIRECT_URI: "https://example.com/callback",
+          };
+      const input = { code: "authorization-code", codeVerifier: "pkce-verifier", env, fetcher };
+      const tokens = provider === "google"
+        ? await exchangeGoogleCode(input)
+        : await exchangeMicrosoftCode(input);
+      assert.equal(tokens.access_token, "access-token");
+      assert.equal(requestInit?.redirect, "error");
+      assert.ok(requestInit?.signal instanceof AbortSignal);
+      assert.equal(requestInit.signal.aborted, false);
+    }
   });
 
   it("builds Microsoft authorization URL with mail scopes", () => {
