@@ -7,6 +7,12 @@ import { PrismaClient, Provider } from "@prisma/client";
 export const WHATSAPP_MAX_MEDIA_BYTES = 20 * 1024 * 1024;
 const STORAGE_DIR = path.resolve(process.env.WHATSAPP_MEDIA_DIR || "./var/whatsapp-media");
 
+function isSafeMimeType(value: string): boolean {
+  return /^[A-Za-z0-9][A-Za-z0-9!#const STORAGE_DIR = path.resolve(process.env.WHATSAPP_MEDIA_DIR || "./var/whatsapp-media");
+^_.+-]*\/[A-Za-z0-9][A-Za-z0-9!#const STORAGE_DIR = path.resolve(process.env.WHATSAPP_MEDIA_DIR || "./var/whatsapp-media");
+^_.+-]*$/.test(value);
+}
+
 export interface WhatsAppMediaDescriptor {
   mediaId: string;
   fileName: string;
@@ -95,6 +101,9 @@ export async function downloadWhatsAppAttachment(
   const directory = path.resolve(options.directory ?? STORAGE_DIR);
   const storageKey = randomUUID();
   const mimeType = metadata.mime_type ?? media.mimeType;
+  if (mimeType !== undefined && !isSafeMimeType(mimeType)) {
+    throw new Error("Meta returned an invalid media content type");
+  }
   const fileName = safeFileName(media.fileName, fallbackName(mimeType));
   await mkdir(directory, { recursive: true });
   await writeFile(path.join(directory, storageKey), Buffer.concat(chunks.map((chunk) => Buffer.from(chunk)), totalBytes), {
@@ -140,7 +149,7 @@ export function createWhatsAppMediaRouter(
     try {
       const bytes = await readWhatsAppAttachment(attachment.storageKey, directory);
       const fileName = safeFileName(attachment.fileName, "attachment").replace(/["\\\\]/g, "_");
-      response.setHeader("Content-Type", attachment.mimeType || "application/octet-stream");
+      response.setHeader("Content-Type", attachment.mimeType && isSafeMimeType(attachment.mimeType) ? attachment.mimeType : "application/octet-stream");
       response.setHeader("Content-Length", String(bytes.byteLength));
       response.setHeader("Content-Disposition", `attachment; filename="${fileName}"`);
       response.setHeader("X-Content-Type-Options", "nosniff");
