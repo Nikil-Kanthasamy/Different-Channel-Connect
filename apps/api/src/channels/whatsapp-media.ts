@@ -8,9 +8,7 @@ export const WHATSAPP_MAX_MEDIA_BYTES = 20 * 1024 * 1024;
 const STORAGE_DIR = path.resolve(process.env.WHATSAPP_MEDIA_DIR || "./var/whatsapp-media");
 
 function isSafeMimeType(value: string): boolean {
-  return /^[A-Za-z0-9][A-Za-z0-9!#const STORAGE_DIR = path.resolve(process.env.WHATSAPP_MEDIA_DIR || "./var/whatsapp-media");
-^_.+-]*\/[A-Za-z0-9][A-Za-z0-9!#const STORAGE_DIR = path.resolve(process.env.WHATSAPP_MEDIA_DIR || "./var/whatsapp-media");
-^_.+-]*$/.test(value);
+  return /^[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]*\/[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]*$/.test(value);
 }
 
 export interface WhatsAppMediaDescriptor {
