@@ -19,7 +19,20 @@ describe("provider token encryption", () => {
     assert.throws(() => decryptSecret(tampered, key));
   });
 
-  it("requires exactly a 32-byte base64 key", () => {
+  it("requires canonical padded base64 for encryption keys", () => {
     assert.throws(() => decodeEncryptionKey(Buffer.from("too-short").toString("base64")));
+    assert.throws(() => decodeEncryptionKey("!" + randomBytes(32).toString("base64").slice(1)));
+    assert.throws(() => decodeEncryptionKey(randomBytes(32).toString("base64").replace(/=+$/, "")));
+  });
+
+  it("rejects malformed IV, authentication tag, ciphertext, and key IDs before decryption", () => {
+    const key = randomBytes(32);
+    const encrypted = encryptSecret("sensitive", key, "test-key");
+    assert.throws(() => decryptSecret({ ...encrypted, iv: "not base64!" }, key), /base64/);
+    assert.throws(() => decryptSecret({ ...encrypted, iv: Buffer.alloc(11).toString("base64") }, key), /length/);
+    assert.throws(() => decryptSecret({ ...encrypted, authTag: Buffer.alloc(15).toString("base64") }, key), /length/);
+    assert.throws(() => decryptSecret({ ...encrypted, ciphertext: "%%%invalid%%%" }, key), /base64/);
+    assert.throws(() => decryptSecret({ ...encrypted, keyId: "" }, key), /format/);
+    assert.throws(() => decryptSecret({ ...encrypted, keyId: "x".repeat(129) }, key), /format/);
   });
 });
