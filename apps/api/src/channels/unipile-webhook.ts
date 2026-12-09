@@ -17,8 +17,15 @@ const providerMap: Record<string, Provider> = {
   imap: "IMAP_SMTP",
 };
 
+export class InvalidUnipileWebhookSignatureError extends Error {
+  constructor() {
+    super("Invalid webhook signature");
+    this.name = "InvalidUnipileWebhookSignatureError";
+  }
+}
+
 export function unipileWebhookErrorResponse(error: unknown): { status: number; error: string } {
-  if (error instanceof Error && /signature/i.test(error.message)) {
+  if (error instanceof InvalidUnipileWebhookSignatureError) {
     return { status: 401, error: "Invalid webhook signature" };
   }
   if (error instanceof SyntaxError) {
@@ -91,7 +98,7 @@ export async function handleUnipileWebhook(
   signatureHeader: string | undefined,
 ): Promise<{ duplicate: boolean }> {
   if (!verifyUnipileSignature(rawBody, signatureHeader)) {
-    throw new Error("Invalid Unipile webhook signature");
+    throw new InvalidUnipileWebhookSignatureError();
   }
   const event = JSON.parse(rawBody.toString("utf8")) as UnipileEvent;
   const eventType = event.type ?? "unknown";
