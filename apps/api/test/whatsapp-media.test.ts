@@ -50,6 +50,28 @@ describe("WhatsApp media handling", () => {
     }
   });
 
+  it("rejects malformed MIME metadata before storing media bytes", async () => {
+    process.env.WHATSAPP_GRAPH_API_VERSION = "v99.0";
+    const directory = await mkdtemp(path.join(os.tmpdir(), "whatsapp-invalid-mime-"));
+    try {
+      await assert.rejects(() => downloadWhatsAppAttachment("token", {
+        mediaId: "media-mime", fileName: "x.bin",
+      }, {
+        directory,
+        fetcher: async (input) => String(input).includes("/media-mime")
+          ? new Response(JSON.stringify({
+              url: "https://lookaside.fbsbx.com/file",
+              mime_type: "application/pdf\\r\\nX-Injected: yes",
+              file_size: 1,
+            }))
+          : new Response(new Uint8Array([1])),
+      }), /invalid media content type/);
+      assert.deepEqual(await readdir(directory), []);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
   it("rejects media URLs outside Meta's trusted HTTPS hosts", async () => {
     process.env.WHATSAPP_GRAPH_API_VERSION = "v99.0";
     await assert.rejects(() => downloadWhatsAppAttachment("token", {
