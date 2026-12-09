@@ -180,3 +180,20 @@ export async function exchangeMicrosoftCode(input: {
     fetcher: input.fetcher,
   });
 }
+
+export async function fetchEmailOAuthProfile(
+  provider: "gmail" | "outlook",
+  accessToken: string,
+  fetcher: typeof fetch = fetch,
+): Promise<Record<string, unknown>> {
+  const url = provider === "gmail"
+    ? "https://gmail.googleapis.com/gmail/v1/users/me/profile"
+    : "https://graph.microsoft.com/v1.0/me?$select=id,displayName,mail,userPrincipalName";
+  const response = await fetcher(url, {
+    headers: { Authorization: "Bearer " + accessToken },
+    redirect: "error",
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (!response.ok) throw new Error("Could not retrieve mailbox profile");
+  return await response.json() as Record<string, unknown>;
+}
