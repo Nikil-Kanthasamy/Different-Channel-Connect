@@ -17,6 +17,16 @@ const providerMap: Record<string, Provider> = {
   imap: "IMAP_SMTP",
 };
 
+export function unipileWebhookErrorResponse(error: unknown): { status: number; error: string } {
+  if (error instanceof Error && /signature/i.test(error.message)) {
+    return { status: 401, error: "Invalid webhook signature" };
+  }
+  if (error instanceof SyntaxError) {
+    return { status: 400, error: "Invalid webhook payload" };
+  }
+  return { status: 503, error: "Webhook processing temporarily unavailable" };
+}
+
 export function isDuplicateProviderEventError(error: unknown): boolean {
   if (typeof error !== "object" || error === null || !("code" in error) || error.code !== "P2002") {
     return false;
