@@ -130,6 +130,40 @@ describe("Instagram attachment storage", () => {
     assert.equal(calls, 0);
   });
 
+  it("falls back to a safe content type for malformed stored MIME metadata", async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), "instagram-media-mime-"));
+    const storageKey = randomUUID();
+    await writeFile(path.join(directory, storageKey), "private");
+    const prisma = {
+      messageAttachment: {
+        findFirst: async () => ({
+          fileName: "private.txt",
+          mimeType: "text/plain\\r\\nX-Injected: yes",
+          storageKey,
+        }),
+      },
+    } as unknown as import("@prisma/client").PrismaClient;
+    const requireAuth: RequestHandler = (request, _response, next) => {
+      request.auth = { tenantId: "tenant-a", userId: "user-a", sessionId: "session-a", email: "a@example.test" };
+      next();
+    };
+    const app = express();
+    app.use(createInstagramMediaRouter(prisma, requireAuth, directory));
+    const server: Server = createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("Test server did not bind to a TCP port");
+    try {
+      const response = await fetch(`http://127.0.0.1:${address.port}/attachments/instagram/attachment-a`);
+      assert.equal(response.status, 200);
+      assert.equal(response.headers.get("content-type"), "application/octet-stream");
+      assert.equal(await response.text(), "private");
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
   it("enforces the media size limit while streaming, even without a content-length header", async () => {
     const directory = await mkdtemp(path.join(os.tmpdir(), "instagram-media-limit-"));
     try {
