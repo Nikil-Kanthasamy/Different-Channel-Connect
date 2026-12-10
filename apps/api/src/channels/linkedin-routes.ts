@@ -5,10 +5,10 @@ import { z } from "zod";
 import { configuredProviderAccountMaximum, evaluateAccountCapacity } from "./capacity.js";
 import { buildLinkedInAuthorizationUrl, createLinkedInMemberPost, createLinkedInOrganizationPost, exchangeLinkedInCode, getLinkedInOAuthConfig, getLinkedInProfile, LinkedInApiError, refreshLinkedInToken, uploadLinkedInOrganizationImage } from "./linkedin-cloud.js";
 import { createOAuthState, verifyOAuthState } from "../email/oauth.js";
-import { decodeEncryptionKey, decryptSecret, encryptSecret } from "../security/token-crypto.js";
+import { decodeActiveEncryptionKey, decodeEncryptionKeyring, decryptSecret, encryptSecret } from "../security/token-crypto.js";
 
 function seal(token: string): Uint8Array<ArrayBuffer> {
-  const value = encryptSecret(token, decodeEncryptionKey(), process.env.TOKEN_ENCRYPTION_KEY_ID || "local-v1");
+  const value = encryptSecret(token, decodeActiveEncryptionKey(), process.env.TOKEN_ENCRYPTION_KEY_ID || "local-v1");
   const bytes = Buffer.from(JSON.stringify(value), "utf8");
   const output = new Uint8Array(new ArrayBuffer(bytes.length));
   output.set(bytes);
@@ -17,7 +17,7 @@ function seal(token: string): Uint8Array<ArrayBuffer> {
 
 function unseal(cipher: Uint8Array | null): string {
   if (!cipher) throw new Error("LinkedIn access token is not configured");
-  return decryptSecret(JSON.parse(Buffer.from(cipher).toString("utf8")), decodeEncryptionKey());
+  return decryptSecret(JSON.parse(Buffer.from(cipher).toString("utf8")), decodeEncryptionKeyring());
 }
 
 export function createLinkedInRouter(
