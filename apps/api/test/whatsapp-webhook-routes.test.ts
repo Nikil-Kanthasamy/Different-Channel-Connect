@@ -5,6 +5,7 @@ import type { PrismaClient } from "@prisma/client";
 import { createServer, type Server } from "node:http";
 import { afterEach, describe, it } from "node:test";
 import { createWhatsAppWebhookRouter } from "../src/channels/whatsapp-webhook-routes.js";
+import { recoverUnprocessedWhatsAppWebhooks } from "../src/channels/whatsapp-webhook-recovery.js";
 
 const originalAppSecret = process.env.META_APP_SECRET;
 afterEach(() => {
@@ -93,6 +94,22 @@ describe("WhatsApp webhook HTTP boundary", () => {
         externalAccountId: "phone-number-123",
         status: "CONNECTED",
       });
+    });
+  });
+});
+
+describe("WhatsApp webhook recovery query isolation", () => {
+  it("selects only native WhatsApp receipt event types", async () => {
+    let query: Record<string, unknown> | undefined;
+    const prisma = {
+      providerEvent: {
+        findMany: async (args: Record<string, unknown>) => { query = args; return []; },
+      },
+    } as unknown as PrismaClient;
+    const result = await recoverUnprocessedWhatsAppWebhooks(prisma);
+    assert.deepEqual(result, { examined: 0, recovered: 0, failed: 0 });
+    assert.deepEqual((query?.where as Record<string, unknown>)?.eventType, {
+      in: ["message.received", "message.status"],
     });
   });
 });
