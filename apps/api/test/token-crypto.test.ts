@@ -61,6 +61,22 @@ describe("provider token encryption", () => {
       TOKEN_ENCRYPTION_KEYS: JSON.stringify({ v1: key }),
       TOKEN_ENCRYPTION_KEY_ID: "missing",
     } as NodeJS.ProcessEnv), false);
+    assert.equal(isEncryptionKeyringConfigured({
+      TOKEN_ENCRYPTION_KEYS: JSON.stringify({ v1: key }),
+    } as NodeJS.ProcessEnv), false);
+    assert.equal(isEncryptionKeyringConfigured({
+      TOKEN_ENCRYPTION_KEY: "not-base64",
+    } as NodeJS.ProcessEnv), false);
+    assert.equal(isEncryptionKeyringConfigured({
+      TOKEN_ENCRYPTION_KEYS: JSON.stringify({ v1: "not-base64" }),
+      TOKEN_ENCRYPTION_KEY_ID: "v1",
+    } as NodeJS.ProcessEnv), false);
+    // A malformed keyring must not silently fall back to a valid legacy key.
+    assert.equal(isEncryptionKeyringConfigured({
+      TOKEN_ENCRYPTION_KEY: key,
+      TOKEN_ENCRYPTION_KEYS: "",
+      TOKEN_ENCRYPTION_KEY_ID: "v1",
+    } as NodeJS.ProcessEnv), false);
   });
 
   it("rejects invalid or ambiguous keyring configuration", () => {
