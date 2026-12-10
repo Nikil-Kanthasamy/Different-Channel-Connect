@@ -2,12 +2,12 @@ import { Router, type RequestHandler } from "express";
 import { Prisma, PrismaClient, Provider } from "@prisma/client";
 import { z } from "zod";
 import { configuredProviderAccountMaximum, evaluateAccountCapacity } from "./capacity.js";
-import { decodeEncryptionKey, encryptSecret } from "../security/token-crypto.js";
+import { decodeActiveEncryptionKey, encryptSecret } from "../security/token-crypto.js";
 
 function sealAccessToken(token: string): Uint8Array<ArrayBuffer> {
   const encrypted = encryptSecret(
     token,
-    decodeEncryptionKey(),
+    decodeActiveEncryptionKey(),
     process.env.TOKEN_ENCRYPTION_KEY_ID || "local-v1",
   );
   const serialized = Buffer.from(JSON.stringify(encrypted), "utf8");
