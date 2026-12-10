@@ -25,6 +25,8 @@ Email account sync uses an owner-checked Redis lease with periodic renewal. If r
 - Alert when `/health` returns 503.
 - Alert when pending webhook receipts older than five minutes increase or remain non-zero.
 - Alert when webhook receipts with processing errors increase.
+
+Webhook recovery workers share the `ProviderEvent` table but deliberately select only their own native event types. The Unipile worker excludes native WhatsApp, Instagram, and Telegram receipt types; the WhatsApp and Telegram workers select only their respective native receipt types. This prevents one provider's recovery batch from repeatedly consuming receipts that its handler cannot decode. Unipile receipts are replayed through the signed Unipile handler; native receipts use their provider-specific recovery path.
 - Alert on sustained email sync account failures, lease-contention skips, cycle failures, or when the last account/cycle failure timestamp continues to advance.
 - Alert when connected accounts require reconnection and investigate provider credential expiry or revoked permissions.
 
