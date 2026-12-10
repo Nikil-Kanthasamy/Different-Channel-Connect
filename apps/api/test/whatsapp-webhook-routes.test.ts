@@ -1,0 +1,98 @@
+import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
+import express from "express";
+import type { PrismaClient } from "@prisma/client";
+import { createServer, type Server } from "node:http";
+import { afterEach, describe, it } from "node:test";
+import { createWhatsAppWebhookRouter } from "../src/channels/whatsapp-webhook-routes.js";
+
+const originalAppSecret = process.env.META_APP_SECRET;
+afterEach(() => {
+  if (originalAppSecret === undefined) delete process.env.META_APP_SECRET;
+  else process.env.META_APP_SECRET = originalAppSecret;
+});
+
+async function withServer(prisma: PrismaClient, run: (baseUrl: string) => Promise<void>) {
+  const app = express();
+  app.use("/api/v1", createWhatsAppWebhookRouter(prisma));
+  const server: Server = createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const address = server.address();
+    assert.ok(address && typeof address !== "string");
+    await run(`http://127.0.0.1:${address.port}`);
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+}
+
+describe("WhatsApp webhook HTTP boundary", () => {
+  it("rejects an invalid raw-body signature before looking up an account", async () => {
+    process.env.META_APP_SECRET = "test-meta-secret";
+    let accountLookups = 0;
+    const prisma = {
+      channelAccount: {
+        findFirst: async () => { accountLookups += 1; throw new Error("must not query"); },
+      },
+    } as unknown as PrismaClient;
+    const rawBody = JSON.stringify({ entry: [] });
+    await withServer(prisma, async (baseUrl) => {
+      const response = await fetch(baseUrl + "/api/v1/webhooks/whatsapp", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-hub-signature-256": "sha256=" + "0".repeat(64) },
+        body: rawBody,
+      });
+      assert.equal(response.status, 401);
+      assert.deepEqual(await response.json(), { error: "Invalid Meta webhook signature" });
+      assert.equal(accountLookups, 0);
+    });
+  });
+
+  it("uses the signed payload phone-number ID to select only a connected WhatsApp account", async () => {
+    process.env.META_APP_SECRET = "test-meta-secret";
+    let lookup: Record<string, unknown> | undefined;
+    const prisma = {
+      channelAccount: {
+        findFirst: async (args: { where: Record<string, unknown> }) => {
+          lookup = args.where;
+          return null;
+        },
+      },
+    } as unknown as PrismaClient;
+    const payload = {
+      object: "whatsapp_business_account",
+      entry: [{
+        changes: [{
+          field: "messages",
+          value: {
+            metadata: { phone_number_id: "phone-number-123" },
+            contacts: [{ wa_id: "15551234567", profile: { name: "Test Contact" } }],
+            messages: [{
+              id: "wamid.test-message",
+              from: "15551234567",
+              timestamp: "1760000000",
+              type: "text",
+              text: { body: "hello" },
+            }],
+          },
+        }],
+      }],
+    };
+    const rawBody = JSON.stringify(payload);
+    const signature = "sha256=" + createHmac("sha256", process.env.META_APP_SECRET).update(rawBody).digest("hex");
+    await withServer(prisma, async (baseUrl) => {
+      const response = await fetch(baseUrl + "/api/v1/webhooks/whatsapp", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-hub-signature-256": signature },
+        body: rawBody,
+      });
+      assert.equal(response.status, 503);
+      assert.deepEqual(await response.json(), { error: "WhatsApp phone number is not connected yet" });
+      assert.deepEqual(lookup, {
+        provider: "WHATSAPP",
+        externalAccountId: "phone-number-123",
+        status: "CONNECTED",
+      });
+    });
+  });
+});
