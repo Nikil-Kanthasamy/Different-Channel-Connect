@@ -77,6 +77,16 @@ export function decodeEncryptionKeyring(env: NodeJS.ProcessEnv = process.env): M
   return new Map([[keyId, legacyKey]]);
 }
 
+/** Returns false for missing or malformed credential-encryption configuration without exposing key material. */
+export function isEncryptionKeyringConfigured(env: NodeJS.ProcessEnv = process.env): boolean {
+  try {
+    decodeEncryptionKeyring(env);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function decodeActiveEncryptionKey(env: NodeJS.ProcessEnv = process.env): Buffer {
   const keys = decodeEncryptionKeyring(env);
   const activeKeyId = env.TOKEN_ENCRYPTION_KEY_ID === undefined ? DEFAULT_KEY_ID : env.TOKEN_ENCRYPTION_KEY_ID;
