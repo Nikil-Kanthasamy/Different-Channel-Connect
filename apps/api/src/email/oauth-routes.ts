@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { Router, type Request, type Response, type RequestHandler } from "express";
 import { Prisma, PrismaClient, Provider } from "@prisma/client";
 import { evaluateAccountCapacity } from "../channels/capacity.js";
-import { decryptSecret, decodeEncryptionKey, encryptSecret } from "../security/token-crypto.js";
+import { decryptSecret, decodeActiveEncryptionKey, encryptSecret } from "../security/token-crypto.js";
 import {
   buildGoogleAuthorizationUrl,
   buildMicrosoftAuthorizationUrl,
@@ -23,12 +23,12 @@ function keyId(): string {
   return process.env.TOKEN_ENCRYPTION_KEY_ID || "local-v1";
 }
 function seal(value: string) {
-  const encrypted = encryptSecret(value, decodeEncryptionKey(), keyId());
+  const encrypted = encryptSecret(value, decodeActiveEncryptionKey(), keyId());
   return new Uint8Array(Buffer.from(JSON.stringify(encrypted), "utf8"));
 }
 function unseal(value: Uint8Array): string {
   const encrypted = JSON.parse(Buffer.from(value).toString("utf8"));
-  return decryptSecret(encrypted, decodeEncryptionKey());
+  return decryptSecret(encrypted, decodeEncryptionKeyring());
 }
 function hashState(state: string): string {
   return createHash("sha256").update(state).digest("hex");
