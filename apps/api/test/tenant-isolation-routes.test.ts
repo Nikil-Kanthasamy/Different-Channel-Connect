@@ -12,6 +12,7 @@ import { createUnipileRouter } from "../src/channels/unipile-routes.js";
 import { createLinkedInRouter } from "../src/channels/linkedin-routes.js";
 import { createInstagramRouter } from "../src/channels/instagram-routes.js";
 import { createTelegramRouter } from "../src/channels/telegram-routes.js";
+import { createWhatsAppUploadRouter } from "../src/channels/whatsapp-upload-routes.js";
 import { createWhatsAppRouter } from "../src/channels/whatsapp-routes.js";
 
 const authContext = {
@@ -26,6 +27,7 @@ async function exerciseScopedRoute(
   path: string,
   method = "GET",
   body?: string,
+  contentType = "application/json",
 ) {
   let capturedWhere: Record<string, unknown> | undefined;
   const prisma = {
@@ -52,7 +54,7 @@ async function exerciseScopedRoute(
     assert.ok(address && typeof address === "object");
     const response = await fetch("http://127.0.0.1:" + address.port + path, {
       method,
-      headers: body ? { "Content-Type": "application/json" } : undefined,
+      headers: body ? { "Content-Type": contentType } : undefined,
       body,
     });
     assert.equal(response.status, 404);
@@ -216,6 +218,16 @@ describe("tenant isolation on connected-account routes", () => {
     await exerciseScopedRoute(
       createSenderRuleRouter,
       "/agents/agent-from-another-tenant/accounts/account-from-another-tenant/sender-rules",
+    );
+  });
+
+  it("scopes WhatsApp media uploads to the authenticated tenant and requested agent", async () => {
+    await exerciseScopedRoute(
+      createWhatsAppUploadRouter,
+      "/agents/agent-from-another-tenant/channels/account-from-another-tenant/media",
+      "POST",
+      "test-media-bytes",
+      "application/octet-stream",
     );
   });
 
