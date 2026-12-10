@@ -107,6 +107,33 @@ describe("general API rate limiting", () => {
     assert.deepEqual(await invoke("198.51.100.11"), { status: 429, nextCalled: false });
   });
 
+  it("keeps Redis source-IP buckets independent of untrusted forwarded-for values", async () => {
+    const counts = new Map<string, number>();
+    const middleware = createRedisApiRateLimit({
+      async eval(_script, _keys, key, windowMs) {
+        const count = (counts.get(key) ?? 0) + 1;
+        counts.set(key, count);
+        return [count, windowMs];
+      },
+    }, { maxRequests: 1 });
+    const invoke = async (forwardedFor: string) => {
+      let status = 200;
+      let nextCalled = false;
+      const response = {
+        setHeader() {},
+        status(value: number) { status = value; return response; },
+        json() { return response; },
+      } as never;
+      await middleware({
+        socket: { remoteAddress: "203.0.113.23" },
+        headers: { "x-forwarded-for": forwardedFor },
+      } as never, response, (() => { nextCalled = true; }) as never);
+      return { status, nextCalled };
+    };
+    assert.deepEqual(await invoke("198.51.100.20"), { status: 200, nextCalled: true });
+    assert.deepEqual(await invoke("198.51.100.21"), { status: 429, nextCalled: false });
+  });
+
   it("uses Redis counters across API middleware instances and fails closed", async () => {
     const counts = new Map<string, number>();
     const redis = {
