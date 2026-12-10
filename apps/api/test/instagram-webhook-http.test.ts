@@ -98,6 +98,9 @@ describe("Instagram webhook HTTP boundary", () => {
       channelAccount: {
         findFirst: async () => ({ id: "account-1" }),
       },
+      providerEvent: {
+        findUnique: async () => null,
+      },
       $transaction: async (callback: (tx: unknown) => Promise<unknown>) => callback({
         providerEvent: {
           createMany: async () => { receiptInsertAttempts += 1; return { count: 0 }; },
