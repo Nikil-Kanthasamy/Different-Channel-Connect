@@ -53,6 +53,21 @@ export function emailAttachmentErrorResponse(error: unknown): { status: number; 
   return { status: 502, error: "Could not download email attachment" };
 }
 
+export type EmailProviderOperation = "folders" | "conversations" | "messages" | "send" | "mark-read" | "archive";
+
+export function emailProviderErrorResponse(operation: EmailProviderOperation): { status: number; error: string } {
+  const messages: Record<EmailProviderOperation, string> = {
+    folders: "Could not list email folders",
+    conversations: "Could not load email conversations",
+    messages: "Could not read email messages",
+    send: "Email delivery failed",
+    "mark-read": "Could not update email read state",
+    archive: "Could not archive email conversations",
+  };
+  // Provider response bodies may contain mailbox metadata or diagnostic details.
+  return { status: 502, error: messages[operation] };
+}
+
 export function createEmailInboxRouter(prisma: PrismaClient, requireAuth: RequestHandler): Router {
   const router = Router();
 
@@ -217,7 +232,8 @@ export function createEmailInboxRouter(prisma: PrismaClient, requireAuth: Reques
     try {
       response.json({ folders: await mailbox.adapter.listFolders(mailbox.connected) });
     } catch (error) {
-      response.status(502).json({ error: error instanceof Error ? error.message : "Could not list folders" });
+      const safeError = emailProviderErrorResponse("folders");
+      response.status(safeError.status).json({ error: safeError.error });
     }
   });
 
@@ -235,7 +251,8 @@ export function createEmailInboxRouter(prisma: PrismaClient, requireAuth: Reques
       });
       response.json(result);
     } catch (error) {
-      response.status(502).json({ error: error instanceof Error ? error.message : "Could not load conversations" });
+      const safeError = emailProviderErrorResponse("conversations");
+      response.status(safeError.status).json({ error: safeError.error });
     }
   });
 
@@ -252,7 +269,8 @@ export function createEmailInboxRouter(prisma: PrismaClient, requireAuth: Reques
       });
       response.json(result);
     } catch (error) {
-      response.status(502).json({ error: error instanceof Error ? error.message : "Could not read messages" });
+      const safeError = emailProviderErrorResponse("messages");
+      response.status(safeError.status).json({ error: safeError.error });
     }
   });
 
@@ -326,7 +344,8 @@ export function createEmailInboxRouter(prisma: PrismaClient, requireAuth: Reques
         where,
         data: { status: "FAILED", errorCode: "PROVIDER_SEND_FAILED" },
       }).catch(() => undefined);
-      response.status(502).json({ error: error instanceof Error ? error.message : "Email delivery failed" });
+      const safeError = emailProviderErrorResponse("send");
+      response.status(safeError.status).json({ error: safeError.error });
     }
   }
 
@@ -404,7 +423,8 @@ export function createEmailInboxRouter(prisma: PrismaClient, requireAuth: Reques
       await mailbox.adapter.markRead({ account: mailbox.connected, ...parsed.data });
       response.status(204).end();
     } catch (error) {
-      response.status(502).json({ error: error instanceof Error ? error.message : "Could not update read state" });
+      const safeError = emailProviderErrorResponse("mark-read");
+      response.status(safeError.status).json({ error: safeError.error });
     }
   });
 
@@ -420,7 +440,8 @@ export function createEmailInboxRouter(prisma: PrismaClient, requireAuth: Reques
       await mailbox.adapter.archive({ account: mailbox.connected, ...parsed.data });
       response.status(204).end();
     } catch (error) {
-      response.status(502).json({ error: error instanceof Error ? error.message : "Could not archive conversations" });
+      const safeError = emailProviderErrorResponse("archive");
+      response.status(safeError.status).json({ error: safeError.error });
     }
   });
 
