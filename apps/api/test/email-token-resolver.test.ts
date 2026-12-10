@@ -6,7 +6,7 @@ import { decryptSecret, encryptSecret } from "../src/security/token-crypto.js";
 import { resolveEmailAccessToken } from "../src/email/token-resolver.js";
 
 function cipher(value: string, key: Buffer): Uint8Array {
-  return new Uint8Array(Buffer.from(JSON.stringify(encryptSecret(value, key, "test-key-v1")), "utf8"));
+  return new Uint8Array(Buffer.from(JSON.stringify(encryptSecret(value, key, process.env.TOKEN_ENCRYPTION_KEY_ID || "local-v1")), "utf8"));
 }
 
 function open(value: Uint8Array, key: Buffer): string {
