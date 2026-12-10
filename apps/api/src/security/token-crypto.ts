@@ -72,14 +72,14 @@ export function decodeEncryptionKeyring(env: NodeJS.ProcessEnv = process.env): M
   }
 
   const legacyKey = decodeEncryptionKey(env.TOKEN_ENCRYPTION_KEY);
-  const keyId = env.TOKEN_ENCRYPTION_KEY_ID || DEFAULT_KEY_ID;
+  const keyId = env.TOKEN_ENCRYPTION_KEY_ID === undefined ? DEFAULT_KEY_ID : env.TOKEN_ENCRYPTION_KEY_ID;
   validateKeyId(keyId);
   return new Map([[keyId, legacyKey]]);
 }
 
 export function decodeActiveEncryptionKey(env: NodeJS.ProcessEnv = process.env): Buffer {
   const keys = decodeEncryptionKeyring(env);
-  const activeKeyId = env.TOKEN_ENCRYPTION_KEY_ID || DEFAULT_KEY_ID;
+  const activeKeyId = env.TOKEN_ENCRYPTION_KEY_ID === undefined ? DEFAULT_KEY_ID : env.TOKEN_ENCRYPTION_KEY_ID;
   const active = keys.get(activeKeyId);
   if (!active) throw new Error("Active credential encryption key is not configured");
   return active;
