@@ -44,6 +44,15 @@ const composeSchema = z.object({
   }
 });
 
+export function emailAttachmentErrorResponse(error: unknown): { status: number; error: string } {
+  const detail = error instanceof Error ? error.message : "";
+  if (detail.includes("attachment exceeds the 10 MiB retrieval limit")) {
+    return { status: 413, error: "Email attachment exceeds the 10 MiB retrieval limit" };
+  }
+  // Provider response bodies can contain account or request details; never echo them to clients.
+  return { status: 502, error: "Could not download email attachment" };
+}
+
 export function createEmailInboxRouter(prisma: PrismaClient, requireAuth: RequestHandler): Router {
   const router = Router();
 
@@ -374,8 +383,8 @@ export function createEmailInboxRouter(prisma: PrismaClient, requireAuth: Reques
       });
       response.json(attachment);
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Could not download email attachment";
-      response.status(message.includes("10 MiB retrieval limit") ? 413 : 502).json({ error: message });
+      const safeError = emailAttachmentErrorResponse(error);
+      response.status(safeError.status).json({ error: safeError.error });
     }
   });
 
