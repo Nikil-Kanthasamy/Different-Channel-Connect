@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { normalizeTelegramUpdate, processTelegramWebhookReceipt } from "../src/channels/telegram-webhook.js";
+import { normalizeTelegramUpdate, processTelegramWebhookReceipt, recoverUnprocessedTelegramWebhooks } from "../src/channels/telegram-webhook.js";
 import { answerTelegramCallbackQuery, setTelegramWebhook } from "../src/channels/telegram-bot.js";
 
 describe("Telegram webhook handling", () => {
@@ -208,5 +208,21 @@ describe("Telegram webhook handling", () => {
       url: "http://api.example.test/webhook",
       secretToken: "A".repeat(43),
     }), /must use HTTPS/);
+  });
+});
+
+describe("Telegram webhook recovery query isolation", () => {
+  it("selects only native Telegram receipt event types", async () => {
+    let query: Record<string, unknown> | undefined;
+    const prisma = {
+      providerEvent: {
+        findMany: async (args: Record<string, unknown>) => { query = args; return []; },
+      },
+    } as never;
+    const result = await recoverUnprocessedTelegramWebhooks(prisma);
+    assert.deepEqual(result, { examined: 0, recovered: 0, failed: 0 });
+    assert.deepEqual((query?.where as Record<string, unknown>)?.eventType, {
+      in: ["message.received", "message.edited", "callback_query.received"],
+    });
   });
 });
