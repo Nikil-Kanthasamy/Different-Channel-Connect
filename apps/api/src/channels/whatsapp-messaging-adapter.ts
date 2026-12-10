@@ -4,13 +4,13 @@ import type {
   ProviderAdapter, SendMessageInput,
 } from "./adapter.js";
 import type { Capability } from "./catalog.js";
-import { decodeEncryptionKey, decryptSecret } from "../security/token-crypto.js";
+import { decodeEncryptionKeyring, decryptSecret } from "../security/token-crypto.js";
 import { sendWhatsAppMedia, sendWhatsAppText } from "./whatsapp-cloud.js";
 
 function accessTokenFromCipher(cipher: Uint8Array | null): string {
   if (!cipher) throw new Error("WhatsApp access token is not configured for this account");
   const encrypted = JSON.parse(Buffer.from(cipher).toString("utf8"));
-  return decryptSecret(encrypted, decodeEncryptionKey());
+  return decryptSecret(encrypted, decodeEncryptionKeyring());
 }
 
 export class WhatsAppCloudMessagingAdapter implements ProviderAdapter {
