@@ -3,7 +3,7 @@ import { once } from "node:events";
 import express, { type RequestHandler } from "express";
 import type { PrismaClient } from "@prisma/client";
 import { describe, it } from "node:test";
-import { createEmailInboxRouter, emailAttachmentErrorResponse } from "../src/email/inbox-routes.js";
+import { createEmailInboxRouter, emailAttachmentErrorResponse, emailProviderErrorResponse } from "../src/email/inbox-routes.js";
 
 async function postSend(body: unknown) {
   const prisma = {
@@ -54,6 +54,29 @@ const baseMessage = {
   textBody: "See attached",
   idempotencyKey: "attachment-test-1",
 };
+
+describe("email provider error handling", () => {
+  it("uses generic operation-specific messages instead of reflecting provider details", () => {
+    assert.deepEqual(emailProviderErrorResponse("folders"), {
+      status: 502, error: "Could not list email folders",
+    });
+    assert.deepEqual(emailProviderErrorResponse("conversations"), {
+      status: 502, error: "Could not load email conversations",
+    });
+    assert.deepEqual(emailProviderErrorResponse("messages"), {
+      status: 502, error: "Could not read email messages",
+    });
+    assert.deepEqual(emailProviderErrorResponse("send"), {
+      status: 502, error: "Email delivery failed",
+    });
+    assert.deepEqual(emailProviderErrorResponse("mark-read"), {
+      status: 502, error: "Could not update email read state",
+    });
+    assert.deepEqual(emailProviderErrorResponse("archive"), {
+      status: 502, error: "Could not archive email conversations",
+    });
+  });
+});
 
 describe("email attachment download error handling", () => {
   it("maps provider size-limit errors to 413 without exposing provider details", () => {
