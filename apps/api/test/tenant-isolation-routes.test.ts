@@ -288,4 +288,12 @@ describe("tenant isolation on provider connection routes", () => {
       JSON.stringify({ botToken: "12345678901234567890:abcdefghijklmnopqrstuvwxyz" }),
     );
   });
+
+  it("prevents Instagram token connection attempts for agents outside the authenticated tenant", async () => {
+    await exerciseAgentScopedConnectRoute(
+      createInstagramRouter,
+      "/agents/agent-from-another-tenant/providers/instagram/connect",
+      JSON.stringify({ accessToken: "instagram-test-access-token-123456" }),
+    );
+  });
 });
