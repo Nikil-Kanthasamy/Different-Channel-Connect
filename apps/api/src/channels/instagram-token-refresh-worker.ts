@@ -17,7 +17,7 @@ function sealToken(token: string): Uint8Array<ArrayBuffer> {
 
 function openToken(cipher: Uint8Array | null): string {
   if (!cipher) throw new Error("Instagram access token is missing");
-  return decryptSecret(JSON.parse(Buffer.from(cipher).toString("utf8")), decodeEncryptionKey());
+  return decryptSecret(JSON.parse(Buffer.from(cipher).toString("utf8")), decodeEncryptionKeyring());
 }
 
 export interface InstagramTokenRefreshWorkerOptions {
