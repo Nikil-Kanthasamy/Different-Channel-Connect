@@ -46,6 +46,9 @@ describe("provider token encryption", () => {
   it("rejects invalid or ambiguous keyring configuration", () => {
     const key = randomBytes(32).toString("base64");
     assert.throws(() => decodeEncryptionKeyring({ TOKEN_ENCRYPTION_KEYS: "" }), /must not be empty/);
+    assert.throws(() => decodeEncryptionKeyring({
+      TOKEN_ENCRYPTION_KEY: key, TOKEN_ENCRYPTION_KEY_ID: "",
+    }), /key ID/);
     assert.throws(() => decodeEncryptionKeyring({ TOKEN_ENCRYPTION_KEYS: "[]" }), /JSON object/);
     assert.throws(() => decodeEncryptionKeyring({
       TOKEN_ENCRYPTION_KEYS: JSON.stringify({ "bad key": key }), TOKEN_ENCRYPTION_KEY_ID: "bad key",
