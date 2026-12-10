@@ -87,6 +87,26 @@ describe("general API rate limiting", () => {
     assert.equal(blocked.headers.get("RateLimit-Limit"), "1");
   });
 
+  it("does not let an untrusted forwarded-for header bypass the socket-address limit", async () => {
+    const middleware = createApiRateLimit({ windowMs: 60_000, maxRequests: 1 });
+    const invoke = async (forwardedFor: string) => {
+      let status = 200;
+      let nextCalled = false;
+      const response = {
+        setHeader() {},
+        status(value: number) { status = value; return response; },
+        json() { return response; },
+      } as never;
+      await middleware({
+        socket: { remoteAddress: "203.0.113.22" },
+        headers: { "x-forwarded-for": forwardedFor },
+      } as never, response, (() => { nextCalled = true; }) as never);
+      return { status, nextCalled };
+    };
+    assert.deepEqual(await invoke("198.51.100.10"), { status: 200, nextCalled: true });
+    assert.deepEqual(await invoke("198.51.100.11"), { status: 429, nextCalled: false });
+  });
+
   it("uses Redis counters across API middleware instances and fails closed", async () => {
     const counts = new Map<string, number>();
     const redis = {
