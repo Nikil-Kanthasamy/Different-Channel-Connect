@@ -83,4 +83,43 @@ describe("Telegram webhook HTTP boundary", () => {
       assert.equal(receiptWrites, 0);
     });
   });
+
+  it("acknowledges a previously processed update without invoking receipt processing again", async () => {
+    configureKey();
+    let receiptInsertAttempts = 0;
+    let processingLookups = 0;
+    const prisma = {
+      channelAccount: {
+        findFirst: async () => ({ id: "telegram-account", credential: { secretCipher } }),
+      },
+      providerEvent: {
+        create: async () => {
+          receiptInsertAttempts += 1;
+          throw { code: "P2002", meta: { target: ["provider", "externalEventId"] } };
+        },
+        findUnique: async () => {
+          processingLookups += 1;
+          return { id: "prior-receipt", processedAt: new Date() };
+        },
+      },
+    } as unknown as PrismaClient;
+    await withServer(prisma, async (baseUrl) => {
+      const response = await fetch(baseUrl + "/api/v1/webhooks/telegram/123456", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-telegram-bot-api-secret-token": "expected-telegram-secret" },
+        body: JSON.stringify({
+          update_id: 987,
+          message: {
+            message_id: 12, date: 1760000000, text: "hello",
+            chat: { id: 123456 }, from: { id: 654321, first_name: "Test" },
+          },
+        }),
+      });
+      assert.equal(response.status, 200);
+      assert.deepEqual(await response.json(), { received: true, duplicate: true });
+      assert.equal(receiptInsertAttempts, 1);
+      assert.equal(processingLookups, 1);
+    });
+  });
+
 });
