@@ -281,6 +281,14 @@ describe("tenant isolation on provider connection routes", () => {
     );
   });
 
+  it("prevents LinkedIn token connection attempts for agents outside the authenticated tenant", async () => {
+    await exerciseAgentScopedConnectRoute(
+      createLinkedInRouter,
+      "/agents/agent-from-another-tenant/providers/linkedin/connect-token",
+      JSON.stringify({ accessToken: "linkedin-test-access-token-123456" }),
+    );
+  });
+
   it("prevents Telegram bot connection attempts for agents outside the authenticated tenant", async () => {
     await exerciseAgentScopedConnectRoute(
       createTelegramRouter,
