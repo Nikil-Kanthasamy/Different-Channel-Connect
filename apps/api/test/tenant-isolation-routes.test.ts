@@ -235,6 +235,7 @@ async function exerciseAgentScopedConnectRoute(
     },
   } as unknown as PrismaClient;
   const app = express();
+  app.use(express.json());
   const auth: RequestHandler = (request, _response, next) => {
     Object.assign(request, { auth: authContext });
     next();
