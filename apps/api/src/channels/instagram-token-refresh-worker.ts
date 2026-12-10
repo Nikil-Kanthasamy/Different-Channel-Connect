@@ -1,6 +1,6 @@
 import { Prisma, PrismaClient, Provider } from "@prisma/client";
 import { refreshInstagramLongLivedToken } from "./instagram-cloud.js";
-import { decodeEncryptionKey, decryptSecret, encryptSecret } from "../security/token-crypto.js";
+import { decodeActiveEncryptionKey, decodeEncryptionKeyring, decryptSecret, encryptSecret } from "../security/token-crypto.js";
 import { runWithRedisLease, type RedisLeaseClient } from "../email/distributed-lease.js";
 
 const REFRESH_WINDOW_MS = 14 * 24 * 60 * 60 * 1000;
@@ -8,7 +8,7 @@ const REFRESH_BATCH_SIZE = 100;
 const POLL_INTERVAL_MS = 6 * 60 * 60 * 1000;
 
 function sealToken(token: string): Uint8Array<ArrayBuffer> {
-  const encrypted = encryptSecret(token, decodeEncryptionKey(), process.env.TOKEN_ENCRYPTION_KEY_ID || "local-v1");
+  const encrypted = encryptSecret(token, decodeActiveEncryptionKey(), process.env.TOKEN_ENCRYPTION_KEY_ID || "local-v1");
   const bytes = Buffer.from(JSON.stringify(encrypted), "utf8");
   const result = new Uint8Array(new ArrayBuffer(bytes.length));
   result.set(bytes);
