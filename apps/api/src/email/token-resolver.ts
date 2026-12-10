@@ -1,12 +1,12 @@
 import { PrismaClient } from "@prisma/client";
-import { decodeEncryptionKey, decryptSecret, encryptSecret } from "../security/token-crypto.js";
+import { decodeActiveEncryptionKey, decodeEncryptionKeyring, decryptSecret, encryptSecret } from "../security/token-crypto.js";
 
 function open(cipher: Uint8Array): string {
   const payload = JSON.parse(Buffer.from(cipher).toString("utf8"));
-  return decryptSecret(payload, decodeEncryptionKey());
+  return decryptSecret(payload, decodeEncryptionKeyring());
 }
 function seal(value: string) {
-  const payload = encryptSecret(value, decodeEncryptionKey(), process.env.TOKEN_ENCRYPTION_KEY_ID || "local-v1");
+  const payload = encryptSecret(value, decodeActiveEncryptionKey(), process.env.TOKEN_ENCRYPTION_KEY_ID || "local-v1");
   return new Uint8Array(Buffer.from(JSON.stringify(payload), "utf8"));
 }
 
