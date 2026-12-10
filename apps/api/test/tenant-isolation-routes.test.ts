@@ -217,6 +217,33 @@ describe("tenant isolation on connected-account routes", () => {
       JSON.stringify({ text: "tenant isolation check" }),
     );
   });
+
+  it("scopes LinkedIn organization image uploads to the authenticated tenant and requested agent", async () => {
+    await exerciseScopedRoute(
+      createLinkedInRouter,
+      "/agents/agent-from-another-tenant/channels/account-from-another-tenant/linkedin/organizations/123/media",
+      "POST",
+      JSON.stringify({ imageBase64: "iVBORw0KGgo=", mimeType: "image/png" }),
+    );
+  });
+
+  it("scopes LinkedIn organization posts to the authenticated tenant and requested agent", async () => {
+    await exerciseScopedRoute(
+      createLinkedInRouter,
+      "/agents/agent-from-another-tenant/channels/account-from-another-tenant/linkedin/organizations/123/posts",
+      "POST",
+      JSON.stringify({ text: "tenant isolation check" }),
+    );
+  });
+
+  it("scopes Instagram message reactions to the authenticated tenant and requested agent", async () => {
+    await exerciseScopedRoute(
+      createInstagramRouter,
+      "/agents/agent-from-another-tenant/providers/instagram/account-from-another-tenant/conversations/conversation-1/messages/message-1/reaction",
+      "POST",
+      JSON.stringify({ action: "unreact" }),
+    );
+  });
 });
 
 
