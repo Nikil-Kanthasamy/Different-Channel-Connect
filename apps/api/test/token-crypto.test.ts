@@ -32,6 +32,17 @@ describe("provider token encryption", () => {
     assert.throws(() => decryptSecret(oldPayload, new Map([["key-v2", activeKey]])), /not available/);
   });
 
+  it("preserves legacy single-key deployments and payload identifiers", () => {
+    const legacyKey = randomBytes(32);
+    const legacyEnv = {
+      TOKEN_ENCRYPTION_KEY: legacyKey.toString("base64"),
+      TOKEN_ENCRYPTION_KEY_ID: "legacy-v1",
+    };
+    const payload = encryptSecret("legacy credential", legacyKey, "legacy-v1");
+    assert.equal(decryptSecret(payload, decodeEncryptionKeyring(legacyEnv)), "legacy credential");
+    assert.deepEqual(decodeActiveEncryptionKey(legacyEnv), legacyKey);
+  });
+
   it("rejects invalid or ambiguous keyring configuration", () => {
     const key = randomBytes(32).toString("base64");
     assert.throws(() => decodeEncryptionKeyring({ TOKEN_ENCRYPTION_KEYS: "" }), /must not be empty/);
