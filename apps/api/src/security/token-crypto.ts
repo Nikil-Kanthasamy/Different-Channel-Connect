@@ -30,7 +30,7 @@ function decodeCanonicalBase64(value: string, label: string, expectedBytes?: num
 }
 
 function validateKeyId(keyId: string): void {
-  if (!keyId.trim() || keyId.length > 128) {
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(keyId)) {
     throw new Error("Encryption key ID must be between 1 and 128 characters");
   }
 }
@@ -48,7 +48,8 @@ export function decodeEncryptionKey(encoded = process.env.TOKEN_ENCRYPTION_KEY):
  */
 export function decodeEncryptionKeyring(env: NodeJS.ProcessEnv = process.env): Map<string, Buffer> {
   const configured = env.TOKEN_ENCRYPTION_KEYS;
-  if (configured) {
+  if (configured !== undefined) {
+    if (!configured.trim()) throw new Error("TOKEN_ENCRYPTION_KEYS must not be empty");
     let parsed: unknown;
     try { parsed = JSON.parse(configured); } catch { throw new Error("TOKEN_ENCRYPTION_KEYS must be valid JSON"); }
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
