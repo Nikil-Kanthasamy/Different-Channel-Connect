@@ -4,12 +4,12 @@ import type {
   ProviderAdapter, SendMessageInput,
 } from "./adapter.js";
 import type { Capability } from "./catalog.js";
-import { decodeEncryptionKey, decryptSecret } from "../security/token-crypto.js";
+import { decodeEncryptionKeyring, decryptSecret } from "../security/token-crypto.js";
 import { sendTelegramText } from "./telegram-bot.js";
 
 function tokenFromCipher(cipher: Uint8Array | null): string {
   if (!cipher) throw new Error("Telegram bot token is not configured for this account");
-  return decryptSecret(JSON.parse(Buffer.from(cipher).toString("utf8")), decodeEncryptionKey());
+  return decryptSecret(JSON.parse(Buffer.from(cipher).toString("utf8")), decodeEncryptionKeyring());
 }
 
 export class TelegramBotMessagingAdapter implements ProviderAdapter {
