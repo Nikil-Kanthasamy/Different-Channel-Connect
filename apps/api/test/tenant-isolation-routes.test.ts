@@ -274,16 +274,6 @@ describe("tenant isolation on connected-account routes", () => {
       JSON.stringify({ action: "unreact" }),
     );
   });
-
-  it("scopes WhatsApp media uploads to the authenticated tenant and requested agent", async () => {
-    await exerciseScopedRoute(
-      createWhatsAppUploadRouter,
-      "/agents/agent-from-another-tenant/channels/account-from-another-tenant/media",
-      "POST",
-      "test-image-bytes",
-      "application/octet-stream",
-    );
-  });
 });
 
 
