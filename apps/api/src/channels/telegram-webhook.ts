@@ -2,7 +2,7 @@ import express, { Router } from "express";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { Prisma, PrismaClient, Provider } from "@prisma/client";
 import { runWithRedisLease, type RedisLeaseClient } from "../email/distributed-lease.js";
-import { decodeEncryptionKeyring, decryptSecret } from "../security/token-crypto.js";
+import { decryptWebhookCredential } from "./webhook-credentials.js";
 import { downloadTelegramAttachment, extractTelegramFile, removeTelegramAttachment, type TelegramMessage } from "./telegram-media.js";
 import { answerTelegramCallbackQuery } from "./telegram-bot.js";
 
@@ -64,7 +64,7 @@ export function normalizeTelegramUpdate(payload: unknown): TelegramInbound | und
 
 function secretFromCipher(cipher: Uint8Array | null): string {
   if (!cipher) throw new Error("Telegram webhook secret is not configured");
-  return decryptSecret(JSON.parse(Buffer.from(cipher).toString("utf8")), decodeEncryptionKeyring());
+  return decryptWebhookCredential(cipher);
 }
 
 function validSecret(supplied: string | undefined, expected: string): boolean {
@@ -95,7 +95,7 @@ export async function processTelegramWebhookReceipt(prisma: PrismaClient, receip
   if (payload.attachment || payload.callbackQueryId) {
     const tokenCipher = account.credential?.accessTokenCipher;
     if (!tokenCipher && payload.attachment) throw new Error("Telegram bot token is unavailable for media download");
-    if (tokenCipher) botToken = decryptSecret(JSON.parse(Buffer.from(tokenCipher).toString("utf8")), decodeEncryptionKeyring());
+    if (tokenCipher) botToken = decryptWebhookCredential(tokenCipher);
   }
   if (payload.callbackQueryId && botToken) {
     await answerTelegramCallbackQuery({ token: botToken, callbackQueryId: payload.callbackQueryId })
