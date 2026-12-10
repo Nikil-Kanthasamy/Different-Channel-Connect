@@ -1,6 +1,6 @@
 import express, { Router } from "express";
 import { Prisma, PrismaClient, Provider } from "@prisma/client";
-import { decodeEncryptionKeyring, decryptSecret } from "../security/token-crypto.js";
+import { decryptWebhookCredential } from "./webhook-credentials.js";
 import { downloadWhatsAppAttachment, removeWhatsAppAttachment } from "./whatsapp-media.js";
 import {
   normalizeWhatsAppWebhook,
@@ -120,10 +120,7 @@ export function createWhatsAppWebhookRouter(prisma: PrismaClient): Router {
         if (message.attachment) {
           const cipher = account.credential?.accessTokenCipher;
           if (!cipher) throw new Error("WhatsApp access token is unavailable for media download");
-          const accessToken = decryptSecret(
-            JSON.parse(Buffer.from(cipher).toString("utf8")),
-            decodeEncryptionKeyring(),
-          );
+          const accessToken = decryptWebhookCredential(cipher);
           downloaded = await downloadWhatsAppAttachment(accessToken, message.attachment);
         }
         await prisma.$transaction(async (tx) => {
