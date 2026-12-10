@@ -10,6 +10,7 @@ import { createEmailOAuthRouter } from "../src/email/oauth-routes.js";
 import { createUnipileRouter } from "../src/channels/unipile-routes.js";
 import { createLinkedInRouter } from "../src/channels/linkedin-routes.js";
 import { createInstagramRouter } from "../src/channels/instagram-routes.js";
+import { createTelegramRouter } from "../src/channels/telegram-routes.js";
 
 const authContext = {
   userId: "user-owned",
@@ -222,6 +223,7 @@ describe("tenant isolation on connected-account routes", () => {
 async function exerciseAgentScopedConnectRoute(
   routerFactory: (prisma: PrismaClient, auth: RequestHandler) => express.Router,
   path: string,
+  body?: string,
 ) {
   let capturedWhere: Record<string, unknown> | undefined;
   const prisma = {
@@ -243,7 +245,11 @@ async function exerciseAgentScopedConnectRoute(
   try {
     const address = server.address();
     assert.ok(address && typeof address === "object");
-    const response = await fetch("http://127.0.0.1:" + address.port + path, { method: "POST" });
+    const response = await fetch("http://127.0.0.1:" + address.port + path, {
+      method: "POST",
+      headers: body ? { "Content-Type": "application/json" } : undefined,
+      body,
+    });
     assert.equal(response.status, 404);
     assert.equal(capturedWhere?.id, "agent-from-another-tenant");
     assert.equal(capturedWhere?.tenantId, authContext.tenantId);
@@ -271,6 +277,14 @@ describe("tenant isolation on provider connection routes", () => {
     await exerciseAgentScopedConnectRoute(
       createLinkedInRouter,
       "/agents/agent-from-another-tenant/providers/linkedin/connect",
+    );
+  });
+
+  it("prevents Telegram bot connection attempts for agents outside the authenticated tenant", async () => {
+    await exerciseAgentScopedConnectRoute(
+      createTelegramRouter,
+      "/agents/agent-from-another-tenant/providers/telegram/connect",
+      JSON.stringify({ botToken: "12345678901234567890:abcdefghijklmnopqrstuvwxyz" }),
     );
   });
 });
