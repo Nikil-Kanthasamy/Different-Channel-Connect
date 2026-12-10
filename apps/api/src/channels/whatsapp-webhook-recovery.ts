@@ -1,6 +1,6 @@
 import { Prisma, PrismaClient, Provider } from "@prisma/client";
 import { runWithRedisLease, type RedisLeaseClient } from "../email/distributed-lease.js";
-import { decodeEncryptionKeyring, decryptSecret } from "../security/token-crypto.js";
+import { decryptWebhookCredential } from "./webhook-credentials.js";
 import { downloadWhatsAppAttachment, removeWhatsAppAttachment, type WhatsAppMediaDescriptor } from "./whatsapp-media.js";
 
 type RecoveryOptions = {
@@ -58,7 +58,7 @@ export async function recoverUnprocessedWhatsAppWebhooks(
         });
         const cipher = mediaAccount?.credential?.accessTokenCipher;
         if (!cipher) throw new Error("WhatsApp access token is unavailable for media recovery");
-        const accessToken = decryptSecret(JSON.parse(Buffer.from(cipher).toString("utf8")), decodeEncryptionKeyring());
+        const accessToken = decryptWebhookCredential(cipher);
         downloaded = await downloadWhatsAppAttachment(accessToken, attachment as WhatsAppMediaDescriptor);
       }
       try {
