@@ -14,6 +14,7 @@ import { createInstagramRouter } from "../src/channels/instagram-routes.js";
 import { createTelegramRouter } from "../src/channels/telegram-routes.js";
 import { createWhatsAppUploadRouter } from "../src/channels/whatsapp-upload-routes.js";
 import { createWhatsAppRouter } from "../src/channels/whatsapp-routes.js";
+import { createWhatsAppUploadRouter } from "../src/channels/whatsapp-upload-routes.js";
 
 const authContext = {
   userId: "user-owned",
@@ -272,6 +273,16 @@ describe("tenant isolation on connected-account routes", () => {
       "/agents/agent-from-another-tenant/providers/instagram/account-from-another-tenant/conversations/conversation-1/messages/message-1/reaction",
       "POST",
       JSON.stringify({ action: "unreact" }),
+    );
+  });
+
+  it("scopes WhatsApp media uploads to the authenticated tenant and requested agent", async () => {
+    await exerciseScopedRoute(
+      createWhatsAppUploadRouter,
+      "/agents/agent-from-another-tenant/channels/account-from-another-tenant/media",
+      "POST",
+      "test-image-bytes",
+      "application/octet-stream",
     );
   });
 });
