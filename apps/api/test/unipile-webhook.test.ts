@@ -231,6 +231,16 @@ describe("Unipile webhook recovery worker", () => {
       assert.deepEqual((queryArgs?.where as Record<string, unknown>)?.provider, {
         in: ["WHATSAPP", "INSTAGRAM", "LINKEDIN", "TELEGRAM", "IMAP_SMTP"],
       });
+      assert.deepEqual((queryArgs?.where as Record<string, unknown>)?.eventType, {
+        notIn: [
+          "message.received",
+          "message.status",
+          "message.reaction_added",
+          "message.reaction_removed",
+          "message.edited",
+          "callback_query.received",
+        ],
+      });
       assert.deepEqual(queryArgs?.select, {
         id: true, provider: true, externalEventId: true, payload: true,
       });
