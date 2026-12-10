@@ -41,6 +41,20 @@ export async function recoverUnprocessedUnipileWebhooks(
       provider: {
         in: [Provider.WHATSAPP, Provider.INSTAGRAM, Provider.LINKEDIN, Provider.TELEGRAM, Provider.IMAP_SMTP],
       },
+      // ProviderEvent is shared by native and Unipile integrations. Native
+      // WhatsApp/Instagram/Telegram receipts have their own recovery workers;
+      // selecting them here would repeatedly consume the Unipile batch without
+      // ever passing their provider-specific payloads to the Unipile handler.
+      eventType: {
+        notIn: [
+          "message.received",
+          "message.status",
+          "message.reaction_added",
+          "message.reaction_removed",
+          "message.edited",
+          "callback_query.received",
+        ],
+      },
     },
     orderBy: { receivedAt: "asc" },
     take: batchSize,
