@@ -43,6 +43,9 @@ import { startSessionCleanupWorker } from "./security/session-cleanup-worker.js"
 const app = express();
 const prisma = new PrismaClient();
 const port = Number(process.env.PORT ?? 4101);
+const credentialEncryptionConfigured = Boolean(
+  process.env.TOKEN_ENCRYPTION_KEY || process.env.TOKEN_ENCRYPTION_KEYS
+);
 const redis = process.env.REDIS_URL
   ? new Redis(process.env.REDIS_URL, { lazyConnect: true, maxRetriesPerRequest: 1, enableOfflineQueue: false })
   : undefined;
@@ -106,20 +109,21 @@ app.get("/api/v1/providers/readiness", (_request, response) => {
     process.env.UNIPILE_WEBHOOK_SECRET &&
     publicCallbackBase.startsWith("https://")
   );
-  const telegram = Boolean(process.env.TOKEN_ENCRYPTION_KEY && process.env.API_BASE_URL?.startsWith("https://"));
-  const linkedin = Boolean(getLinkedInOAuthConfig() && (process.env.OAUTH_STATE_SECRET?.length ?? 0) >= 32 && process.env.LINKEDIN_API_VERSION && process.env.TOKEN_ENCRYPTION_KEY);
-  const instagram = Boolean(process.env.INSTAGRAM_GRAPH_API_VERSION && process.env.META_APP_SECRET && process.env.INSTAGRAM_WEBHOOK_VERIFY_TOKEN && process.env.TOKEN_ENCRYPTION_KEY && process.env.API_BASE_URL?.startsWith("https://"));
+  const telegram = Boolean(credentialEncryptionConfigured && process.env.API_BASE_URL?.startsWith("https://"));
+  const linkedin = Boolean(getLinkedInOAuthConfig() && (process.env.OAUTH_STATE_SECRET?.length ?? 0) >= 32 && process.env.LINKEDIN_API_VERSION && credentialEncryptionConfigured);
+  const instagram = Boolean(process.env.INSTAGRAM_GRAPH_API_VERSION && process.env.META_APP_SECRET && process.env.INSTAGRAM_WEBHOOK_VERIFY_TOKEN && credentialEncryptionConfigured && process.env.API_BASE_URL?.startsWith("https://"));
   const whatsapp = Boolean(
     process.env.WHATSAPP_GRAPH_API_VERSION &&
     process.env.META_APP_SECRET &&
-    process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN
+    process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN &&
+    credentialEncryptionConfigured
   );
   response.json({
     providers: {
       whatsapp, instagram, linkedin, telegram,
-      gmail: email.gmail, outlook: email.outlook,
-      imap_smtp: Boolean(process.env.TOKEN_ENCRYPTION_KEY) || unipile,
-      imap_smtp_native: Boolean(process.env.TOKEN_ENCRYPTION_KEY),
+      gmail: email.gmail && credentialEncryptionConfigured, outlook: email.outlook && credentialEncryptionConfigured,
+      imap_smtp: credentialEncryptionConfigured || unipile,
+      imap_smtp_native: credentialEncryptionConfigured,
       imap_smtp_unipile: unipile,
     },
     note: "Readiness indicates configuration presence only; it does not verify credentials or provider connectivity.",
