@@ -48,6 +48,37 @@ async function postSend(body: unknown) {
   }
 }
 
+async function getAttachmentWithoutMailbox() {
+  const prisma = {
+    channelAccount: { findFirst: async () => null },
+  } as unknown as PrismaClient;
+  const auth: RequestHandler = (request, _response, next) => {
+    Object.assign(request, {
+      auth: {
+        userId: "user-1",
+        tenantId: "tenant-1",
+        sessionId: "session-1",
+        email: "owner@example.test",
+      },
+    });
+    next();
+  };
+  const app = express();
+  app.use(createEmailInboxRouter(prisma, auth));
+  const server = app.listen(0);
+  await once(server, "listening");
+  try {
+    const address = server.address();
+    assert.ok(address && typeof address === "object");
+    return await fetch(
+      "http://127.0.0.1:" + address.port +
+      "/agents/agent-1/email/accounts/account-1/messages/message-1/attachments/attachment-1",
+    );
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+}
+
 const baseMessage = {
   to: [{ address: "recipient@example.test" }],
   subject: "Attachment validation",
@@ -75,6 +106,16 @@ describe("email provider error handling", () => {
     assert.deepEqual(emailProviderErrorResponse("archive"), {
       status: 502, error: "Could not archive email conversations",
     });
+  });
+});
+
+describe("private email attachment response headers", () => {
+  it("marks attachment routes as private, non-cacheable, and nosniff", async () => {
+    const response = await getAttachmentWithoutMailbox();
+    assert.equal(response.status, 404);
+    assert.equal(response.headers.get("cache-control"), "private, no-store");
+    assert.equal(response.headers.get("pragma"), "no-cache");
+    assert.equal(response.headers.get("x-content-type-options"), "nosniff");
   });
 });
 
