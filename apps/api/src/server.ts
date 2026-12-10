@@ -39,13 +39,12 @@ import { createSessionToken, hashPassword, sessionAuth, verifyPasswordOrDummy } 
 import { configuredPositiveInteger, createApiRateLimit, createAuthRateLimit, createRedisApiRateLimit, createRedisAuthRateLimit, createRedisTenantApiRateLimit, createTenantApiRateLimit } from "./security/rate-limit.js";
 import { parseAllowedOrigins } from "./security/http-config.js";
 import { startSessionCleanupWorker } from "./security/session-cleanup-worker.js";
+import { isEncryptionKeyringConfigured } from "./security/token-crypto.js";
 
 const app = express();
 const prisma = new PrismaClient();
 const port = Number(process.env.PORT ?? 4101);
-const credentialEncryptionConfigured = Boolean(
-  process.env.TOKEN_ENCRYPTION_KEY || process.env.TOKEN_ENCRYPTION_KEYS
-);
+const credentialEncryptionConfigured = isEncryptionKeyringConfigured();
 const redis = process.env.REDIS_URL
   ? new Redis(process.env.REDIS_URL, { lazyConnect: true, maxRetriesPerRequest: 1, enableOfflineQueue: false })
   : undefined;
