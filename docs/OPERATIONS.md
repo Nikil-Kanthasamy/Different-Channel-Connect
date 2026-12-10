@@ -2,7 +2,9 @@
 
 ## Credential encryption key handling
 
-Provider credentials are encrypted with AES-256-GCM using the active `TOKEN_ENCRYPTION_KEY`. `TOKEN_ENCRYPTION_KEY_ID` is stored as key metadata; it is not currently a multi-key decryption keyring. Do not replace the active key in place: existing credentials will no longer decrypt. Before rotating the key, take a verified database backup and perform a reviewed re-encryption migration that decrypts every credential with the old key and writes it with the new key, preserving the original records until validation succeeds. Use a secret manager or KMS to protect key delivery, and rehearse the rotation on a restored database copy first.
+Provider credentials use AES-256-GCM. For routine deployments, configure `TOKEN_ENCRYPTION_KEYS` as a JSON object mapping key IDs to canonical padded Base64 32-byte keys, and set `TOKEN_ENCRYPTION_KEY_ID` to the active key ID. The active key encrypts new credentials; the key ID embedded in each encrypted payload selects the decryption key, allowing old credentials to remain readable during rotation. Keep at most 20 keys configured. The legacy single-key `TOKEN_ENCRYPTION_KEY` setting remains supported when `TOKEN_ENCRYPTION_KEYS` is absent.
+
+**Rotation procedure:** generate a new independent 32-byte key and unique key ID; add it to `TOKEN_ENCRYPTION_KEYS` while retaining every key ID still referenced by stored credentials; change `TOKEN_ENCRYPTION_KEY_ID` to the new ID; deploy the new configuration consistently to all API and worker instances; verify reads and writes for every provider; then retain old keys until a separately verified inventory proves no stored credential payload references them. Do not remove an old key based only on age. Protect key material with a secret manager/KMS, never commit it to source control, and rehearse the full process on a restored database copy. Keep a verified database backup and a tested rollback configuration before changing the active key.
 
 ## Health endpoints
 
