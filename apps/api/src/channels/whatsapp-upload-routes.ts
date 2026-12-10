@@ -1,11 +1,11 @@
 import express, { Router, type RequestHandler } from "express";
 import { PrismaClient, Provider } from "@prisma/client";
-import { decodeEncryptionKey, decryptSecret } from "../security/token-crypto.js";
+import { decodeEncryptionKeyring, decryptSecret } from "../security/token-crypto.js";
 import { uploadWhatsAppMedia } from "./whatsapp-cloud.js";
 
 function accessTokenFromCipher(cipher: Uint8Array | null): string {
   if (!cipher) throw new Error("WhatsApp access token is not configured for this account");
-  return decryptSecret(JSON.parse(Buffer.from(cipher).toString("utf8")), decodeEncryptionKey());
+  return decryptSecret(JSON.parse(Buffer.from(cipher).toString("utf8")), decodeEncryptionKeyring());
 }
 
 /** Accepts raw binary uploads; clients send the file bytes with application/octet-stream. */
