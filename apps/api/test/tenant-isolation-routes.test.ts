@@ -4,6 +4,7 @@ import express, { type RequestHandler } from "express";
 import type { PrismaClient } from "@prisma/client";
 import { describe, it } from "node:test";
 import { createEmailInboxRouter } from "../src/email/inbox-routes.js";
+import { createNativeImapRouter } from "../src/email/native-imap-routes.js";
 import { createMessagingRouter } from "../src/channels/messaging-routes.js";
 import { createSenderRuleRouter } from "../src/channels/sender-rule-routes.js";
 import { createEmailOAuthRouter } from "../src/email/oauth-routes.js";
@@ -307,6 +308,18 @@ describe("tenant isolation on provider connection routes", () => {
     await exerciseAgentScopedConnectRoute(
       createEmailOAuthRouter,
       "/agents/agent-from-another-tenant/providers/gmail/connect",
+    );
+  });
+
+  it("prevents native IMAP/SMTP connection attempts for agents outside the authenticated tenant", async () => {
+    await exerciseAgentScopedConnectRoute(
+      createNativeImapRouter,
+      "/agents/agent-from-another-tenant/providers/imap_smtp/connect-native",
+      JSON.stringify({
+        emailAddress: "mailbox@example.test",
+        imap: { host: "imap.example.test", port: 993, secure: true, username: "mailbox", password: "test-password" },
+        smtp: { host: "smtp.example.test", port: 465, secure: true, username: "mailbox", password: "test-password" },
+      }),
     );
   });
 
