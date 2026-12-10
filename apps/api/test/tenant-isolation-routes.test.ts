@@ -12,6 +12,7 @@ import { createUnipileRouter } from "../src/channels/unipile-routes.js";
 import { createLinkedInRouter } from "../src/channels/linkedin-routes.js";
 import { createInstagramRouter } from "../src/channels/instagram-routes.js";
 import { createTelegramRouter } from "../src/channels/telegram-routes.js";
+import { createWhatsAppRouter } from "../src/channels/whatsapp-routes.js";
 
 const authContext = {
   userId: "user-owned",
@@ -350,6 +351,14 @@ describe("tenant isolation on provider connection routes", () => {
       createTelegramRouter,
       "/agents/agent-from-another-tenant/providers/telegram/connect",
       JSON.stringify({ botToken: "12345678901234567890:abcdefghijklmnopqrstuvwxyz" }),
+    );
+  });
+
+  it("prevents WhatsApp Cloud API connection attempts for agents outside the authenticated tenant", async () => {
+    await exerciseAgentScopedConnectRoute(
+      createWhatsAppRouter,
+      "/agents/agent-from-another-tenant/providers/whatsapp/connect",
+      JSON.stringify({ phoneNumberId: "123456789012345", businessAccountId: "987654321098765", accessToken: "whatsapp-test-access-token-123456" }),
     );
   });
 
