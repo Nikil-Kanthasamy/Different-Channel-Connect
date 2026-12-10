@@ -253,6 +253,7 @@ export async function recoverUnprocessedTelegramWebhooks(
   const receipts = await prisma.providerEvent.findMany({
     where: {
       provider: Provider.TELEGRAM, processedAt: null, channelAccountId: { not: null },
+      eventType: { in: ["message.received", "message.edited", "callback_query.received"] },
       receivedAt: { lt: new Date(Date.now() - Math.max(options.minimumAgeMs ?? 30_000, 0)) },
     },
     orderBy: { receivedAt: "asc" },
