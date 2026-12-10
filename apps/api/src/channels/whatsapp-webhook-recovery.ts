@@ -33,6 +33,7 @@ export async function recoverUnprocessedWhatsAppWebhooks(
       provider: Provider.WHATSAPP,
       processedAt: null,
       channelAccountId: { not: null },
+      eventType: { in: ["message.received", "message.status"] },
       receivedAt: { lt: new Date(now.getTime() - minimumAgeMs) },
     },
     orderBy: { receivedAt: "asc" },
