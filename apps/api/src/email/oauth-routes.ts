@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { Router, type Request, type Response, type RequestHandler } from "express";
 import { Prisma, PrismaClient, Provider } from "@prisma/client";
 import { evaluateAccountCapacity } from "../channels/capacity.js";
-import { decryptSecret, decodeActiveEncryptionKey, encryptSecret } from "../security/token-crypto.js";
+import { decryptSecret, decodeActiveEncryptionKey, decodeEncryptionKeyring, encryptSecret } from "../security/token-crypto.js";
 import {
   buildGoogleAuthorizationUrl,
   buildMicrosoftAuthorizationUrl,
