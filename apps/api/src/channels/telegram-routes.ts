@@ -3,11 +3,11 @@ import { randomBytes } from "node:crypto";
 import { Prisma, PrismaClient, Provider } from "@prisma/client";
 import { z } from "zod";
 import { configuredProviderAccountMaximum, evaluateAccountCapacity } from "./capacity.js";
-import { decodeEncryptionKey, encryptSecret } from "../security/token-crypto.js";
+import { decodeActiveEncryptionKey, encryptSecret } from "../security/token-crypto.js";
 import { getTelegramBotProfile, setTelegramWebhook } from "./telegram-bot.js";
 
 function sealTelegramToken(token: string): Uint8Array<ArrayBuffer> {
-  const encrypted = encryptSecret(token, decodeEncryptionKey(), process.env.TOKEN_ENCRYPTION_KEY_ID || "local-v1");
+  const encrypted = encryptSecret(token, decodeActiveEncryptionKey(), process.env.TOKEN_ENCRYPTION_KEY_ID || "local-v1");
   const serialized = Buffer.from(JSON.stringify(encrypted), "utf8");
   const output = new Uint8Array(new ArrayBuffer(serialized.length));
   output.set(serialized);
@@ -17,7 +17,7 @@ function sealTelegramToken(token: string): Uint8Array<ArrayBuffer> {
 const connectSchema = z.object({ botToken: z.string().trim().min(20).max(512) });
 
 function sealTelegramSecret(secret: string): Uint8Array<ArrayBuffer> {
-  const encrypted = encryptSecret(secret, decodeEncryptionKey(), process.env.TOKEN_ENCRYPTION_KEY_ID || "local-v1");
+  const encrypted = encryptSecret(secret, decodeActiveEncryptionKey(), process.env.TOKEN_ENCRYPTION_KEY_ID || "local-v1");
   const serialized = Buffer.from(JSON.stringify(encrypted), "utf8");
   const output = new Uint8Array(new ArrayBuffer(serialized.length));
   output.set(serialized);
