@@ -566,7 +566,7 @@ function AttachmentPreview({ attachment, token, agentId, accountId, messageId, i
     let objectUrl = "";
     // Do not automatically contact arbitrary provider-supplied HTTPS URLs while rendering
     // an inbox message. External attachments are exposed as an explicit user-click link below.
-    const download = attachment.url
+    const download = attachment.url && !/^https:\/\//i.test(attachment.url)
       ? fetch(API + attachment.url, { headers: { Authorization: "Bearer " + token } }).then(async (response) => {
           if (!response.ok) throw new Error("Attachment could not be loaded");
           return response.blob();
