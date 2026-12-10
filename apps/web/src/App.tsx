@@ -564,10 +564,8 @@ function AttachmentPreview({ attachment, token, agentId, accountId, messageId, i
   useEffect(() => {
     let live = true;
     let objectUrl = "";
-    if (attachment.url && /^https:\/\//i.test(attachment.url)) {
-      setSource(attachment.url);
-      return () => undefined;
-    }
+    // Do not automatically contact arbitrary provider-supplied HTTPS URLs while rendering
+    // an inbox message. External attachments are exposed as an explicit user-click link below.
     const download = attachment.url
       ? fetch(API + attachment.url, { headers: { Authorization: "Bearer " + token } }).then(async (response) => {
           if (!response.ok) throw new Error("Attachment could not be loaded");
@@ -606,6 +604,7 @@ function AttachmentPreview({ attachment, token, agentId, accountId, messageId, i
       <span>{attachment.fileName}</span>
       {attachment.byteSize !== undefined && <small>{(attachment.byteSize / (1024 * 1024)).toFixed(2)} MB</small>}
       {source && <a href={source} download={attachment.fileName}>Download file</a>}
+      {attachment.url && /^https:\/\//i.test(attachment.url) && <a href={attachment.url} target="_blank" rel="noopener noreferrer">Open external attachment</a>}
       {failed && <small>Attachment unavailable</small>}
       {!attachment.url && attachment.providerFileId && !isEmail && <small>Stored with provider</small>}
     </div>
