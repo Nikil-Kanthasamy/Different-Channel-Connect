@@ -71,7 +71,7 @@ describe("provider token encryption", () => {
     assert.throws(() => decryptSecret({ ...encrypted, iv: Buffer.alloc(11).toString("base64") }, key), /length/);
     assert.throws(() => decryptSecret({ ...encrypted, authTag: Buffer.alloc(15).toString("base64") }, key), /length/);
     assert.throws(() => decryptSecret({ ...encrypted, ciphertext: "%%%invalid%%%" }, key), /base64/);
-    assert.throws(() => decryptSecret({ ...encrypted, keyId: "" }, key), /format/);
-    assert.throws(() => decryptSecret({ ...encrypted, keyId: "x".repeat(129) }, key), /format/);
+    assert.throws(() => decryptSecret({ ...encrypted, keyId: "" }, key), /key ID/);
+    assert.throws(() => decryptSecret({ ...encrypted, keyId: "x".repeat(129) }, key), /key ID/);
   });
 });
