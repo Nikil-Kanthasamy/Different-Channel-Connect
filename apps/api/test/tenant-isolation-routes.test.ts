@@ -194,6 +194,22 @@ describe("tenant isolation on connected-account routes", () => {
     );
   });
 
+  it("scopes message history reads to the authenticated tenant and requested agent", async () => {
+    await exerciseScopedRoute(
+      createMessagingRouter,
+      "/agents/agent-from-another-tenant/channels/account-from-another-tenant/conversations/conversation-1/messages",
+    );
+  });
+
+  it("scopes outbound message sends to the authenticated tenant and requested agent", async () => {
+    await exerciseScopedRoute(
+      createMessagingRouter,
+      "/agents/agent-from-another-tenant/channels/account-from-another-tenant/conversations/conversation-1/messages",
+      "POST",
+      JSON.stringify({ text: "tenant isolation check", idempotencyKey: "tenant-test-key-123" }),
+    );
+  });
+
   it("scopes sender-rule account lookups to the authenticated tenant and requested agent", async () => {
     await exerciseScopedRoute(
       createSenderRuleRouter,
