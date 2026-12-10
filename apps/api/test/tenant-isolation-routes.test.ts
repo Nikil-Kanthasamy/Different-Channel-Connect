@@ -14,7 +14,6 @@ import { createInstagramRouter } from "../src/channels/instagram-routes.js";
 import { createTelegramRouter } from "../src/channels/telegram-routes.js";
 import { createWhatsAppUploadRouter } from "../src/channels/whatsapp-upload-routes.js";
 import { createWhatsAppRouter } from "../src/channels/whatsapp-routes.js";
-import { createWhatsAppUploadRouter } from "../src/channels/whatsapp-upload-routes.js";
 
 const authContext = {
   userId: "user-owned",
