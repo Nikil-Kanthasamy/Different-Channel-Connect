@@ -3,7 +3,7 @@ import { once } from "node:events";
 import express, { type RequestHandler } from "express";
 import type { PrismaClient } from "@prisma/client";
 import { describe, it } from "node:test";
-import { createEmailInboxRouter } from "../src/email/inbox-routes.js";
+import { createEmailInboxRouter, emailAttachmentErrorResponse } from "../src/email/inbox-routes.js";
 
 async function postSend(body: unknown) {
   const prisma = {
@@ -54,6 +54,34 @@ const baseMessage = {
   textBody: "See attached",
   idempotencyKey: "attachment-test-1",
 };
+
+describe("email attachment download error handling", () => {
+  it("maps provider size-limit errors to 413 without exposing provider details", () => {
+    assert.deepEqual(
+      emailAttachmentErrorResponse(new Error("Gmail attachment exceeds the 10 MiB retrieval limit")),
+      { status: 413, error: "Email attachment exceeds the 10 MiB retrieval limit" },
+    );
+  });
+
+  it("hides provider response bodies and internal errors from clients", () => {
+    assert.deepEqual(
+      emailAttachmentErrorResponse(new Error("Microsoft Graph 403: account token secret")),
+      { status: 502, error: "Could not download email attachment" },
+    );
+    assert.deepEqual(
+      emailAttachmentErrorResponse(new Error("Unipile API 500: internal provider trace")),
+      { status: 502, error: "Could not download email attachment" },
+    );
+    assert.deepEqual(
+      emailAttachmentErrorResponse(new Error("database connection details")),
+      { status: 502, error: "Could not download email attachment" },
+    );
+    assert.deepEqual(
+      emailAttachmentErrorResponse("unknown failure"),
+      { status: 502, error: "Could not download email attachment" },
+    );
+  });
+});
 
 describe("email send attachment validation", () => {
   it("rejects filenames containing header control characters", async () => {
