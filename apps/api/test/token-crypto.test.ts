@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { describe, it } from "node:test";
-import { decryptSecret, decodeEncryptionKey, encryptSecret } from "../src/security/token-crypto.js";
+import { decryptSecret, decodeActiveEncryptionKey, decodeEncryptionKey, decodeEncryptionKeyring, encryptSecret } from "../src/security/token-crypto.js";
 
 describe("provider token encryption", () => {
   it("round-trips a secret using AES-256-GCM", () => {
@@ -10,6 +10,41 @@ describe("provider token encryption", () => {
     assert.notEqual(encrypted.ciphertext, "refresh-token-secret");
     assert.equal(decryptSecret(encrypted, key), "refresh-token-secret");
     assert.equal(encrypted.keyId, "local-key-v1");
+  });
+
+  it("selects the active key for encryption and decrypts with retained key IDs", () => {
+    const oldKey = randomBytes(32);
+    const activeKey = randomBytes(32);
+    const oldPayload = encryptSecret("old credential", oldKey, "key-v1");
+    const env = {
+      TOKEN_ENCRYPTION_KEYS: JSON.stringify({
+        "key-v1": oldKey.toString("base64"),
+        "key-v2": activeKey.toString("base64"),
+      }),
+      TOKEN_ENCRYPTION_KEY_ID: "key-v2",
+    };
+    const keyring = decodeEncryptionKeyring(env);
+    assert.equal(decryptSecret(oldPayload, keyring), "old credential");
+    assert.deepEqual(decodeActiveEncryptionKey(env), activeKey);
+    const newPayload = encryptSecret("new credential", decodeActiveEncryptionKey(env), env.TOKEN_ENCRYPTION_KEY_ID);
+    assert.equal(newPayload.keyId, "key-v2");
+    assert.equal(decryptSecret(newPayload, keyring), "new credential");
+    assert.throws(() => decryptSecret(oldPayload, new Map([["key-v2", activeKey]])), /not available/);
+  });
+
+  it("rejects invalid or ambiguous keyring configuration", () => {
+    const key = randomBytes(32).toString("base64");
+    assert.throws(() => decodeEncryptionKeyring({ TOKEN_ENCRYPTION_KEYS: "[]" }), /JSON object/);
+    assert.throws(() => decodeEncryptionKeyring({ TOKEN_ENCRYPTION_KEYS: "{}", TOKEN_ENCRYPTION_KEY_ID: "v1" }), /between 1 and 20/);
+    assert.throws(() => decodeEncryptionKeyring({
+      TOKEN_ENCRYPTION_KEYS: JSON.stringify({ v1: key }), TOKEN_ENCRYPTION_KEY_ID: "missing",
+    }), /must identify/);
+    assert.throws(() => decodeEncryptionKeyring({
+      TOKEN_ENCRYPTION_KEYS: JSON.stringify({ v1: "invalid" }), TOKEN_ENCRYPTION_KEY_ID: "v1",
+    }), /base64/);
+    assert.throws(() => decodeEncryptionKeyring({
+      TOKEN_ENCRYPTION_KEYS: JSON.stringify({ ["x".repeat(129)]: key }), TOKEN_ENCRYPTION_KEY_ID: "v1",
+    }), /key ID/);
   });
 
   it("rejects a modified authentication tag", () => {
