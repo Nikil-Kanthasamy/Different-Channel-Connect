@@ -87,4 +87,56 @@ describe("Instagram webhook HTTP boundary", () => {
       });
     });
   });
+
+  it("acknowledges a replayed message receipt without mutating the conversation", async () => {
+    const appSecret = "test-meta-secret";
+    process.env.META_APP_SECRET = appSecret;
+    let conversationWrites = 0;
+    let messageWrites = 0;
+    let receiptInsertAttempts = 0;
+    const prisma = {
+      channelAccount: {
+        findFirst: async () => ({ id: "account-1" }),
+      },
+      $transaction: async (callback: (tx: unknown) => Promise<unknown>) => callback({
+        providerEvent: {
+          createMany: async () => { receiptInsertAttempts += 1; return { count: 0 }; },
+        },
+        conversation: {
+          upsert: async () => { conversationWrites += 1; return { id: "conversation-1" }; },
+        },
+        message: {
+          create: async () => { messageWrites += 1; return { id: "message-1" }; },
+        },
+      }),
+    } as unknown as PrismaClient;
+    const payload = {
+      object: "instagram",
+      entry: [{
+        id: "17841400000000001",
+        messaging: [{
+          sender: { id: "1234567890123" },
+          timestamp: 1760000000000,
+          message: { mid: "igmid.replayed-message", text: "hello" },
+        }],
+      }],
+    };
+    const rawBody = JSON.stringify(payload);
+    const signature = "sha256=" + createHmac("sha256", appSecret).update(rawBody).digest("hex");
+    await withServer(prisma, async (baseUrl) => {
+      const response = await fetch(baseUrl + "/api/v1/webhooks/instagram", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-hub-signature-256": signature },
+        body: rawBody,
+      });
+      assert.equal(response.status, 200);
+      assert.deepEqual(await response.json(), {
+        received: true, processed: 0, reactionsProcessed: 0, duplicates: 1,
+      });
+      assert.equal(receiptInsertAttempts, 1);
+      assert.equal(conversationWrites, 0);
+      assert.equal(messageWrites, 0);
+    });
+  });
+
 });
