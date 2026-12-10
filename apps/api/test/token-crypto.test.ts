@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { describe, it } from "node:test";
-import { decryptSecret, decodeActiveEncryptionKey, decodeEncryptionKey, decodeEncryptionKeyring, encryptSecret } from "../src/security/token-crypto.js";
+import { decryptSecret, decodeActiveEncryptionKey, decodeEncryptionKey, decodeEncryptionKeyring, encryptSecret, isEncryptionKeyringConfigured } from "../src/security/token-crypto.js";
 
 describe("provider token encryption", () => {
   it("round-trips a secret using AES-256-GCM", () => {
@@ -41,6 +41,26 @@ describe("provider token encryption", () => {
     const payload = encryptSecret("legacy credential", legacyKey, "legacy-v1");
     assert.equal(decryptSecret(payload, decodeEncryptionKeyring(legacyEnv)), "legacy credential");
     assert.deepEqual(decodeActiveEncryptionKey(legacyEnv), legacyKey);
+  });
+
+  it("reports encryption readiness only for valid legacy or keyring configuration", () => {
+    const key = randomBytes(32).toString("base64");
+    assert.equal(isEncryptionKeyringConfigured({} as NodeJS.ProcessEnv), false);
+    assert.equal(isEncryptionKeyringConfigured({
+      TOKEN_ENCRYPTION_KEY: key,
+    } as NodeJS.ProcessEnv), true);
+    assert.equal(isEncryptionKeyringConfigured({
+      TOKEN_ENCRYPTION_KEYS: JSON.stringify({ v1: key }),
+      TOKEN_ENCRYPTION_KEY_ID: "v1",
+    } as NodeJS.ProcessEnv), true);
+    assert.equal(isEncryptionKeyringConfigured({
+      TOKEN_ENCRYPTION_KEYS: "",
+      TOKEN_ENCRYPTION_KEY_ID: "v1",
+    } as NodeJS.ProcessEnv), false);
+    assert.equal(isEncryptionKeyringConfigured({
+      TOKEN_ENCRYPTION_KEYS: JSON.stringify({ v1: key }),
+      TOKEN_ENCRYPTION_KEY_ID: "missing",
+    } as NodeJS.ProcessEnv), false);
   });
 
   it("rejects invalid or ambiguous keyring configuration", () => {
