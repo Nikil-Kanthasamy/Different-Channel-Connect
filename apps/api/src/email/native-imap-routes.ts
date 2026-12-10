@@ -3,7 +3,7 @@ import { Prisma, PrismaClient } from "@prisma/client";
 import { ImapFlow } from "imapflow";
 import nodemailer from "nodemailer";
 import { configuredProviderAccountMaximum, evaluateAccountCapacity } from "../channels/capacity.js";
-import { decodeEncryptionKey, encryptSecret } from "../security/token-crypto.js";
+import { decodeActiveEncryptionKey, encryptSecret } from "../security/token-crypto.js";
 import type { NativeImapSmtpCredentials } from "./native-imap-smtp-adapter.js";
 import { resolvePublicMailHost } from "./native-imap-security.js";
 
@@ -18,7 +18,7 @@ const serverSchema = (ports: number[]) => ({
 function seal(value: string): Uint8Array<ArrayBuffer> {
   const encrypted = encryptSecret(
     value,
-    decodeEncryptionKey(),
+    decodeActiveEncryptionKey(),
     process.env.TOKEN_ENCRYPTION_KEY_ID || "local-v1",
   );
   const encoded = Buffer.from(JSON.stringify(encrypted), "utf8");
@@ -65,7 +65,7 @@ export function createNativeImapRouter(prisma: PrismaClient, requireAuth: Reques
       return;
     }
     try {
-      decodeEncryptionKey();
+      decodeActiveEncryptionKey();
     } catch {
       response.status(503).json({ error: "Native mailbox encryption is not configured correctly" });
       return;
