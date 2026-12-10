@@ -3,10 +3,10 @@ import { Prisma, PrismaClient, Provider } from "@prisma/client";
 import { z } from "zod";
 import { configuredProviderAccountMaximum, evaluateAccountCapacity } from "./capacity.js";
 import { getInstagramProfile, refreshInstagramLongLivedToken, sendInstagramReaction } from "./instagram-cloud.js";
-import { decodeEncryptionKey, decryptSecret, encryptSecret } from "../security/token-crypto.js";
+import { decodeActiveEncryptionKey, decodeEncryptionKeyring, decryptSecret, encryptSecret } from "../security/token-crypto.js";
 
 function sealAccessToken(token: string): Uint8Array<ArrayBuffer> {
-  const encrypted = encryptSecret(token, decodeEncryptionKey(), process.env.TOKEN_ENCRYPTION_KEY_ID || "local-v1");
+  const encrypted = encryptSecret(token, decodeActiveEncryptionKey(), process.env.TOKEN_ENCRYPTION_KEY_ID || "local-v1");
   const serialized = Buffer.from(JSON.stringify(encrypted), "utf8");
   const output = new Uint8Array(new ArrayBuffer(serialized.length));
   output.set(serialized);
@@ -21,7 +21,7 @@ const connectSchema = z.object({
 function openAccessToken(cipher: Uint8Array | null): string {
   if (!cipher) throw new Error("Instagram access token is not configured for this account");
   const encrypted = JSON.parse(Buffer.from(cipher).toString("utf8"));
-  return decryptSecret(encrypted, decodeEncryptionKey());
+  return decryptSecret(encrypted, decodeEncryptionKeyring());
 }
 
 export function createInstagramRouter(
