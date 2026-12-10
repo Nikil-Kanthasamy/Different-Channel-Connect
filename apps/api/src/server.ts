@@ -125,7 +125,7 @@ app.get("/api/v1/providers/readiness", (_request, response) => {
       imap_smtp_native: credentialEncryptionConfigured,
       imap_smtp_unipile: unipile,
     },
-    note: "Readiness indicates configuration presence only; it does not verify credentials or provider connectivity.",
+    note: "Readiness indicates valid configuration presence only; it does not verify credentials or provider connectivity.",
   });
 });
 
