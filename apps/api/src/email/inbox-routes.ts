@@ -362,6 +362,10 @@ export function createEmailInboxRouter(prisma: PrismaClient, requireAuth: Reques
   });
 
   router.get(base + "/messages/:messageId/attachments/:attachmentId", requireAuth, async (request, response) => {
+    // Attachment contents are private mailbox data and must not be retained by browser or intermediary caches.
+    response.setHeader("Cache-Control", "private, no-store");
+    response.setHeader("Pragma", "no-cache");
+    response.setHeader("X-Content-Type-Options", "nosniff");
     const mailbox = await loadMailbox(request, response);
     if (!mailbox) return;
     const parsed = z.object({
