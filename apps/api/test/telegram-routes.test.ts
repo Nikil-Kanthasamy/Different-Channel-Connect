@@ -128,7 +128,7 @@ describe("Telegram account connection lifecycle", () => {
       assert.equal(harness.response.status, 503);
       assert.ok(harness.events.indexOf("transaction-resolved") < harness.events.indexOf("telegram-setWebhook"));
       assert.ok(harness.events.indexOf("telegram-setWebhook") < harness.events.indexOf("account-disconnect"));
-      assert.deepEqual(await harness.response.json(), { error: "Telegram Bot API 400: Webhook rejected" });
+      assert.deepEqual(await harness.response.json(), { error: "Could not register the Telegram webhook. Check the public HTTPS API URL and try again." });
     } finally {
       await harness.close();
     }
