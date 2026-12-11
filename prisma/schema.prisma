@@ -223,6 +223,7 @@ model OutboundDelivery {
   externalMessageId String?
   status            String
   errorCode         String?
+  statusUpdatedAt   DateTime?
   createdAt         DateTime @default(now())
   updatedAt         DateTime @updatedAt
   account           ChannelAccount @relation(fields: [channelAccountId, tenantId, agentId], references: [id, tenantId, agentId], onDelete: Cascade)
