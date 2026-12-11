@@ -49,7 +49,7 @@ export function createTelegramRouter(
     try {
       profile = await getTelegramBotProfile(parsed.data.botToken, fetcher);
     } catch (error) {
-      response.status(400).json({ error: error instanceof Error ? error.message : "Telegram bot verification failed" });
+      response.status(400).json({ error: "Telegram bot verification failed. Check the bot token and try again." });
       return;
     }
 
@@ -146,7 +146,7 @@ export function createTelegramRouter(
           where: { id: account.id, tenantId: auth.tenantId },
           data: { status: "DISCONNECTED" },
         });
-        response.status(503).json({ error: error instanceof Error ? error.message : "Could not register Telegram webhook" });
+        response.status(503).json({ error: "Could not register the Telegram webhook. Check the public HTTPS API URL and try again." });
         return;
       }
       response.status(201).json({
@@ -154,8 +154,8 @@ export function createTelegramRouter(
         bot: { id: profile.id, username: profile.username, firstName: profile.first_name },
       });
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Telegram account connection failed";
-      if (message.includes("capacity")) { response.status(409).json({ error: message }); return; }
+      const isCapacityError = error instanceof Error && error.message.toLowerCase().includes("capacity");
+      if (isCapacityError) { response.status(409).json({ error: "Telegram account capacity reached." }); return; }
       if (typeof error === "object" && error !== null && "code" in error && error.code === "P2002") {
         response.status(409).json({ error: "This Telegram bot is already connected" }); return;
       }
