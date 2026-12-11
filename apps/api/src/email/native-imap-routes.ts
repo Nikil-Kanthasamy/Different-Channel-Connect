@@ -180,9 +180,11 @@ export function createNativeImapRouter(prisma: PrismaClient, requireAuth: Reques
         status: saved.status, transport: "native",
       });
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Could not connect native IMAP/SMTP mailbox";
-      response.status(message.includes("capacity") ? 409 : 400).json({
-        error: message.includes("capacity") ? message : "Could not verify the IMAP/SMTP connection. Check server, port, TLS and credentials.",
+      const isCapacityError = error instanceof Error && error.message.toLowerCase().includes("capacity");
+      response.status(isCapacityError ? 409 : 400).json({
+        error: isCapacityError
+          ? "Mailbox account capacity reached."
+          : "Could not verify the IMAP/SMTP connection. Check server, port, TLS and credentials.",
       });
     }
   });
