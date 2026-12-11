@@ -148,6 +148,7 @@ describe("email OAuth account capacity", () => {
       assert.ok(address && typeof address !== "string");
       const response = await originalFetch(
         `http://127.0.0.1:${address.port}/oauth/google/callback?state=${encodeURIComponent(state)}&code=authorization-code`,
+        { redirect: "manual" },
       );
       assert.equal(response.status, 303);
       assert.match(response.headers.get("location") ?? "", /Provider\+account\+capacity\+reached/);
