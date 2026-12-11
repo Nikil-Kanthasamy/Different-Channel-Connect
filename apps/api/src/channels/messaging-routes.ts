@@ -64,7 +64,7 @@ export function createMessagingRouter(prisma: PrismaClient, requireAuth: Request
       });
       response.json(result);
     } catch (error) {
-      response.status(502).json({ error: error instanceof Error ? error.message : "Could not load conversations" });
+      response.status(502).json({ error: "Could not load conversations" });
     }
   });
 
@@ -81,7 +81,7 @@ export function createMessagingRouter(prisma: PrismaClient, requireAuth: Request
       });
       response.json(result);
     } catch (error) {
-      response.status(502).json({ error: error instanceof Error ? error.message : "Could not read messages" });
+      response.status(502).json({ error: "Could not read messages" });
     }
   });
 
@@ -283,7 +283,7 @@ export function createMessagingRouter(prisma: PrismaClient, requireAuth: Request
         where,
         data: { status: "FAILED", errorCode: "PROVIDER_SEND_FAILED" },
       }).catch(() => undefined);
-      response.status(502).json({ error: error instanceof Error ? error.message : "Message delivery failed" });
+      response.status(502).json({ error: "Message delivery failed" });
     }
   });
 
