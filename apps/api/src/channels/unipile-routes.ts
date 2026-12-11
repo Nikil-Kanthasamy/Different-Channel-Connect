@@ -118,7 +118,7 @@ export function createUnipileRouter(prisma: PrismaClient, requireAuth: RequestHa
       response.json({ provider, authorizationUrl: result.url, expiresInSeconds: 1800 });
     } catch (error) {
       response.status(503).json({
-        error: error instanceof Error ? error.message : "Could not start Unipile authentication",
+        error: "Could not start Unipile authentication. Check the provider configuration and try again.",
       });
     }
   });
@@ -234,8 +234,8 @@ export function createUnipileRouter(prisma: PrismaClient, requireAuth: RequestHa
       });
       response.json({ received: true, accountId: account.id, status: account.status });
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Unipile callback failed";
-      response.status(message.includes("capacity") ? 409 : 503).json({ error: message });
+      const isCapacityError = error instanceof Error && error.message.toLowerCase().includes("capacity");
+      response.status(isCapacityError ? 409 : 503).json({ error: isCapacityError ? "Unipile account capacity reached." : "Could not complete Unipile account connection." });
     }
   });
 
