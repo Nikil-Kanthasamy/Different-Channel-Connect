@@ -1,7 +1,7 @@
 import { Router, type RequestHandler } from "express";
 import { Prisma, PrismaClient, Provider } from "@prisma/client";
 import { z } from "zod";
-import { configuredProviderAccountMaximum, evaluateAccountCapacity } from "./capacity.js";
+import { configuredProviderAccountMaximum, evaluateAccountCapacity, ProviderAccountCapacityError } from "./capacity.js";
 import { getInstagramProfile, refreshInstagramLongLivedToken, sendInstagramReaction } from "./instagram-cloud.js";
 import { decodeActiveEncryptionKey, decodeEncryptionKeyring, decryptSecret, encryptSecret } from "../security/token-crypto.js";
 
@@ -125,7 +125,7 @@ export function createInstagramRouter(
           const capacity = evaluateAccountCapacity({
             providerId: "instagram", currentCount: count, requestedCount: 1, configuredMaximum: maximum,
           });
-          if (!capacity?.allowed) throw new Error("Instagram provider account capacity reached");
+          if (!capacity?.allowed) throw new ProviderAccountCapacityError();
         }
         const saved = existing
           ? await tx.channelAccount.update({
@@ -178,7 +178,7 @@ export function createInstagramRouter(
         account: { id: account.id, provider: "instagram", displayName: account.displayName, username: profile.username, status: account.status },
       });
     } catch (error) {
-      const isCapacityError = error instanceof Error && error.message.toLowerCase().includes("capacity");
+      const isCapacityError = error instanceof ProviderAccountCapacityError;
       if (isCapacityError) { response.status(409).json({ error: "Instagram account capacity reached." }); return; }
       if (typeof error === "object" && error !== null && "code" in error && error.code === "P2002") {
         response.status(409).json({ error: "This Instagram account is already connected" }); return;
