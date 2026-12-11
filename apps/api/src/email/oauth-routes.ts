@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { Router, type Request, type Response, type RequestHandler } from "express";
 import { Prisma, PrismaClient, Provider } from "@prisma/client";
-import { evaluateAccountCapacity } from "../channels/capacity.js";
+import { configuredProviderAccountMaximum, evaluateAccountCapacity, ProviderAccountCapacityError } from "../channels/capacity.js";
 import { decryptSecret, decodeActiveEncryptionKey, decodeEncryptionKeyring, encryptSecret } from "../security/token-crypto.js";
 import {
   buildGoogleAuthorizationUrl,
@@ -60,7 +60,7 @@ export function createEmailOAuthRouter(prisma: PrismaClient, requireAuth: Reques
     const currentCount = await prisma.channelAccount.count({
       where: { tenantId: auth.tenantId, agentId: agent.id, provider: providerEnum, status: { not: "DISCONNECTED" } },
     });
-    const maximum = Number(process.env.MAX_ACCOUNTS_PER_PROVIDER_PER_AGENT) || 10;
+    const maximum = configuredProviderAccountMaximum();
     const capacity = evaluateAccountCapacity({
       providerId,
       currentCount,
@@ -162,7 +162,8 @@ export function createEmailOAuthRouter(prisma: PrismaClient, requireAuth: Reques
             },
           });
           const maximum = Number(process.env.MAX_ACCOUNTS_PER_PROVIDER_PER_AGENT) || 10;
-          if (activeCount >= maximum) throw new Error("Provider account capacity reached");
+          const capacity = evaluateAccountCapacity({ providerId, currentCount: activeCount, requestedCount: 1, configuredMaximum: maximum });
+          if (!capacity?.allowed) throw new ProviderAccountCapacityError();
         }
         const saved = existing
           ? await tx.channelAccount.update({
@@ -224,8 +225,7 @@ export function createEmailOAuthRouter(prisma: PrismaClient, requireAuth: Reques
       appUrl.searchParams.set("account", account.id);
       response.redirect(303, appUrl.toString());
     } catch (error) {
-      const message = error instanceof Error ? error.message : "OAuth callback failed";
-      if (message.includes("capacity")) {
+      if (error instanceof ProviderAccountCapacityError) {
         const appUrl = new URL("/", process.env.APP_BASE_URL || "http://localhost:5173");
         appUrl.searchParams.set("error", "Provider account capacity reached.");
         response.redirect(303, appUrl.toString());
