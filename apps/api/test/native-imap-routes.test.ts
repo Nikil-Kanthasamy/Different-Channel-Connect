@@ -3,7 +3,7 @@ import { once } from "node:events";
 import express, { type RequestHandler } from "express";
 import type { PrismaClient } from "@prisma/client";
 import { describe, it } from "node:test";
-import { createNativeImapRouter } from "../src/email/native-imap-routes.js";
+import { createNativeImapRouter, nativeImapConnectionErrorResponse } from "../src/email/native-imap-routes.js";
 
 async function postConnect(body: unknown, agentExists = true) {
   const prisma = {
@@ -40,6 +40,28 @@ const validShape = {
   imap: { host: "imap.example.test", port: 993, secure: true, username: "owner", password: "secret" },
   smtp: { host: "smtp.example.test", port: 587, secure: false, username: "owner", password: "secret" },
 };
+
+describe("native IMAP/SMTP client-safe errors", () => {
+  it("does not expose provider diagnostics or credentials", () => {
+    const result = nativeImapConnectionErrorResponse(
+      new Error("AUTHENTICATIONFAILED password=private-secret provider trace"),
+    );
+    assert.equal(result.status, 400);
+    assert.equal(
+      result.error,
+      "Could not verify the IMAP/SMTP connection. Check server, port, TLS and credentials.",
+    );
+    assert.equal(result.error.includes("private-secret"), false);
+    assert.equal(result.error.includes("provider trace"), false);
+  });
+
+  it("preserves the conflict status for capacity errors without echoing internals", () => {
+    const result = nativeImapConnectionErrorResponse(new Error("provider capacity exceeded for tenant"));
+    assert.equal(result.status, 409);
+    assert.equal(result.error, "Mailbox account capacity reached.");
+    assert.equal(result.error.includes("tenant"), false);
+  });
+});
 
 describe("native IMAP/SMTP connection route validation", () => {
   it("rejects unsupported mail ports and TLS combinations before attempting connections", async () => {
