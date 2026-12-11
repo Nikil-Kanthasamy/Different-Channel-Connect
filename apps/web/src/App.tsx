@@ -100,7 +100,7 @@ export default function App() {
     api<{ accounts: Account[] }>("/api/v1/agents/" + agentId + "/accounts", token).then((r) => {
       if (!live) return;
       setAccounts(r.accounts);
-      setAccountId((old) => r.accounts.some((a) => a.id === old) ? old : (r.accounts.find((a) => a.provider === "GMAIL" || a.provider === "OUTLOOK") ?? r.accounts[0])?.id || "");
+      setAccountId((old) => r.accounts.some((a) => a.id === old && a.status !== "DISCONNECTED") ? old : (r.accounts.find((a) => a.status !== "DISCONNECTED" && (a.provider === "GMAIL" || a.provider === "OUTLOOK")) ?? r.accounts.find((a) => a.status !== "DISCONNECTED"))?.id || "");
     }).catch((e: unknown) => live && setError(e instanceof Error ? e.message : "Could not load accounts"));
     return () => { live = false; };
   }, [token, agentId, notice, accountRefreshNonce]);
@@ -402,6 +402,32 @@ export default function App() {
     finally { setBusy(false); }
   }
 
+  async function disconnectAccount(account: Account) {
+    if (!token || !agentId) return;
+    const label = account.emailAddress || account.displayName || account.externalAccountId;
+    if (!window.confirm(`Disconnect ${label}? Stored credentials will be deleted. You may also need to revoke this app's access with the provider.`)) return;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      await api(
+        "/api/v1/agents/" + agentId + "/accounts/" + account.id,
+        token,
+        { method: "DELETE" },
+      );
+      if (accountId === account.id) {
+        setAccountId("");
+        setThreadId("");
+      }
+      setNotice(account.provider + " account disconnected. Stored credentials were deleted; revoke provider-side app access separately if required.");
+      setAccountRefreshNonce((value) => value + 1);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not disconnect account");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   function logout() {
     if (token) void api("/api/v1/auth/logout", token, { method: "POST" }).catch(() => undefined);
     sessionStorage.removeItem("dcc_session"); setToken(""); setAgents([]); setAccounts([]); setThreads([]); setMessages([]);
@@ -434,7 +460,7 @@ export default function App() {
       <section className="workspace-panel">
         <div className="section-heading"><div><p className="eyebrow">AGENT WORKSPACE</p><h3>Connected accounts</h3></div><span>{accounts.length} accounts</span></div>
         <label className="agent-picker">Active agent<select value={agentId} onChange={(e) => { setAgentId(e.target.value); setAccountId(""); setThreadId(""); }}>{agents.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
-        <div className="account-list">{accounts.map((a) => <button key={a.id} className={"account-chip " + (accountId === a.id ? "active" : "")} onClick={() => { setAccountId(a.id); setSelectedFile(null); }}><strong>{a.emailAddress || a.displayName || a.externalAccountId}</strong><span>{a.provider} · {a.status}</span></button>)}{!accounts.length && <p className="muted">No accounts connected yet.</p>}</div>
+        <div className="account-list">{accounts.map((a) => <div key={a.id} className="account-row"><button type="button" className={"account-chip " + (accountId === a.id ? "active" : "")} onClick={() => { setAccountId(a.id); setSelectedFile(null); }}><strong>{a.emailAddress || a.displayName || a.externalAccountId}</strong><span>{a.provider} · {a.status}</span></button>{a.status !== "DISCONNECTED" && <button type="button" className="disconnect-button" disabled={busy} onClick={() => void disconnectAccount(a)}>Disconnect</button>}</div>)}{!accounts.length && <p className="muted">No accounts connected yet.</p>}</div>
         {accountId && !["GMAIL", "OUTLOOK"].includes(accounts.find((a) => a.id === accountId)?.provider ?? "") && <div className="sender-rules">
           <h4>Sender security</h4>
           <label>Policy<select value={senderMode} onChange={(e) => setSenderMode(e.target.value as "OFF" | "BLACKLIST" | "WHITELIST")}><option value="OFF">Off — allow all senders</option><option value="BLACKLIST">Blacklist — block listed senders</option><option value="WHITELIST">Whitelist — allow only listed senders</option></select></label>
