@@ -8,6 +8,18 @@ import type { MessagingAdapterRegistry } from "./messaging-registry.js";
 
 const SOCIAL = ["WHATSAPP", "INSTAGRAM", "LINKEDIN", "TELEGRAM"] as const;
 
+export type MessagingProviderOperation = "conversations" | "messages" | "send";
+
+export function messagingProviderErrorResponse(operation: MessagingProviderOperation): { status: number; error: string } {
+  const messages: Record<MessagingProviderOperation, string> = {
+    conversations: "Could not load conversations",
+    messages: "Could not read messages",
+    send: "Message delivery failed",
+  };
+  // Provider response bodies can contain recipient, account, or request details.
+  return { status: 502, error: messages[operation] };
+}
+
 export function createMessagingRouter(prisma: PrismaClient, requireAuth: RequestHandler, adapters: MessagingAdapterRegistry): Router {
   const router = Router();
   const base = "/agents/:agentId/channels/:accountId";
@@ -64,7 +76,8 @@ export function createMessagingRouter(prisma: PrismaClient, requireAuth: Request
       });
       response.json(result);
     } catch (error) {
-      response.status(502).json({ error: "Could not load conversations" });
+      const safeError = messagingProviderErrorResponse("conversations");
+      response.status(safeError.status).json({ error: safeError.error });
     }
   });
 
@@ -81,7 +94,8 @@ export function createMessagingRouter(prisma: PrismaClient, requireAuth: Request
       });
       response.json(result);
     } catch (error) {
-      response.status(502).json({ error: "Could not read messages" });
+      const safeError = messagingProviderErrorResponse("messages");
+      response.status(safeError.status).json({ error: safeError.error });
     }
   });
 
@@ -283,7 +297,8 @@ export function createMessagingRouter(prisma: PrismaClient, requireAuth: Request
         where,
         data: { status: "FAILED", errorCode: "PROVIDER_SEND_FAILED" },
       }).catch(() => undefined);
-      response.status(502).json({ error: "Message delivery failed" });
+      const safeError = messagingProviderErrorResponse("send");
+      response.status(safeError.status).json({ error: safeError.error });
     }
   });
 
