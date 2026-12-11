@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { Router, type RequestHandler } from "express";
 import { Prisma, PrismaClient, Provider } from "@prisma/client";
 import { z } from "zod";
-import { configuredProviderAccountMaximum, evaluateAccountCapacity } from "./capacity.js";
+import { configuredProviderAccountMaximum, evaluateAccountCapacity, ProviderAccountCapacityError } from "./capacity.js";
 import { buildLinkedInAuthorizationUrl, createLinkedInMemberPost, createLinkedInOrganizationPost, exchangeLinkedInCode, getLinkedInOAuthConfig, getLinkedInProfile, LinkedInApiError, refreshLinkedInToken, uploadLinkedInOrganizationImage } from "./linkedin-cloud.js";
 import { createOAuthState, verifyOAuthState } from "../email/oauth.js";
 import { decodeActiveEncryptionKey, decodeEncryptionKeyring, decryptSecret, encryptSecret } from "../security/token-crypto.js";
@@ -64,7 +64,7 @@ export function createLinkedInRouter(
             providerId: "linkedin", currentCount: count, requestedCount: 1,
             configuredMaximum: configuredProviderAccountMaximum(),
           });
-          if (!capacity?.allowed) throw new Error("LinkedIn provider account capacity reached");
+          if (!capacity?.allowed) throw new ProviderAccountCapacityError();
         }
         const account = existing
           ? await tx.channelAccount.update({
@@ -116,7 +116,7 @@ export function createLinkedInRouter(
       });
       response.status(201).json({ account: { id: saved.id, provider: "linkedin", externalAccountId: profile.id, displayName: saved.displayName } });
     } catch (error) {
-      const isCapacityError = error instanceof Error && error.message.toLowerCase().includes("capacity");
+      const isCapacityError = error instanceof ProviderAccountCapacityError;
       response.status(isCapacityError ? 409 : 503).json({ error: isCapacityError ? "LinkedIn account capacity reached." : "Could not save LinkedIn account connection." });
     }
   });
@@ -285,7 +285,7 @@ export function createLinkedInRouter(
       appUrl.searchParams.set("account", account.id);
       response.redirect(303, appUrl.toString());
     } catch (error) {
-      appUrl.searchParams.set("error", error instanceof Error && error.message.includes("capacity")
+      appUrl.searchParams.set("error", error instanceof ProviderAccountCapacityError
         ? "LinkedIn account capacity reached."
         : "LinkedIn connection failed. Check app permissions and OAuth configuration.");
       response.redirect(303, appUrl.toString());
