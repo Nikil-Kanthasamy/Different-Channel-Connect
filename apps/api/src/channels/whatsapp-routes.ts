@@ -68,12 +68,12 @@ export function createWhatsAppRouter(
       const body = await providerResponse.text();
       const data = body ? JSON.parse(body) as { id?: string; display_phone_number?: string; verified_name?: string; error?: { message?: string } } : {};
       if (!providerResponse.ok || data.id !== phoneNumberId) {
-        response.status(400).json({ error: "Meta could not verify this WhatsApp phone number and access token", providerMessage: data.error?.message });
+        response.status(400).json({ error: "Meta could not verify this WhatsApp phone number and access token." });
         return;
       }
       profile = data;
     } catch (error) {
-      response.status(503).json({ error: error instanceof Error ? error.message : "WhatsApp verification failed" });
+      response.status(503).json({ error: "WhatsApp verification is temporarily unavailable. Please try again." });
       return;
     }
 
@@ -168,9 +168,9 @@ export function createWhatsAppRouter(
         },
       });
     } catch (error) {
-      const message = error instanceof Error ? error.message : "WhatsApp account connection failed";
-      if (message.includes("capacity")) {
-        response.status(409).json({ error: message });
+      const isCapacityError = error instanceof Error && error.message.toLowerCase().includes("capacity");
+      if (isCapacityError) {
+        response.status(409).json({ error: "WhatsApp account capacity reached." });
         return;
       }
       if (typeof error === "object" && error !== null && "code" in error && error.code === "P2002") {
