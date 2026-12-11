@@ -1,6 +1,15 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { configuredProviderAccountMaximum, evaluateAccountCapacity } from "../src/channels/capacity.js";
+import { configuredProviderAccountMaximum, evaluateAccountCapacity, ProviderAccountCapacityError } from "../src/channels/capacity.js";
+
+describe("ProviderAccountCapacityError", () => {
+  it("provides a stable typed signal without relying on message parsing", () => {
+    const error = new ProviderAccountCapacityError();
+    assert.ok(error instanceof Error);
+    assert.ok(error instanceof ProviderAccountCapacityError);
+    assert.equal(error.name, "ProviderAccountCapacityError");
+  });
+});
 
 describe("configuredProviderAccountMaximum", () => {
   it("uses the default only when the environment setting is absent", () => {
