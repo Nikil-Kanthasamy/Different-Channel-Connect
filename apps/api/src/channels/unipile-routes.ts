@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { Router, type RequestHandler } from "express";
 import { PrismaClient, Provider } from "@prisma/client";
-import { configuredProviderAccountMaximum, evaluateAccountCapacity } from "./capacity.js";
+import { configuredProviderAccountMaximum, evaluateAccountCapacity, ProviderAccountCapacityError } from "./capacity.js";
 import { unipileOrigin, unipileRequest } from "./unipile-client.js";
 
 const HOSTED_PROVIDERS = ["whatsapp", "instagram", "linkedin", "telegram", "imap_smtp"] as const;
@@ -195,7 +195,7 @@ export function createUnipileRouter(prisma: PrismaClient, requireAuth: RequestHa
             requestedCount: 1,
             configuredMaximum: maximum,
           });
-          if (!capacity?.allowed) throw new Error("Provider account capacity reached");
+          if (!capacity?.allowed) throw new ProviderAccountCapacityError();
         }
         const status = statusFromUnipile(accountInfo.status ?? callbackStatus);
         const saved = existing
@@ -234,7 +234,7 @@ export function createUnipileRouter(prisma: PrismaClient, requireAuth: RequestHa
       });
       response.json({ received: true, accountId: account.id, status: account.status });
     } catch (error) {
-      const isCapacityError = error instanceof Error && error.message.toLowerCase().includes("capacity");
+      const isCapacityError = error instanceof ProviderAccountCapacityError;
       response.status(isCapacityError ? 409 : 503).json({ error: isCapacityError ? "Unipile account capacity reached." : "Could not complete Unipile account connection." });
     }
   });
