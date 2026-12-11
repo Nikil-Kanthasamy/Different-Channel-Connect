@@ -66,17 +66,33 @@ export function createWhatsAppWebhookRouter(prisma: PrismaClient): Router {
             select: { id: true },
           });
           if (conversation) {
-            await tx.message.updateMany({
+            const existingMessage = await tx.message.findFirst({
               where: { conversationId: conversation.id, externalMessageId: status.externalMessageId },
-              data: {
-                providerStatus: status.status,
-                metadata: { providerStatus: status.status, statusErrorCode: status.errorCode, statusErrorTitle: status.errorTitle, statusUpdatedAt: status.timestamp.toISOString() } as Prisma.InputJsonValue,
-              },
+              select: { metadata: true },
             });
+            const existingMetadata = existingMessage?.metadata && typeof existingMessage.metadata === "object" && !Array.isArray(existingMessage.metadata)
+              ? existingMessage.metadata as Record<string, unknown>
+              : {};
+            const previousStatusTime = typeof existingMetadata.statusUpdatedAt === "string"
+              ? Date.parse(existingMetadata.statusUpdatedAt)
+              : Number.NaN;
+            if (!Number.isFinite(previousStatusTime) || previousStatusTime <= status.timestamp.getTime()) {
+              await tx.message.updateMany({
+                where: { conversationId: conversation.id, externalMessageId: status.externalMessageId },
+                data: {
+                  providerStatus: status.status,
+                  metadata: { ...existingMetadata, providerStatus: status.status, statusErrorCode: status.errorCode, statusErrorTitle: status.errorTitle, statusUpdatedAt: status.timestamp.toISOString() } as Prisma.InputJsonValue,
+                },
+              });
+            }
           }
           await tx.outboundDelivery.updateMany({
-            where: { channelAccountId: account.id, externalMessageId: status.externalMessageId },
-            data: { status: status.status, errorCode: status.errorCode },
+            where: {
+              channelAccountId: account.id,
+              externalMessageId: status.externalMessageId,
+              OR: [{ statusUpdatedAt: null }, { statusUpdatedAt: { lte: status.timestamp } }],
+            },
+            data: { status: status.status, errorCode: status.errorCode, statusUpdatedAt: status.timestamp },
           });
           await tx.providerEvent.update({
             where: { provider_externalEventId: { provider: Provider.WHATSAPP, externalEventId: eventId } },
