@@ -66,7 +66,7 @@ export function createWhatsAppUploadRouter(
           byteSize: result.byteSize,
         });
       } catch (error) {
-        response.status(502).json({ error: error instanceof Error ? error.message : "WhatsApp media upload failed" });
+        response.status(502).json({ error: "WhatsApp media upload failed. Check the media and account permissions, then try again." });
       }
     },
   );
