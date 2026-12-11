@@ -7,6 +7,13 @@ export function configuredProviderAccountMaximum(env: NodeJS.ProcessEnv = proces
   return /^[0-9]+$/.test(configured) ? Number(configured) : Number.NaN;
 }
 
+export class ProviderAccountCapacityError extends Error {
+  constructor() {
+    super("Provider account capacity reached");
+    this.name = "ProviderAccountCapacityError";
+  }
+}
+
 export interface CapacityDecision {
   allowed: boolean;
   providerId: string;
