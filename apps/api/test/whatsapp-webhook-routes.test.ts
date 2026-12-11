@@ -49,6 +49,49 @@ describe("WhatsApp webhook HTTP boundary", () => {
     });
   });
 
+  it("acknowledges a replayed delivery-status receipt without applying the status twice", async () => {
+    process.env.META_APP_SECRET = "test-meta-secret";
+    let transactionCalls = 0;
+    const prisma = {
+      channelAccount: {
+        findFirst: async () => ({ id: "account-1" }),
+      },
+      providerEvent: {
+        create: async () => { throw Object.assign(new Error("unique receipt already exists"), { code: "P2002" }); },
+      },
+      $transaction: async () => { transactionCalls += 1; throw new Error("duplicate status must not be applied"); },
+    } as unknown as PrismaClient;
+    const payload = {
+      object: "whatsapp_business_account",
+      entry: [{
+        changes: [{
+          field: "messages",
+          value: {
+            metadata: { phone_number_id: "phone-number-123" },
+            statuses: [{
+              id: "wamid.delivery-status-1",
+              status: "delivered",
+              timestamp: "1760000000",
+              recipient_id: "15551234567",
+            }],
+          },
+        }],
+      }],
+    };
+    const rawBody = JSON.stringify(payload);
+    const signature = "sha256=" + createHmac("sha256", process.env.META_APP_SECRET).update(rawBody).digest("hex");
+    await withServer(prisma, async (baseUrl) => {
+      const response = await fetch(baseUrl + "/api/v1/webhooks/whatsapp", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-hub-signature-256": signature },
+        body: rawBody,
+      });
+      assert.equal(response.status, 200);
+      assert.deepEqual(await response.json(), { received: true, processed: 0, duplicates: 1 });
+      assert.equal(transactionCalls, 0);
+    });
+  });
+
   it("uses the signed payload phone-number ID to select only a connected WhatsApp account", async () => {
     process.env.META_APP_SECRET = "test-meta-secret";
     let lookup: Record<string, unknown> | undefined;
