@@ -40,7 +40,7 @@ export function createLinkedInRouter(
     let profile;
     try { profile = await getLinkedInProfile(parsed.data.accessToken, fetcher); }
     catch (error) {
-      response.status(400).json({ error: error instanceof Error ? error.message : "LinkedIn token verification failed" });
+      response.status(400).json({ error: "LinkedIn token verification failed. Check the access token and granted permissions." });
       return;
     }
     const provider = Provider.LINKEDIN;
@@ -116,7 +116,8 @@ export function createLinkedInRouter(
       });
       response.status(201).json({ account: { id: saved.id, provider: "linkedin", externalAccountId: profile.id, displayName: saved.displayName } });
     } catch (error) {
-      response.status(409).json({ error: error instanceof Error ? error.message : "Could not connect LinkedIn" });
+      const isCapacityError = error instanceof Error && error.message.toLowerCase().includes("capacity");
+      response.status(isCapacityError ? 409 : 503).json({ error: isCapacityError ? "LinkedIn account capacity reached." : "Could not save LinkedIn account connection." });
     }
   });
 
@@ -150,7 +151,7 @@ export function createLinkedInRouter(
       });
       response.json({ provider: "linkedin", authorizationUrl: buildLinkedInAuthorizationUrl({ state }) });
     } catch (error) {
-      response.status(503).json({ error: error instanceof Error ? error.message : "LinkedIn OAuth is not configured" });
+      response.status(503).json({ error: "LinkedIn OAuth is not configured correctly. Contact the workspace administrator." });
     }
   });
 
@@ -337,7 +338,7 @@ export function createLinkedInRouter(
       }
     } catch (error) {
       if (error instanceof LinkedInApiError && ![400, 401, 403].includes(error.status)) {
-        response.status(error.status === 429 ? 429 : 502).json({ error: error.message });
+        response.status(error.status === 429 ? 429 : 502).json({ error: error.status === 429 ? "LinkedIn is rate limiting requests. Please retry later." : "LinkedIn token refresh failed temporarily. Please retry." });
         return;
       }
       if (!(error instanceof LinkedInApiError) &&
@@ -372,7 +373,7 @@ export function createLinkedInRouter(
         return;
       }
       const status = error instanceof LinkedInApiError && [400, 403, 429].includes(error.status) ? error.status : 502;
-      response.status(status).json({ error: error instanceof Error ? error.message : "LinkedIn post failed" });
+      response.status(status).json({ error: error instanceof LinkedInApiError && error.status === 429 ? "LinkedIn is rate limiting requests. Please retry later." : "LinkedIn post could not be published. Check the account permissions and try again." });
     }
   });
 
@@ -431,7 +432,7 @@ export function createLinkedInRouter(
       if (error instanceof LinkedInApiError && error.status === 401) {
         await prisma.channelAccount.update({ where: { id: account.id }, data: { status: "RECONNECT_REQUIRED" } });
       }
-      response.status(status).json({ error: error instanceof Error ? error.message : "LinkedIn image upload failed" });
+      response.status(status).json({ error: error instanceof LinkedInApiError && error.status === 429 ? "LinkedIn is rate limiting requests. Please retry later." : "LinkedIn image upload failed. Check the image and account permissions." });
     }
   });
 
@@ -479,7 +480,7 @@ export function createLinkedInRouter(
       if (error instanceof LinkedInApiError && error.status === 401) {
         await prisma.channelAccount.update({ where: { id: account.id }, data: { status: "RECONNECT_REQUIRED" } });
       }
-      response.status(status).json({ error: error instanceof Error ? error.message : "LinkedIn organization post failed" });
+      response.status(status).json({ error: error instanceof LinkedInApiError && error.status === 429 ? "LinkedIn is rate limiting requests. Please retry later." : "LinkedIn organization post could not be published. Check Page access and permissions." });
     }
   });
 
