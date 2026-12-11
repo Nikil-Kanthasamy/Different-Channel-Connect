@@ -161,7 +161,7 @@ export function createEmailOAuthRouter(prisma: PrismaClient, requireAuth: Reques
               status: { not: "DISCONNECTED" },
             },
           });
-          const maximum = Number(process.env.MAX_ACCOUNTS_PER_PROVIDER_PER_AGENT) || 10;
+          const maximum = configuredProviderAccountMaximum();
           const capacity = evaluateAccountCapacity({ providerId, currentCount: activeCount, requestedCount: 1, configuredMaximum: maximum });
           if (!capacity?.allowed) throw new ProviderAccountCapacityError();
         }
