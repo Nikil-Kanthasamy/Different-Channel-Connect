@@ -112,6 +112,7 @@ describe("WhatsApp webhook HTTP boundary", () => {
         outboundDelivery: {
           updateMany: async (args: Record<string, unknown>) => { deliveryUpdateArgs = args; return { count: 0 }; },
         },
+        providerEvent: { update: async () => ({}) },
       }),
     } as unknown as PrismaClient;
     const payload = {
