@@ -14,7 +14,7 @@ The capacity policy supports a minimum baseline of four connected accounts per p
 - React workspace with registration/sign-in, agent selection, mailbox connection actions, connected-account list with tenant-scoped disconnect and credential cleanup, email inbox, message reading, send/reply UI, and WhatsApp file selection/upload/send from the conversation composer.
 - PostgreSQL/Prisma schema for tenants, users, sessions, agents, channel accounts, encrypted credentials, OAuth attempts, conversations, messages, attachments, sender rules, provider events, sync cursors, outbound delivery and audit records.
 
-- Account disconnect marks the tenant-owned channel disconnected, removes its local encrypted credentials transactionally, preserves conversation history, and records an audit event. Provider-side OAuth grants must still be revoked with the provider where applicable.
+- Account disconnect marks the tenant-owned channel disconnected, removes its local encrypted credentials transactionally, terminalizes pending webhook receipts, preserves conversation history, and records an audit event. Provider-side OAuth grants must still be revoked with the provider where applicable.
 - Persistent tenant-scoped authentication: scrypt password hashes, random bearer sessions, SHA-256 session-token digests, logout/revocation, and tenant-scoped agent/account endpoints.
 - Gmail and Outlook OAuth start/callback flow with authorization code + PKCE, signed expiring state, one-time persisted attempts, mailbox identity lookup, tenant/agent ownership checks, and AES-256-GCM credential encryption.
 - Encrypted token refresh for Google, Microsoft, and LinkedIn (LinkedIn refresh depends on the app being eligible for refresh-token access).
