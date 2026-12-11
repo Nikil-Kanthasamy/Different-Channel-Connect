@@ -8,6 +8,7 @@ import { PrismaClient, Provider } from "@prisma/client";
 import { z } from "zod";
 import { PROVIDERS } from "./channels/catalog.js";
 import { createHealthRouter } from "./health-routes.js";
+import { createAccountManagementRouter } from "./account-routes.js";
 import { configuredProviderAccountMaximum, evaluateAccountCapacity } from "./channels/capacity.js";
 import { emailOAuthReadiness } from "./email/oauth-config.js";
 import { createEmailOAuthRouter } from "./email/oauth-routes.js";
@@ -225,6 +226,7 @@ const tenantApiRateLimit = redis
   : createTenantApiRateLimit({ maxRequests: tenantRateLimitPerMinute });
 // Every route registered below this point is authenticated; public readiness and auth endpoints are registered above.
 app.use("/api/v1", requireAuth, tenantApiRateLimit);
+app.use("/api/v1", createAccountManagementRouter(prisma, requireAuth));
 app.use("/api/v1", createWhatsAppUploadRouter(prisma, requireAuth));
 app.use("/api/v1", createTelegramMediaRouter(prisma, requireAuth));
 app.use("/api/v1", createWhatsAppMediaRouter(prisma, requireAuth));
