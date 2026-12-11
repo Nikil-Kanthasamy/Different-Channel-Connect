@@ -2,7 +2,7 @@ import { Router, type RequestHandler } from "express";
 import { randomBytes } from "node:crypto";
 import { Prisma, PrismaClient, Provider } from "@prisma/client";
 import { z } from "zod";
-import { configuredProviderAccountMaximum, evaluateAccountCapacity } from "./capacity.js";
+import { configuredProviderAccountMaximum, evaluateAccountCapacity, ProviderAccountCapacityError } from "./capacity.js";
 import { decodeActiveEncryptionKey, encryptSecret } from "../security/token-crypto.js";
 import { getTelegramBotProfile, setTelegramWebhook } from "./telegram-bot.js";
 
@@ -82,7 +82,7 @@ export function createTelegramRouter(
           const capacity = evaluateAccountCapacity({
             providerId: "telegram", currentCount: count, requestedCount: 1, configuredMaximum: maximum,
           });
-          if (!capacity?.allowed) throw new Error("Telegram provider account capacity reached");
+          if (!capacity?.allowed) throw new ProviderAccountCapacityError();
         }
         const saved = existing
           ? await tx.channelAccount.update({
@@ -154,7 +154,7 @@ export function createTelegramRouter(
         bot: { id: profile.id, username: profile.username, firstName: profile.first_name },
       });
     } catch (error) {
-      const isCapacityError = error instanceof Error && error.message.toLowerCase().includes("capacity");
+      const isCapacityError = error instanceof ProviderAccountCapacityError;
       if (isCapacityError) { response.status(409).json({ error: "Telegram account capacity reached." }); return; }
       if (typeof error === "object" && error !== null && "code" in error && error.code === "P2002") {
         response.status(409).json({ error: "This Telegram bot is already connected" }); return;
