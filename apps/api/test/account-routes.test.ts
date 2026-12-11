@@ -47,6 +47,15 @@ describe("account disconnect route", () => {
             return { count: 1 };
           },
         },
+        providerEvent: {
+          updateMany: async (args: { where: Record<string, unknown>; data: Record<string, unknown> }) => {
+            assert.deepEqual(args.where, { channelAccountId: "account-a", processedAt: null });
+            assert.equal(args.data.processingError, "Account disconnected before event processing");
+            assert.ok(args.data.processedAt instanceof Date);
+            events.push("receipts");
+            return { count: 2 };
+          },
+        },
         auditLog: {
           create: async (args: { data: Record<string, unknown> }) => {
             audit = args.data;
@@ -78,7 +87,7 @@ describe("account disconnect route", () => {
         id: "account-a", agentId: "agent-a", tenantId: "tenant-a", status: { not: "DISCONNECTED" },
       });
       assert.deepEqual(credentialWhere, { channelAccountId: "account-a" });
-      assert.deepEqual(events, ["lock", "status", "credentials", "audit"]);
+      assert.deepEqual(events, ["lock", "status", "credentials", "receipts", "audit"]);
       assert.equal(audit?.tenantId, "tenant-a");
       assert.equal(audit?.agentId, "agent-a");
       assert.equal(audit?.action, "channel_account.disconnected");
