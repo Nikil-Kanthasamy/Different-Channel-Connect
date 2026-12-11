@@ -91,7 +91,7 @@ export function createEmailOAuthRouter(prisma: PrismaClient, requireAuth: Reques
       response.json({ provider: providerId, authorizationUrl, expiresInSeconds: 600 });
     } catch (error) {
       response.status(503).json({
-        error: error instanceof Error ? error.message : "OAuth provider is not configured",
+        error: "OAuth provider configuration is incomplete. Contact the workspace administrator.",
       });
     }
   });
