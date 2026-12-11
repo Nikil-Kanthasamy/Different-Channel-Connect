@@ -52,7 +52,7 @@ export function createInstagramRouter(
     try {
       refreshed = await refreshInstagramLongLivedToken(openAccessToken(credential?.accessTokenCipher ?? null), fetcher);
     } catch (error) {
-      response.status(400).json({ error: error instanceof Error ? error.message : "Instagram token refresh failed" });
+      response.status(400).json({ error: "Instagram token refresh failed. Reconnect the account or verify its permissions." });
       return;
     }
     const expiresAt = new Date(Date.now() + refreshed.expiresIn * 1000);
@@ -101,7 +101,7 @@ export function createInstagramRouter(
     try {
       profile = await getInstagramProfile(parsed.data.accessToken, version, fetcher);
     } catch (error) {
-      response.status(400).json({ error: error instanceof Error ? error.message : "Instagram token verification failed" });
+      response.status(400).json({ error: "Instagram token verification failed. Check the access token and permissions." });
       return;
     }
     const provider = Provider.INSTAGRAM;
@@ -178,8 +178,8 @@ export function createInstagramRouter(
         account: { id: account.id, provider: "instagram", displayName: account.displayName, username: profile.username, status: account.status },
       });
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Instagram account connection failed";
-      if (message.includes("capacity")) { response.status(409).json({ error: message }); return; }
+      const isCapacityError = error instanceof Error && error.message.toLowerCase().includes("capacity");
+      if (isCapacityError) { response.status(409).json({ error: "Instagram account capacity reached." }); return; }
       if (typeof error === "object" && error !== null && "code" in error && error.code === "P2002") {
         response.status(409).json({ error: "This Instagram account is already connected" }); return;
       }
@@ -238,7 +238,7 @@ export function createInstagramRouter(
       }, fetcher);
       acceptedAt = result.acceptedAt;
     } catch (error) {
-      response.status(502).json({ error: error instanceof Error ? error.message : "Instagram reaction failed" });
+      response.status(502).json({ error: "Instagram reaction could not be sent. Check the account permissions and try again." });
       return;
     }
     await prisma.auditLog.create({
