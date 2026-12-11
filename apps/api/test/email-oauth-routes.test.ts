@@ -1,15 +1,25 @@
 import assert from "node:assert/strict";
+import { createOAuthState } from "../src/email/oauth.js";
+import { encryptSecret } from "../src/security/token-crypto.js";
 import express, { type RequestHandler } from "express";
 import type { PrismaClient } from "@prisma/client";
 import { createServer, type Server } from "node:http";
 import { afterEach, describe, it } from "node:test";
 import { createEmailOAuthRouter } from "../src/email/oauth-routes.js";
 
-const originalMaximum = process.env.MAX_ACCOUNTS_PER_PROVIDER_PER_AGENT;
+const environmentNames = [
+  "MAX_ACCOUNTS_PER_PROVIDER_PER_AGENT", "OAUTH_STATE_SECRET", "TOKEN_ENCRYPTION_KEY",
+  "TOKEN_ENCRYPTION_KEY_ID", "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET",
+  "GOOGLE_REDIRECT_URI", "APP_BASE_URL",
+] as const;
+const originalEnvironment = Object.fromEntries(environmentNames.map((name) => [name, process.env[name]]));
 
 afterEach(() => {
-  if (originalMaximum === undefined) delete process.env.MAX_ACCOUNTS_PER_PROVIDER_PER_AGENT;
-  else process.env.MAX_ACCOUNTS_PER_PROVIDER_PER_AGENT = originalMaximum;
+  for (const name of environmentNames) {
+    const value = originalEnvironment[name];
+    if (value === undefined) delete process.env[name];
+    else process.env[name] = value;
+  }
 });
 
 describe("email OAuth account capacity", () => {
@@ -85,4 +95,67 @@ describe("email OAuth account capacity", () => {
       await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
     }
   });
+  it("rechecks fail-closed capacity inside the OAuth callback transaction", async () => {
+    const originalFetch = globalThis.fetch;
+    const stateSecret = "test-oauth-state-secret-with-more-than-thirty-two-characters";
+    const encryptionKey = Buffer.alloc(32, 9);
+    process.env.MAX_ACCOUNTS_PER_PROVIDER_PER_AGENT = "0";
+    process.env.OAUTH_STATE_SECRET = stateSecret;
+    process.env.TOKEN_ENCRYPTION_KEY = encryptionKey.toString("base64");
+    process.env.TOKEN_ENCRYPTION_KEY_ID = "test-key";
+    process.env.GOOGLE_CLIENT_ID = "google-client";
+    process.env.GOOGLE_CLIENT_SECRET = "google-secret";
+    process.env.GOOGLE_REDIRECT_URI = "https://example.test/api/v1/oauth/google/callback";
+    process.env.APP_BASE_URL = "http://localhost:5173";
+    const { state } = createOAuthState({ tenantId: "tenant-a", agentId: "agent-a" }, stateSecret);
+    const codeVerifierCipher = Buffer.from(JSON.stringify(encryptSecret("test-pkce-verifier", encryptionKey, "test-key")));
+    let accountCreated = false;
+    globalThis.fetch = async (input) => {
+      const url = String(input);
+      if (url === "https://oauth2.googleapis.com/token") {
+        return new Response(JSON.stringify({ access_token: "test-access-token", expires_in: 3600, scope: "gmail.readonly" }), { status: 200 });
+      }
+      if (url === "https://gmail.googleapis.com/gmail/v1/users/me/profile") {
+        return new Response(JSON.stringify({ emailAddress: "mailbox@example.test" }), { status: 200 });
+      }
+      return new Response("unexpected request", { status: 404 });
+    };
+    const prisma = {
+      oAuthAttempt: {
+        findFirst: async () => ({
+          id: "attempt-a", tenantId: "tenant-a", agentId: "agent-a", provider: "GMAIL",
+          codeVerifierCipher, expiresAt: new Date(Date.now() + 60_000), usedAt: null,
+        }),
+        updateMany: async () => ({ count: 1 }),
+      },
+      channelAccount: { findUnique: async () => null },
+      $transaction: async (callback: (tx: unknown) => Promise<unknown>) => callback({
+        $queryRawUnsafe: async () => [],
+        channelAccount: {
+          count: async () => 0,
+          create: async () => { accountCreated = true; return {}; },
+        },
+        encryptedCredential: { upsert: async () => ({}) },
+        auditLog: { create: async () => ({}) },
+      }),
+    } as unknown as PrismaClient;
+    const app = express();
+    app.use(createEmailOAuthRouter(prisma, ((_request, _response, next) => next()) as RequestHandler));
+    const server: Server = createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const address = server.address();
+      assert.ok(address && typeof address !== "string");
+      const response = await fetch(
+        `http://127.0.0.1:${address.port}/oauth/google/callback?state=${encodeURIComponent(state)}&code=authorization-code`,
+      );
+      assert.equal(response.status, 303);
+      assert.match(response.headers.get("location") ?? "", /Provider\+account\+capacity\+reached/);
+      assert.equal(accountCreated, false);
+    } finally {
+      globalThis.fetch = originalFetch;
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    }
+  });
+
 });
