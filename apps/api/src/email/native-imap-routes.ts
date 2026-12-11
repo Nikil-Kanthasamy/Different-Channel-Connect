@@ -27,6 +27,16 @@ function seal(value: string): Uint8Array<ArrayBuffer> {
   return result;
 }
 
+export function nativeImapConnectionErrorResponse(error: unknown): { status: number; error: string } {
+  const isCapacityError = error instanceof Error && error.message.toLowerCase().includes("capacity");
+  return {
+    status: isCapacityError ? 409 : 400,
+    error: isCapacityError
+      ? "Mailbox account capacity reached."
+      : "Could not verify the IMAP/SMTP connection. Check server, port, TLS and credentials.",
+  };
+}
+
 export function createNativeImapRouter(prisma: PrismaClient, requireAuth: RequestHandler): Router {
   const router = Router();
   router.post("/agents/:agentId/providers/imap_smtp/connect-native", requireAuth, async (request, response) => {
@@ -180,12 +190,8 @@ export function createNativeImapRouter(prisma: PrismaClient, requireAuth: Reques
         status: saved.status, transport: "native",
       });
     } catch (error) {
-      const isCapacityError = error instanceof Error && error.message.toLowerCase().includes("capacity");
-      response.status(isCapacityError ? 409 : 400).json({
-        error: isCapacityError
-          ? "Mailbox account capacity reached."
-          : "Could not verify the IMAP/SMTP connection. Check server, port, TLS and credentials.",
-      });
+      const safeError = nativeImapConnectionErrorResponse(error);
+      response.status(safeError.status).json({ error: safeError.error });
     }
   });
   return router;
