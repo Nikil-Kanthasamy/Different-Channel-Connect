@@ -92,6 +92,63 @@ describe("WhatsApp webhook HTTP boundary", () => {
     });
   });
 
+
+  it("does not let an older delivery-status callback overwrite a newer status", async () => {
+    process.env.META_APP_SECRET = "test-meta-secret";
+    let messageUpdates = 0;
+    let deliveryUpdateArgs: Record<string, unknown> | undefined;
+    const prisma = {
+      channelAccount: { findFirst: async () => ({ id: "account-1" }) },
+      providerEvent: {
+        create: async () => ({ id: "event-1" }),
+        update: async () => ({}),
+      },
+      $transaction: async (callback: (tx: unknown) => Promise<void>) => callback({
+        conversation: { findUnique: async () => ({ id: "conversation-1" }) },
+        message: {
+          findFirst: async () => ({ metadata: { providerStatus: "read", statusUpdatedAt: "2025-10-09T08:35:00.000Z", custom: "preserve" } }),
+          updateMany: async () => { messageUpdates += 1; return { count: 1 }; },
+        },
+        outboundDelivery: {
+          updateMany: async (args: Record<string, unknown>) => { deliveryUpdateArgs = args; return { count: 0 }; },
+        },
+      }),
+    } as unknown as PrismaClient;
+    const payload = {
+      object: "whatsapp_business_account",
+      entry: [{
+        changes: [{
+          field: "messages",
+          value: {
+            metadata: { phone_number_id: "phone-number-123" },
+            statuses: [{
+              id: "wamid.delivery-status-old",
+              status: "delivered",
+              timestamp: "1760000000",
+              recipient_id: "15551234567",
+            }],
+          },
+        }],
+      }],
+    };
+    const rawBody = JSON.stringify(payload);
+    const signature = "sha256=" + createHmac("sha256", process.env.META_APP_SECRET).update(rawBody).digest("hex");
+    await withServer(prisma, async (baseUrl) => {
+      const response = await fetch(baseUrl + "/api/v1/webhooks/whatsapp", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-hub-signature-256": signature },
+        body: rawBody,
+      });
+      assert.equal(response.status, 200);
+      assert.deepEqual(await response.json(), { received: true, processed: 1, duplicates: 0 });
+      assert.equal(messageUpdates, 0);
+      assert.deepEqual((deliveryUpdateArgs?.where as Record<string, unknown>)?.OR, [
+        { statusUpdatedAt: null },
+        { statusUpdatedAt: { lte: new Date(1760000000000) } },
+      ]);
+    });
+  });
+
   it("uses the signed payload phone-number ID to select only a connected WhatsApp account", async () => {
     process.env.META_APP_SECRET = "test-meta-secret";
     let lookup: Record<string, unknown> | undefined;
