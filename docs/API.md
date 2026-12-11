@@ -16,6 +16,7 @@ Passwords are scrypt-hashed. Only SHA-256 digests of random bearer tokens are st
 - `GET /agents` — list agents in the authenticated tenant.
 - `POST /agents` — create an agent. Body: `{ name }`.
 - `GET /agents/:agentId/accounts` — list accounts belonging to that tenant and agent.
+- `DELETE /agents/:agentId/accounts/:accountId` — tenant- and agent-scoped, idempotent disconnect. Marks the account disconnected, deletes locally stored encrypted credentials in the same transaction, and writes an audit record while retaining conversations and message history. Remote provider OAuth grants are not revoked by this endpoint; revoke app access separately in the provider account when required.
 - `GET /providers` — provider catalog, auth method, family, and capabilities.
 - `GET /providers/readiness` — configuration-presence check only; it does not test provider connectivity.
 - `POST /providers/account-capacity/check` — authenticated database-backed capacity preflight. Body: `{ agentId, providerId, requestedCount? }`.
