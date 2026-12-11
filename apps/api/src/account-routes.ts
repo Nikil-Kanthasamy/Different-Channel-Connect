@@ -38,6 +38,10 @@ export function createAccountManagementRouter(
           data: { status: "DISCONNECTED" },
         });
         await tx.encryptedCredential.deleteMany({ where: { channelAccountId: account.id } });
+        await tx.providerEvent.updateMany({
+          where: { channelAccountId: account.id, processedAt: null },
+          data: { processedAt: new Date(), processingError: "Account disconnected before event processing" },
+        });
         if (updated.count === 1) {
           await tx.auditLog.create({
             data: {
