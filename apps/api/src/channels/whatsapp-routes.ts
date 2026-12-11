@@ -1,7 +1,7 @@
 import { Router, type RequestHandler } from "express";
 import { Prisma, PrismaClient, Provider } from "@prisma/client";
 import { z } from "zod";
-import { configuredProviderAccountMaximum, evaluateAccountCapacity } from "./capacity.js";
+import { configuredProviderAccountMaximum, evaluateAccountCapacity, ProviderAccountCapacityError } from "./capacity.js";
 import { decodeActiveEncryptionKey, encryptSecret } from "../security/token-crypto.js";
 
 function sealAccessToken(token: string): Uint8Array<ArrayBuffer> {
@@ -102,7 +102,7 @@ export function createWhatsAppRouter(
             requestedCount: 1,
             configuredMaximum: maximum,
           });
-          if (!capacity?.allowed) throw new Error("WhatsApp provider account capacity reached");
+          if (!capacity?.allowed) throw new ProviderAccountCapacityError();
         }
 
         const saved = existing
@@ -168,7 +168,7 @@ export function createWhatsAppRouter(
         },
       });
     } catch (error) {
-      const isCapacityError = error instanceof Error && error.message.toLowerCase().includes("capacity");
+      const isCapacityError = error instanceof ProviderAccountCapacityError;
       if (isCapacityError) {
         response.status(409).json({ error: "WhatsApp account capacity reached." });
         return;
