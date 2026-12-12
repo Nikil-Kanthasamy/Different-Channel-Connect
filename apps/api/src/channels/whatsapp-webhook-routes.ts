@@ -1,6 +1,11 @@
 import express, { Router } from "express";
 import { Prisma, PrismaClient, Provider } from "@prisma/client";
 import { decryptWebhookCredential } from "./webhook-credentials.js";
+import {
+  canApplyWhatsAppStatusAtSameTimestamp,
+  whatsappDeliveryStatusTimestampWhere,
+  whatsappMessageStatusTimestampWhere,
+} from "./whatsapp-status-order.js";
 import { downloadWhatsAppAttachment, removeWhatsAppAttachment } from "./whatsapp-media.js";
 import {
   normalizeWhatsAppWebhook,
@@ -68,7 +73,7 @@ export function createWhatsAppWebhookRouter(prisma: PrismaClient): Router {
           if (conversation) {
             const existingMessage = await tx.message.findFirst({
               where: { conversationId: conversation.id, externalMessageId: status.externalMessageId },
-              select: { metadata: true, statusUpdatedAt: true },
+              select: { metadata: true, statusUpdatedAt: true, providerStatus: true },
             });
             const existingMetadata = existingMessage?.metadata && typeof existingMessage.metadata === "object" && !Array.isArray(existingMessage.metadata)
               ? existingMessage.metadata as Record<string, unknown>
@@ -77,12 +82,17 @@ export function createWhatsAppWebhookRouter(prisma: PrismaClient): Router {
               ? Date.parse(existingMetadata.statusUpdatedAt)
               : Number.NaN;
             const previousStatusTime = existingMessage?.statusUpdatedAt?.getTime() ?? metadataStatusTime;
-            if (!Number.isFinite(previousStatusTime) || previousStatusTime <= status.timestamp.getTime()) {
+            const previousStatus = existingMessage?.providerStatus ?? existingMetadata.providerStatus;
+            const incomingTime = status.timestamp.getTime();
+            const isNewer = !Number.isFinite(previousStatusTime) || previousStatusTime < incomingTime;
+            const advancesEqualTimestamp = previousStatusTime === incomingTime
+              && canApplyWhatsAppStatusAtSameTimestamp(previousStatus, status.status);
+            if (isNewer || advancesEqualTimestamp) {
               await tx.message.updateMany({
                 where: {
                   conversationId: conversation.id,
                   externalMessageId: status.externalMessageId,
-                  OR: [{ statusUpdatedAt: null }, { statusUpdatedAt: { lte: status.timestamp } }],
+                  ...whatsappMessageStatusTimestampWhere(status.timestamp, status.status),
                 },
                 data: {
                   providerStatus: status.status,
@@ -96,7 +106,7 @@ export function createWhatsAppWebhookRouter(prisma: PrismaClient): Router {
             where: {
               channelAccountId: account.id,
               externalMessageId: status.externalMessageId,
-              OR: [{ statusUpdatedAt: null }, { statusUpdatedAt: { lte: status.timestamp } }],
+              ...whatsappDeliveryStatusTimestampWhere(status.timestamp, status.status),
             },
             data: { status: status.status, errorCode: status.errorCode, statusUpdatedAt: status.timestamp },
           });
