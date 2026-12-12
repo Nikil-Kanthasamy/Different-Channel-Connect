@@ -142,9 +142,24 @@ export function createTelegramRouter(
           secretToken: webhookSecret,
         }, fetcher);
       } catch (error) {
-        await prisma.channelAccount.updateMany({
-          where: { id: account.id, tenantId: auth.tenantId },
-          data: { status: "DISCONNECTED" },
+        await prisma.$transaction(async (tx) => {
+          await tx.channelAccount.updateMany({
+            where: { id: account.id, tenantId: auth.tenantId },
+            data: { status: "DISCONNECTED" },
+          });
+          await tx.encryptedCredential.deleteMany({
+            where: { channelAccountId: account.id },
+          });
+          await tx.auditLog.create({
+            data: {
+              tenantId: auth.tenantId,
+              agentId: agent.id,
+              action: "channel_account.connection_failed",
+              resourceType: "channel_account",
+              resourceId: account.id,
+              metadata: { provider: "telegram", reason: "webhook_registration_failed" } as Prisma.InputJsonValue,
+            },
+          });
         });
         response.status(503).json({ error: "Could not register the Telegram webhook. Check the public HTTPS API URL and try again." });
         return;
