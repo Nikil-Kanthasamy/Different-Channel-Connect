@@ -41,3 +41,7 @@ Source-IP limiters intentionally use the TCP socket peer address and ignore clie
 Provider account connections are capped per tenant, agent, and provider by `MAX_ACCOUNTS_PER_PROVIDER_PER_AGENT` (default: 10 when unset). Set it to a positive safe integer at or above each provider's supported minimum. An explicitly malformed, zero, negative, fractional, or unsafe value fails closed and prevents new connections; it is not replaced with the default.
 
 The authenticated per-tenant API quota is configured with `TENANT_API_RATE_LIMIT_PER_MINUTE` (default: 600 when unset). The value must be a positive decimal safe integer. An explicitly malformed, zero, negative, fractional, or unsafe value prevents API startup rather than silently restoring the default.
+
+## WhatsApp delivery-status ordering
+
+WhatsApp status webhooks are durably recorded as provider events before their status is applied. The event timestamp is persisted on both the matching message and outbound-delivery row. Updates use a database-side conditional write (`statusUpdatedAt IS NULL OR statusUpdatedAt <= incoming event time`) so a delayed callback cannot replace a newer status, including when callbacks race across API instances. Migration `0006_message_status_ordering` adds the message timestamp and backfills valid ISO timestamps previously stored in message metadata. Keep provider-event receipts and the message/delivery timestamp columns when upgrading; do not manually clear these ordering fields while pending callbacks may still be replayed.
