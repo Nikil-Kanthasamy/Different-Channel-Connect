@@ -46,6 +46,17 @@ describe("FixedWindowRateLimiter", () => {
     assert.equal(limiter.consume("two", 1_000).allowed, true);
   });
 
+  it("preserves active quotas and removes future buckets when the clock moves backwards", () => {
+    const limiter = new FixedWindowRateLimiter(60_000, 1, 2);
+    assert.equal(limiter.consume("active", 1_000).allowed, true);
+    assert.equal(limiter.consume("future", 2_000).allowed, true);
+
+    // A clock rollback must not reset an already-active client's quota.
+    assert.equal(limiter.consume("active", 1_500).allowed, false);
+    // A bucket created in the future relative to the corrected clock is discarded.
+    assert.equal(limiter.consume("future", 1_500).allowed, true);
+  });
+
   it("does not evict active buckets when the bounded key store is full", () => {
     const limiter = new FixedWindowRateLimiter(60_000, 1, 2);
     assert.equal(limiter.consume("one", 1_000).allowed, true);
