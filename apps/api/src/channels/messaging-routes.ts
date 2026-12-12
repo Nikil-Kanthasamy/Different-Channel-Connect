@@ -4,6 +4,10 @@ import { z } from "zod";
 import type { ConnectedAccount } from "./adapter.js";
 import type { ProviderId } from "./catalog.js";
 import { getProvider } from "./catalog.js";
+import {
+  whatsappDeliveryStatusTimestampWhere,
+  whatsappMessageStatusTimestampWhere,
+} from "./whatsapp-status-order.js";
 import type { MessagingAdapterRegistry } from "./messaging-registry.js";
 
 const SOCIAL = ["WHATSAPP", "INSTAGRAM", "LINKEDIN", "TELEGRAM"] as const;
@@ -274,7 +278,7 @@ export function createMessagingRouter(prisma: PrismaClient, requireAuth: Request
           await prisma.message.updateMany({
             where: {
               id: savedMessage.id,
-              OR: [{ statusUpdatedAt: null }, { statusUpdatedAt: { lte: latest.timestamp } }],
+              ...whatsappMessageStatusTimestampWhere(latest.timestamp, latest.status),
             },
             data: {
               providerStatus: latest.status,
@@ -293,6 +297,7 @@ export function createMessagingRouter(prisma: PrismaClient, requireAuth: Request
               channelAccountId: context.account.id,
               idempotencyKey: key,
               status: "PROCESSING",
+              ...whatsappDeliveryStatusTimestampWhere(latest.timestamp, latest.status),
             },
             data: { status: latest.status, statusUpdatedAt: latest.timestamp, externalMessageId: sent.externalMessageId },
           });
