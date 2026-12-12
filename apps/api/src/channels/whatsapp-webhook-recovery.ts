@@ -130,14 +130,47 @@ export async function recoverUnprocessedWhatsAppWebhooks(
             select: { id: true },
           });
           if (conversation) {
-            await tx.message.updateMany({
+            const existingMessage = await tx.message.findFirst({
               where: { conversationId: conversation.id, externalMessageId: messageId },
-              data: { providerStatus: status },
+              select: { metadata: true, statusUpdatedAt: true },
             });
+            const existingMetadata = asRecord(existingMessage?.metadata) ?? {};
+            const metadataStatusTime = typeof existingMetadata.statusUpdatedAt === "string"
+              ? Date.parse(existingMetadata.statusUpdatedAt)
+              : Number.NaN;
+            const previousStatusTime = existingMessage?.statusUpdatedAt?.getTime() ?? metadataStatusTime;
+            if (!Number.isFinite(previousStatusTime) || previousStatusTime <= timestamp.getTime()) {
+              await tx.message.updateMany({
+                where: {
+                  conversationId: conversation.id,
+                  externalMessageId: messageId,
+                  OR: [{ statusUpdatedAt: null }, { statusUpdatedAt: { lte: timestamp } }],
+                },
+                data: {
+                  providerStatus: status,
+                  statusUpdatedAt: timestamp,
+                  metadata: {
+                    ...existingMetadata,
+                    providerStatus: status,
+                    statusErrorCode: typeof payload.errorCode === "string" ? payload.errorCode : undefined,
+                    statusErrorTitle: typeof payload.errorTitle === "string" ? payload.errorTitle : undefined,
+                    statusUpdatedAt: timestamp.toISOString(),
+                  } as Prisma.InputJsonValue,
+                },
+              });
+            }
           }
           await tx.outboundDelivery.updateMany({
-            where: { channelAccountId: account.id, externalMessageId: messageId },
-            data: { status, errorCode: typeof payload.errorCode === "string" ? payload.errorCode : null },
+            where: {
+              channelAccountId: account.id,
+              externalMessageId: messageId,
+              OR: [{ statusUpdatedAt: null }, { statusUpdatedAt: { lte: timestamp } }],
+            },
+            data: {
+              status,
+              errorCode: typeof payload.errorCode === "string" ? payload.errorCode : null,
+              statusUpdatedAt: timestamp,
+            },
           });
         } else {
           throw new Error("Unsupported WhatsApp webhook event type");
