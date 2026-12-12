@@ -144,7 +144,7 @@ export function createInstagramRouter(
                 externalAccountId: profile.id,
                 displayName: parsed.data.displayName ?? profile.username ?? profile.id,
                 status: "CONNECTED",
-                capabilities: ["list_accounts", "list_conversations", "read_messages", "send_messages", "webhooks"] as Prisma.InputJsonValue,
+                capabilities: ["list_accounts", "list_conversations", "read_messages", "send_messages", "react_to_messages", "webhooks"] as Prisma.InputJsonValue,
                 metadata: { username: profile.username, authType: "instagram_login" } as Prisma.InputJsonValue,
                 connectedAt: new Date(),
               },
