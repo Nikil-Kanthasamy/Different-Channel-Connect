@@ -1,6 +1,11 @@
 import { Prisma, PrismaClient, Provider } from "@prisma/client";
 import { runWithRedisLease, type RedisLeaseClient } from "../email/distributed-lease.js";
 import { decryptWebhookCredential } from "./webhook-credentials.js";
+import {
+  canApplyWhatsAppStatusAtSameTimestamp,
+  whatsappDeliveryStatusTimestampWhere,
+  whatsappMessageStatusTimestampWhere,
+} from "./whatsapp-status-order.js";
 import { downloadWhatsAppAttachment, removeWhatsAppAttachment, type WhatsAppMediaDescriptor } from "./whatsapp-media.js";
 
 type RecoveryOptions = {
@@ -132,19 +137,24 @@ export async function recoverUnprocessedWhatsAppWebhooks(
           if (conversation) {
             const existingMessage = await tx.message.findFirst({
               where: { conversationId: conversation.id, externalMessageId: messageId },
-              select: { metadata: true, statusUpdatedAt: true },
+              select: { metadata: true, statusUpdatedAt: true, providerStatus: true },
             });
             const existingMetadata = asRecord(existingMessage?.metadata) ?? {};
             const metadataStatusTime = typeof existingMetadata.statusUpdatedAt === "string"
               ? Date.parse(existingMetadata.statusUpdatedAt)
               : Number.NaN;
             const previousStatusTime = existingMessage?.statusUpdatedAt?.getTime() ?? metadataStatusTime;
-            if (!Number.isFinite(previousStatusTime) || previousStatusTime <= timestamp.getTime()) {
+            const previousStatus = existingMessage?.providerStatus ?? existingMetadata.providerStatus;
+            const incomingTime = timestamp.getTime();
+            const isNewer = !Number.isFinite(previousStatusTime) || previousStatusTime < incomingTime;
+            const advancesEqualTimestamp = previousStatusTime === incomingTime
+              && canApplyWhatsAppStatusAtSameTimestamp(previousStatus, status);
+            if (isNewer || advancesEqualTimestamp) {
               await tx.message.updateMany({
                 where: {
                   conversationId: conversation.id,
                   externalMessageId: messageId,
-                  OR: [{ statusUpdatedAt: null }, { statusUpdatedAt: { lte: timestamp } }],
+                  ...whatsappMessageStatusTimestampWhere(timestamp, status),
                 },
                 data: {
                   providerStatus: status,
@@ -164,7 +174,7 @@ export async function recoverUnprocessedWhatsAppWebhooks(
             where: {
               channelAccountId: account.id,
               externalMessageId: messageId,
-              OR: [{ statusUpdatedAt: null }, { statusUpdatedAt: { lte: timestamp } }],
+              ...whatsappDeliveryStatusTimestampWhere(timestamp, status),
             },
             data: {
               status,
