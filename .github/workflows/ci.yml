@@ -33,6 +33,8 @@ jobs:
         with:
           node-version: 22
       - run: npm install
+      - name: Apply non-breaking API dependency security fixes
+        run: npm audit fix || true
       - name: Report API dependency audit findings
         run: |
           npm audit --json > "$RUNNER_TEMP/api-npm-audit.json" || true
