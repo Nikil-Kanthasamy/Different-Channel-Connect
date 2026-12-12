@@ -166,3 +166,66 @@ describe("Instagram message reaction route", () => {
   });
 });
 
+
+
+describe("Instagram reconnect capacity serialization", () => {
+  it("rechecks a disconnected account after acquiring the provider lock", async () => {
+    process.env.TOKEN_ENCRYPTION_KEY = key.toString("base64");
+    process.env.TOKEN_ENCRYPTION_KEY_ID = "test-key";
+    process.env.INSTAGRAM_GRAPH_API_VERSION = "v23.0";
+    const events: string[] = [];
+    const savedAccount = { id: "account-a", displayName: "@support", status: "CONNECTED" };
+    const tx = {
+      $queryRawUnsafe: async (_query: string, lockKey: string) => {
+        events.push("provider-lock");
+        assert.equal(lockKey, "tenant-a:agent-a:instagram");
+        return [];
+      },
+      channelAccount: {
+        findUnique: async () => { events.push("account-status-read"); return { status: "DISCONNECTED" }; },
+        count: async () => { events.push("capacity-count"); return 0; },
+        update: async () => { events.push("account-update"); return savedAccount; },
+      },
+      encryptedCredential: { upsert: async () => { events.push("credential-upsert"); return {}; } },
+      auditLog: { create: async () => { events.push("audit-create"); return {}; } },
+    };
+    const prisma = {
+      agent: { findFirst: async () => ({ id: "agent-a" }) },
+      channelAccount: {
+        findUnique: async () => ({
+          id: "account-a", tenantId: "tenant-a", agentId: "agent-a", status: "CONNECTED",
+        }),
+      },
+      $transaction: async (callback: (transaction: typeof tx) => Promise<unknown>) => callback(tx),
+    } as unknown as PrismaClient;
+    const auth: RequestHandler = (request, _response, next) => {
+      Object.assign(request, { auth: authContext });
+      next();
+    };
+    const app = express();
+    app.use(express.json());
+    app.use(createInstagramRouter(prisma, auth, async (url) => {
+      assert.equal(String(url), "https://graph.instagram.com/v23.0/me?fields=user_id%2Cusername");
+      return new Response(JSON.stringify({ user_id: "17841400000000001", username: "support" }));
+    }));
+    const server: Server = createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const address = server.address();
+      assert.ok(address && typeof address !== "string");
+      const response = await fetch(`http://127.0.0.1:${address.port}/agents/agent-a/providers/instagram/connect`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ accessToken: "instagram-test-access-token-value" }),
+      });
+      assert.equal(response.status, 201);
+      assert.ok(events.indexOf("provider-lock") < events.indexOf("account-status-read"));
+      assert.ok(events.indexOf("account-status-read") < events.indexOf("capacity-count"));
+      assert.ok(events.indexOf("capacity-count") < events.indexOf("account-update"));
+      assert.ok(events.indexOf("account-update") < events.indexOf("credential-upsert"));
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+      delete process.env.INSTAGRAM_GRAPH_API_VERSION;
+    }
+  });
+});
