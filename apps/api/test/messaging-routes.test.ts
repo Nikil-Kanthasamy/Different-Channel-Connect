@@ -113,7 +113,7 @@ describe("WhatsApp early delivery-status reconciliation", () => {
       assert.equal((data.statusUpdatedAt as Date).getTime(), earlyTimestamp.getTime());
       assert.deepEqual(data.metadata, {
         custom: "preserve",
-        providerStatus: "delivered",
+        providerStatus: "read",
         statusUpdatedAt: earlyTimestamp.toISOString(),
       });
       const earlyDeliveryUpdate = deliveryUpdates.find((update) =>
