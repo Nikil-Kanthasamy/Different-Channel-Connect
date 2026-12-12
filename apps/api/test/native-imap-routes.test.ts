@@ -4,6 +4,7 @@ import express, { type RequestHandler } from "express";
 import type { PrismaClient } from "@prisma/client";
 import { describe, it } from "node:test";
 import { createNativeImapRouter, nativeImapConnectionErrorResponse } from "../src/email/native-imap-routes.js";
+import { ProviderAccountCapacityError } from "../src/channels/capacity.js";
 
 async function postConnect(body: unknown, agentExists = true) {
   const prisma = {
@@ -56,10 +57,19 @@ describe("native IMAP/SMTP client-safe errors", () => {
   });
 
   it("preserves the conflict status for capacity errors without echoing internals", () => {
-    const result = nativeImapConnectionErrorResponse(new Error("provider capacity exceeded for tenant"));
+    const result = nativeImapConnectionErrorResponse(new ProviderAccountCapacityError());
     assert.equal(result.status, 409);
     assert.equal(result.error, "Mailbox account capacity reached.");
     assert.equal(result.error.includes("tenant"), false);
+  });
+
+  it("does not classify unrelated provider errors as capacity conflicts based on message text", () => {
+    const result = nativeImapConnectionErrorResponse(new Error("provider capacity probe failed"));
+    assert.equal(result.status, 400);
+    assert.equal(
+      result.error,
+      "Could not verify the IMAP/SMTP connection. Check server, port, TLS and credentials.",
+    );
   });
 });
 
