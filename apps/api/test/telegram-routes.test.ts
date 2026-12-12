@@ -13,6 +13,7 @@ const originalEncryptionKeyId = process.env.TOKEN_ENCRYPTION_KEY_ID;
 interface HarnessOptions {
   existing?: { id: string; tenantId: string; agentId: string; status: string } | null;
   webhookFails?: boolean;
+  credentialSupersededOnWebhookFailure?: boolean;
 }
 
 async function createHarness(options: HarnessOptions = {}) {
@@ -20,6 +21,7 @@ async function createHarness(options: HarnessOptions = {}) {
   process.env.TOKEN_ENCRYPTION_KEY = randomBytes(32).toString("base64");
   process.env.TOKEN_ENCRYPTION_KEY_ID = "test-key";
   const events: string[] = [];
+  let credentialCurrent: { accessTokenCipher: Uint8Array; secretCipher: Uint8Array } | null = null;
   const account = {
     id: options.existing?.id ?? "account-1",
     displayName: "@support_bot",
@@ -27,7 +29,7 @@ async function createHarness(options: HarnessOptions = {}) {
   };
   const existing = options.existing === undefined ? null : options.existing;
   const tx = {
-    $queryRawUnsafe: async () => { events.push("capacity-lock"); return []; },
+    $queryRawUnsafe: async () => { events.push("provider-lock"); return []; },
     channelAccount: {
       count: async () => { events.push("capacity-count"); return 0; },
       create: async () => { events.push("account-create"); return account; },
@@ -35,8 +37,14 @@ async function createHarness(options: HarnessOptions = {}) {
       updateMany: async () => { events.push("account-disconnect"); return { count: 1 }; },
     },
     encryptedCredential: {
-      upsert: async (args: unknown) => { events.push("credential-upsert"); return args; },
-      deleteMany: async () => { events.push("credential-delete"); return { count: 1 }; },
+      upsert: async (args: unknown) => {
+        events.push("credential-upsert");
+        const value = args as { create: { accessTokenCipher: Uint8Array; secretCipher: Uint8Array }; update: { accessTokenCipher: Uint8Array; secretCipher: Uint8Array } };
+        credentialCurrent = { accessTokenCipher: value.create?.accessTokenCipher ?? value.update.accessTokenCipher, secretCipher: value.create?.secretCipher ?? value.update.secretCipher };
+        return args;
+      },
+      findUnique: async () => credentialCurrent,
+      deleteMany: async () => { events.push("credential-delete"); credentialCurrent = null; return { count: 1 }; },
     },
     auditLog: {
       create: async (args: { data?: { action?: string } }) => {
@@ -72,6 +80,12 @@ async function createHarness(options: HarnessOptions = {}) {
     if (url.endsWith("/setWebhook")) {
       events.push("telegram-setWebhook");
       if (options.webhookFails) {
+        if (options.credentialSupersededOnWebhookFailure) {
+          credentialCurrent = {
+            accessTokenCipher: Buffer.from("newer-access-token"),
+            secretCipher: Buffer.from("newer-webhook-secret"),
+          };
+        }
         return new Response(JSON.stringify({ ok: false, description: "Webhook rejected" }), { status: 400 });
       }
       const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
@@ -129,11 +143,26 @@ describe("Telegram account connection lifecycle", () => {
     try {
       assert.equal(harness.response.status, 503);
       assert.ok(harness.events.indexOf("transaction-resolved") < harness.events.indexOf("telegram-setWebhook"));
-      assert.ok(harness.events.indexOf("telegram-setWebhook") < harness.events.indexOf("account-disconnect"));
+      assert.ok(harness.events.indexOf("telegram-setWebhook") < harness.events.lastIndexOf("provider-lock"));
+      assert.ok(harness.events.lastIndexOf("provider-lock") < harness.events.indexOf("account-disconnect"));
       assert.ok(harness.events.indexOf("account-disconnect") < harness.events.indexOf("credential-delete"));
       assert.ok(harness.events.indexOf("credential-delete") < harness.events.indexOf("failure-audit"));
       assert.equal(harness.events.includes("cleanup-transaction-resolved"), true);
       assert.deepEqual(await harness.response.json(), { error: "Could not register the Telegram webhook. Check the public HTTPS API URL and try again." });
+    } finally {
+      await harness.close();
+    }
+  });
+
+
+  it("does not delete credentials from a newer reconnect when an older webhook attempt fails", async () => {
+    const harness = await createHarness({ webhookFails: true, credentialSupersededOnWebhookFailure: true });
+    try {
+      assert.equal(harness.response.status, 503);
+      assert.equal(harness.events.includes("account-disconnect"), false);
+      assert.equal(harness.events.includes("credential-delete"), false);
+      assert.equal(harness.events.includes("failure-audit"), true);
+      assert.ok(harness.events.lastIndexOf("provider-lock") > harness.events.indexOf("telegram-setWebhook"));
     } finally {
       await harness.close();
     }
