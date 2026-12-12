@@ -46,9 +46,11 @@ async function createHarness(options: HarnessOptions = {}) {
       findUnique: async () => existing,
       updateMany: async () => { events.push("account-disconnect"); return { count: 1 }; },
     },
+    auditLog: { create: async () => { events.push("failure-audit"); return {}; } },
+    encryptedCredential: { deleteMany: async () => { events.push("credential-delete"); return { count: 1 }; } },
     $transaction: async (callback: (transaction: typeof tx) => Promise<unknown>) => {
       const result = await callback(tx);
-      events.push("transaction-resolved");
+      events.push("cleanup-transaction-resolved");
       return result;
     },
   } as unknown as PrismaClient;
@@ -128,6 +130,9 @@ describe("Telegram account connection lifecycle", () => {
       assert.equal(harness.response.status, 503);
       assert.ok(harness.events.indexOf("transaction-resolved") < harness.events.indexOf("telegram-setWebhook"));
       assert.ok(harness.events.indexOf("telegram-setWebhook") < harness.events.indexOf("account-disconnect"));
+      assert.ok(harness.events.indexOf("account-disconnect") < harness.events.indexOf("credential-delete"));
+      assert.ok(harness.events.indexOf("credential-delete") < harness.events.indexOf("failure-audit"));
+      assert.equal(harness.events.includes("cleanup-transaction-resolved"), true);
       assert.deepEqual(await harness.response.json(), { error: "Could not register the Telegram webhook. Check the public HTTPS API URL and try again." });
     } finally {
       await harness.close();
