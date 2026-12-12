@@ -306,7 +306,7 @@ describe("WhatsApp webhook recovery query isolation", () => {
       { statusUpdatedAt: null },
       { statusUpdatedAt: { lte: incomingTimestamp } },
     ]);
-    assert.equal((deliveryUpdateArgs?.data as Record<string, unknown>)?.statusUpdatedAt, incomingTimestamp);
+    assert.equal(((deliveryUpdateArgs?.data as Record<string, unknown>)?.statusUpdatedAt as Date).getTime(), incomingTimestamp.getTime());
   });
 
   it("selects only native WhatsApp receipt event types", async () => {
