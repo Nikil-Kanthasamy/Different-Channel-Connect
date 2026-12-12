@@ -14,6 +14,7 @@ interface HarnessOptions {
   existing?: { id: string; tenantId: string; agentId: string; status: string } | null;
   webhookFails?: boolean;
   credentialSupersededOnWebhookFailure?: boolean;
+  transactionStatus?: string | null;
 }
 
 async function createHarness(options: HarnessOptions = {}) {
@@ -32,6 +33,12 @@ async function createHarness(options: HarnessOptions = {}) {
     $queryRawUnsafe: async () => { events.push("provider-lock"); return []; },
     channelAccount: {
       count: async () => { events.push("capacity-count"); return 0; },
+      findUnique: async () => {
+        events.push("account-status-read");
+        return options.transactionStatus === null
+          ? null
+          : { status: options.transactionStatus ?? existing?.status ?? "CONNECTED" };
+      },
       create: async () => { events.push("account-create"); return account; },
       update: async () => { events.push("account-update"); return account; },
       updateMany: async () => { events.push("account-disconnect"); return { count: 1 }; },
@@ -133,6 +140,25 @@ describe("Telegram account connection lifecycle", () => {
       const body = await harness.response.json() as { account: { status: string }; bot: { username: string } };
       assert.equal(body.account.status, "CONNECTED");
       assert.equal(body.bot.username, "support_bot");
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it("rechecks status after acquiring the provider lock before enforcing capacity", async () => {
+    const harness = await createHarness({
+      existing: { id: "account-1", tenantId: "tenant-1", agentId: "agent-1", status: "CONNECTED" },
+      transactionStatus: "DISCONNECTED",
+    });
+    try {
+      assert.equal(harness.response.status, 201);
+      const lock = harness.events.indexOf("provider-lock");
+      const statusRead = harness.events.indexOf("account-status-read");
+      const capacityCount = harness.events.indexOf("capacity-count");
+      assert.ok(lock >= 0);
+      assert.ok(statusRead > lock);
+      assert.ok(capacityCount > statusRead);
+      assert.ok(harness.events.indexOf("account-update") > capacityCount);
     } finally {
       await harness.close();
     }
