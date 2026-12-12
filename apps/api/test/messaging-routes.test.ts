@@ -13,6 +13,7 @@ describe("WhatsApp early delivery-status reconciliation", () => {
   it("persists the early receipt timestamp when the send route creates the local message", async () => {
     const earlyTimestamp = new Date("2026-10-09T09:00:00.000Z");
     let messageUpdate: Record<string, unknown> | undefined;
+    const messageUpdates: Array<Record<string, unknown>> = [];
     const deliveryUpdates: Array<Record<string, unknown>> = [];
     const prisma = {
       channelAccount: {
@@ -47,16 +48,21 @@ describe("WhatsApp early delivery-status reconciliation", () => {
         }),
         updateMany: async (args: Record<string, unknown>) => {
           messageUpdate = args;
+          messageUpdates.push(args);
           return { count: 1 };
         },
       },
       providerEvent: {
-        findMany: async () => [{
-          payload: {
-            status: "delivered",
-            timestamp: earlyTimestamp.toISOString(),
+        findMany: async () => [
+          {
+            payload: { status: "read", timestamp: earlyTimestamp.toISOString() },
+            receivedAt: new Date("2026-10-09T09:00:02.000Z"),
           },
-        }],
+          {
+            payload: { status: "sent", timestamp: earlyTimestamp.toISOString() },
+            receivedAt: new Date("2026-10-09T09:00:01.000Z"),
+          },
+        ],
       },
     } as unknown as PrismaClient;
     const adapter = {
@@ -97,11 +103,13 @@ describe("WhatsApp early delivery-status reconciliation", () => {
         { statusUpdatedAt: { lt: earlyTimestamp } },
         {
           statusUpdatedAt: earlyTimestamp,
-          providerStatus: { in: ["sent", "SENT", "delivered", "DELIVERED"] },
+          providerStatus: { in: ["sent", "SENT", "delivered", "DELIVERED", "read", "READ"] },
         },
       ]);
       const data = messageUpdate?.data as Record<string, unknown>;
-      assert.equal(data.providerStatus, "delivered");
+      assert.equal(messageUpdates.length, 2);
+      assert.deepEqual(messageUpdates.map((update) => (update.data as Record<string, unknown>).providerStatus), ["sent", "read"]);
+      assert.equal(data.providerStatus, "read");
       assert.equal((data.statusUpdatedAt as Date).getTime(), earlyTimestamp.getTime());
       assert.deepEqual(data.metadata, {
         custom: "preserve",
@@ -109,7 +117,7 @@ describe("WhatsApp early delivery-status reconciliation", () => {
         statusUpdatedAt: earlyTimestamp.toISOString(),
       });
       const earlyDeliveryUpdate = deliveryUpdates.find((update) =>
-        (update.data as Record<string, unknown>)?.status === "delivered"
+        (update.data as Record<string, unknown>)?.status === "read"
       );
       assert.ok(earlyDeliveryUpdate);
       assert.equal(
