@@ -37,7 +37,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: api-package-lock
-          path: package-lock.json
+          path: apps/api/package-lock.json
           if-no-files-found: error
           retention-days: 7
       - run: npm run typecheck
@@ -122,7 +122,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: web-package-lock
-          path: package-lock.json
+          path: apps/web/package-lock.json
           if-no-files-found: error
           retention-days: 7
       - run: npm run build
