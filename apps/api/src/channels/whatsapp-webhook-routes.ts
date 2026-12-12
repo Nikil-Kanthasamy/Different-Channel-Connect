@@ -68,19 +68,25 @@ export function createWhatsAppWebhookRouter(prisma: PrismaClient): Router {
           if (conversation) {
             const existingMessage = await tx.message.findFirst({
               where: { conversationId: conversation.id, externalMessageId: status.externalMessageId },
-              select: { metadata: true },
+              select: { metadata: true, statusUpdatedAt: true },
             });
             const existingMetadata = existingMessage?.metadata && typeof existingMessage.metadata === "object" && !Array.isArray(existingMessage.metadata)
               ? existingMessage.metadata as Record<string, unknown>
               : {};
-            const previousStatusTime = typeof existingMetadata.statusUpdatedAt === "string"
+            const metadataStatusTime = typeof existingMetadata.statusUpdatedAt === "string"
               ? Date.parse(existingMetadata.statusUpdatedAt)
               : Number.NaN;
+            const previousStatusTime = existingMessage?.statusUpdatedAt?.getTime() ?? metadataStatusTime;
             if (!Number.isFinite(previousStatusTime) || previousStatusTime <= status.timestamp.getTime()) {
               await tx.message.updateMany({
-                where: { conversationId: conversation.id, externalMessageId: status.externalMessageId },
+                where: {
+                  conversationId: conversation.id,
+                  externalMessageId: status.externalMessageId,
+                  OR: [{ statusUpdatedAt: null }, { statusUpdatedAt: { lte: status.timestamp } }],
+                },
                 data: {
                   providerStatus: status.status,
+                  statusUpdatedAt: status.timestamp,
                   metadata: { ...existingMetadata, providerStatus: status.status, statusErrorCode: status.errorCode, statusErrorTitle: status.errorTitle, statusUpdatedAt: status.timestamp.toISOString() } as Prisma.InputJsonValue,
                 },
               });
