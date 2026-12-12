@@ -6,6 +6,10 @@ Provider credentials use AES-256-GCM. For routine deployments, configure `TOKEN_
 
 **Rotation procedure:** generate a new independent 32-byte key and unique key ID. In phase one, add it to `TOKEN_ENCRYPTION_KEYS` on every API and worker instance while keeping the old `TOKEN_ENCRYPTION_KEY_ID` active; deploy and verify that all instances can decrypt with both old and new keys. In phase two, switch `TOKEN_ENCRYPTION_KEY_ID` to the new ID across the fleet. This two-phase rollout ensures instances still writing with the old key can decrypt credentials written by instances already using the new key. Verify reads and writes for every provider, then retain old keys until a separately verified inventory proves no stored credential payload references them. Do not remove an old key based only on age. Protect key material with a secret manager/KMS, never commit it to source control, and rehearse the full process on a restored database copy. Keep a verified database backup and a tested rollback configuration before changing the active key.
 
+## Dependency security
+
+The API pins Zod 4.6.7 or later to remain beyond the patched boundary for the high-severity array-validation resource-consumption advisory. Its npm overrides also force `deepmerge-ts` 8.0.2+ and `effect` 3.22.1+ beneath Prisma 6.19.3, whose published configuration package still pins vulnerable transitive releases. These overrides are compatibility workarounds: retain them until the Prisma 6 line publishes patched transitive dependencies, then remove them only after regenerating dependencies and rerunning the full API/migration suite. CI reports the API audit tree and fails on high or critical advisories in both API and web packages.
+
 ## Health endpoints
 
 - `GET /health/live` is a liveness check and does not access PostgreSQL.
