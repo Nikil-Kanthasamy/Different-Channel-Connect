@@ -177,9 +177,10 @@ export function createUnipileRouter(prisma: PrismaClient, requireAuth: RequestHa
       }
 
       const account = await prisma.$transaction(async (tx) => {
-        if (!existing || existing.status === "DISCONNECTED") {
-          const lockKey = attempt.tenantId + ":" + attempt.agentId + ":" + attempt.provider;
-          await tx.$queryRawUnsafe("SELECT pg_advisory_xact_lock(hashtext($1))", lockKey);
+        const lockKey = attempt.tenantId + ":" + attempt.agentId + ":" + attempt.provider.toLowerCase();
+        await tx.$queryRawUnsafe("SELECT pg_advisory_xact_lock(hashtext($1))", lockKey);
+        const currentAccount = existing ? await tx.channelAccount.findUnique({ where: { id: existing.id }, select: { status: true } }) : null;
+        if (!currentAccount || currentAccount.status === "DISCONNECTED") {
           const activeCount = await tx.channelAccount.count({
             where: {
               tenantId: attempt.tenantId,
