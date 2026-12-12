@@ -32,25 +32,25 @@ async function createHarness(options: HarnessOptions = {}) {
       count: async () => { events.push("capacity-count"); return 0; },
       create: async () => { events.push("account-create"); return account; },
       update: async () => { events.push("account-update"); return account; },
+      updateMany: async () => { events.push("account-disconnect"); return { count: 1 }; },
     },
     encryptedCredential: {
       upsert: async (args: unknown) => { events.push("credential-upsert"); return args; },
+      deleteMany: async () => { events.push("credential-delete"); return { count: 1 }; },
     },
     auditLog: {
-      create: async () => { events.push("audit-create"); return {}; },
+      create: async (args: { data?: { action?: string } }) => {
+        events.push(args.data?.action === "channel_account.connection_failed" ? "failure-audit" : "audit-create");
+        return {};
+      },
     },
   };
   const prisma = {
     agent: { findFirst: async () => ({ id: "agent-1" }) },
-    channelAccount: {
-      findUnique: async () => existing,
-      updateMany: async () => { events.push("account-disconnect"); return { count: 1 }; },
-    },
-    auditLog: { create: async () => { events.push("failure-audit"); return {}; } },
-    encryptedCredential: { deleteMany: async () => { events.push("credential-delete"); return { count: 1 }; } },
+    channelAccount: { findUnique: async () => existing },
     $transaction: async (callback: (transaction: typeof tx) => Promise<unknown>) => {
       const result = await callback(tx);
-      events.push("cleanup-transaction-resolved");
+      events.push(events.includes("telegram-setWebhook") ? "cleanup-transaction-resolved" : "transaction-resolved");
       return result;
     },
   } as unknown as PrismaClient;
