@@ -27,6 +27,8 @@ describe("WhatsApp connection verification", () => {
     let verificationInit: RequestInit | undefined;
     let accountUpdate: Record<string, unknown> | undefined;
     let credentialUpsert: Record<string, unknown> | undefined;
+    const transactionOrder: string[] = [];
+    let acquiredLockKey: string | undefined;
     const prisma = {
       agent: { findFirst: async () => ({ id: "agent-a" }) },
       channelAccount: {
@@ -35,10 +37,14 @@ describe("WhatsApp connection verification", () => {
         }),
       },
       $transaction: async (callback: (tx: unknown) => Promise<unknown>) => callback({
-        $queryRawUnsafe: async () => [],
+        $queryRawUnsafe: async (_query: string, lockKey: string) => {
+          transactionOrder.push("lock");
+          acquiredLockKey = lockKey;
+          return [];
+        },
         channelAccount: {
           findUnique: async () => ({ status: "DISCONNECTED" }),
-          count: async () => 0,
+          count: async () => { transactionOrder.push("capacity-count"); return 0; },
           update: async (args: { data: Record<string, unknown> }) => {
             accountUpdate = args.data;
             return { id: "account-a", displayName: "Verified Business", status: "CONNECTED" };
@@ -81,6 +87,8 @@ describe("WhatsApp connection verification", () => {
         }),
       });
       assert.equal(response.status, 201);
+      assert.equal(acquiredLockKey, "tenant-a:agent-a:whatsapp");
+      assert.deepEqual(transactionOrder, ["lock", "capacity-count"]);
       assert.equal(verificationInit?.redirect, "error");
       assert.ok(verificationInit?.signal instanceof AbortSignal);
       assert.equal(verificationInit?.signal?.aborted, false);
