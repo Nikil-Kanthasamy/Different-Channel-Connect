@@ -76,7 +76,10 @@ export function createTelegramRouter(
     try {
       const account = await prisma.$transaction(async (tx) => {
         await tx.$queryRawUnsafe("SELECT pg_advisory_xact_lock(hashtext($1))", lockKey);
-        if (!existing || existing.status === "DISCONNECTED") {
+        const currentAccount = existing
+          ? await tx.channelAccount.findUnique({ where: { id: existing.id }, select: { status: true } })
+          : null;
+        if (!currentAccount || currentAccount.status === "DISCONNECTED") {
           const count = await tx.channelAccount.count({
             where: { tenantId: auth.tenantId, agentId: agent.id, provider, status: { not: "DISCONNECTED" } },
           });
