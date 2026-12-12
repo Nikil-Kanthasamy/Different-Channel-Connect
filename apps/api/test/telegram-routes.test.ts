@@ -146,4 +146,22 @@ describe("Telegram account connection lifecycle", () => {
       await harness.close();
     }
   });
+
+  it("does not allow the same tenant to attach a bot owned by a different agent", async () => {
+    const harness = await createHarness({
+      existing: { id: "other-agent-account", tenantId: "tenant-1", agentId: "agent-else", status: "CONNECTED" },
+    });
+    try {
+      assert.equal(harness.response.status, 409);
+      assert.equal(harness.events.includes("telegram-setWebhook"), false);
+      assert.equal(harness.events.includes("account-update"), false);
+      assert.equal(harness.events.includes("credential-upsert"), false);
+      assert.deepEqual(await harness.response.json(), {
+        error: "This Telegram bot is already connected to another agent",
+      });
+    } finally {
+      await harness.close();
+    }
+  });
+
 });
