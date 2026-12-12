@@ -64,7 +64,11 @@ export function createWhatsAppRouter(
       const version = graphVersion();
       const url = new URL(`https://graph.facebook.com/${version}/${encodeURIComponent(phoneNumberId)}`);
       url.searchParams.set("fields", "id,display_phone_number,verified_name");
-      const providerResponse = await fetcher(url, { headers: { Authorization: "Bearer " + accessToken } });
+      const providerResponse = await fetcher(url, {
+        headers: { Authorization: "Bearer " + accessToken },
+        redirect: "error",
+        signal: AbortSignal.timeout(15_000),
+      });
       const body = await providerResponse.text();
       const data = body ? JSON.parse(body) as { id?: string; display_phone_number?: string; verified_name?: string; error?: { message?: string } } : {};
       if (!providerResponse.ok || data.id !== phoneNumberId) {
@@ -112,6 +116,7 @@ export function createWhatsAppRouter(
                 status: "CONNECTED",
                 displayName: displayName ?? profile.verified_name ?? profile.display_phone_number ?? phoneNumberId,
                 emailAddress: profile.display_phone_number,
+                capabilities: ["send_messages", "webhooks"] as Prisma.InputJsonValue,
                 metadata: { businessAccountId, displayPhoneNumber: profile.display_phone_number } as Prisma.InputJsonValue,
                 connectedAt: new Date(),
               },
