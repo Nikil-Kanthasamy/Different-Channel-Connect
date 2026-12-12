@@ -33,6 +33,22 @@ jobs:
         with:
           node-version: 22
       - run: npm install
+      - name: Report API dependency audit findings
+        run: |
+          npm audit --json > "$RUNNER_TEMP/api-npm-audit.json" || true
+          node - "$RUNNER_TEMP/api-npm-audit.json" <<'NODE'
+          const fs = require("node:fs");
+          const report = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+          const findings = Object.entries(report.vulnerabilities ?? {}).map(([name, item]) => ({
+            name,
+            severity: item.severity,
+            isDirect: item.isDirect,
+            range: item.range,
+            fixAvailable: item.fixAvailable,
+            via: item.via.map((entry) => typeof entry === "string" ? entry : entry.title),
+          }));
+          console.log(JSON.stringify({ metadata: report.metadata?.vulnerabilities, findings }, null, 2));
+          NODE
       - name: Export resolved API dependency lockfile
         uses: actions/upload-artifact@v4
         with:
