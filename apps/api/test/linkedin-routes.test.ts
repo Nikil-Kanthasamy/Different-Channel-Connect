@@ -1,0 +1,116 @@
+import assert from "node:assert/strict";
+import express, { type RequestHandler } from "express";
+import type { PrismaClient } from "@prisma/client";
+import { createServer, type Server } from "node:http";
+import { afterEach, describe, it } from "node:test";
+import { createLinkedInRouter } from "../src/channels/linkedin-routes.js";
+
+const originalAppBaseUrl = process.env.APP_BASE_URL;
+const originalEncryptionKey = process.env.TOKEN_ENCRYPTION_KEY;
+const originalKeyId = process.env.TOKEN_ENCRYPTION_KEY_ID;
+const authContext = { userId: "user-a", tenantId: "tenant-a", sessionId: "session-a", email: "a@example.test" };
+
+async function requestCallback(query: string) {
+  const app = express();
+  const prisma = {} as PrismaClient;
+  app.use(createLinkedInRouter(prisma, (_request, _response, next) => next()));
+  const server: Server = createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("Test server did not bind to a TCP port");
+  try {
+    return await fetch(`http://127.0.0.1:${address.port}/oauth/linkedin/callback${query}`, {
+      redirect: "manual",
+    });
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+}
+
+afterEach(() => {
+  if (originalAppBaseUrl === undefined) delete process.env.APP_BASE_URL;
+  else process.env.APP_BASE_URL = originalAppBaseUrl;
+  if (originalEncryptionKey === undefined) delete process.env.TOKEN_ENCRYPTION_KEY;
+  else process.env.TOKEN_ENCRYPTION_KEY = originalEncryptionKey;
+  if (originalKeyId === undefined) delete process.env.TOKEN_ENCRYPTION_KEY_ID;
+  else process.env.TOKEN_ENCRYPTION_KEY_ID = originalKeyId;
+});
+
+describe("LinkedIn OAuth callback browser redirects", () => {
+  it("redirects callbacks missing authorization code or state back to the app", async () => {
+    process.env.APP_BASE_URL = "https://workspace.example.test";
+    const response = await requestCallback("?state=signed-state");
+    assert.equal(response.status, 303);
+    const destination = new URL(response.headers.get("location")!);
+    assert.equal(destination.origin, "https://workspace.example.test");
+    assert.match(destination.searchParams.get("error") ?? "", /incomplete/i);
+  });
+
+  it("redirects provider-denied authorization responses back to the app", async () => {
+    process.env.APP_BASE_URL = "https://workspace.example.test";
+    const response = await requestCallback("?error=access_denied&error_description=User%20cancelled");
+    assert.equal(response.status, 303);
+    const destination = new URL(response.headers.get("location")!);
+    assert.equal(destination.origin, "https://workspace.example.test");
+    assert.match(destination.searchParams.get("error") ?? "", /cancelled or denied/i);
+  });
+
+  it("redirects callbacks with an empty query back to the app", async () => {
+    process.env.APP_BASE_URL = "https://workspace.example.test";
+    const response = await requestCallback("");
+    assert.equal(response.status, 303);
+    const destination = new URL(response.headers.get("location")!);
+    assert.match(destination.searchParams.get("error") ?? "", /incomplete/i);
+  });
+
+  it("rejects tampered OAuth state without exposing a raw API error", async () => {
+    process.env.APP_BASE_URL = "https://workspace.example.test";
+    const response = await requestCallback("?state=forged-state&code=authorization-code");
+    assert.equal(response.status, 303);
+    const destination = new URL(response.headers.get("location")!);
+    assert.equal(destination.origin, "https://workspace.example.test");
+    assert.match(destination.searchParams.get("error") ?? "", /connection failed/i);
+  });
+});
+
+describe("LinkedIn provider connection capacity locking", () => {
+  it("acquires the provider lock before checking capacity for a new account", async () => {
+    process.env.TOKEN_ENCRYPTION_KEY = Buffer.alloc(32, 7).toString("base64");
+    process.env.TOKEN_ENCRYPTION_KEY_ID = "test-key";
+    const events: string[] = [];
+    const prisma = {
+      agent: { findFirst: async () => ({ id: "agent-a" }) },
+      channelAccount: { findUnique: async () => null },
+      $transaction: async (callback: (tx: unknown) => Promise<unknown>) => callback({
+        $queryRawUnsafe: async (_query: string, lockKey: string) => { events.push("lock"); assert.equal(lockKey, "tenant-a:agent-a:linkedin"); },
+        channelAccount: {
+          findUnique: async () => { events.push("account-status-read"); return null; },
+          count: async () => { events.push("capacity-count"); return 0; },
+          create: async () => { events.push("account-create"); return { id: "account-a", displayName: "Test Member" }; },
+        },
+        encryptedCredential: { upsert: async () => { events.push("credential-upsert"); return {}; } },
+        auditLog: { create: async () => { events.push("audit-create"); return {}; } },
+      }),
+    } as unknown as PrismaClient;
+    const auth: RequestHandler = (request, _response, next) => { Object.assign(request, { auth: authContext }); next(); };
+    const app = express();
+    app.use(express.json());
+    app.use(createLinkedInRouter(prisma, auth, async () => new Response(JSON.stringify({
+      sub: "linkedin-member-123", name: "Test Member", email: "member@example.test",
+    }), { status: 200, headers: { "content-type": "application/json" } })));
+    const server: Server = createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const address = server.address();
+      assert.ok(address && typeof address !== "string");
+      const response = await fetch("http://127.0.0.1:" + address.port + "/agents/agent-a/providers/linkedin/connect-token", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ accessToken: "a-valid-linkedin-access-token-long-enough" }),
+      });
+      assert.equal(response.status, 201);
+      assert.deepEqual(events, ["lock", "capacity-count", "account-create", "credential-upsert", "audit-create"]);
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    }
+  });
+});

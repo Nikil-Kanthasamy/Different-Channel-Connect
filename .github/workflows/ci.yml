@@ -1,0 +1,159 @@
+name: CI
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+on:
+  push:
+    branches: [main, "feat/**"]
+  pull_request:
+
+jobs:
+  api:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: dcc
+          POSTGRES_PASSWORD: ci
+          POSTGRES_DB: dcc
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U dcc -d dcc"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    defaults:
+      run:
+        working-directory: apps/api
+    env:
+      DATABASE_URL: postgresql://dcc:ci@localhost:5432/dcc
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - name: Install API dependencies from the committed lockfile
+        run: npm ci
+      - name: Report API dependency audit findings
+        run: |
+          npm audit --json > "$RUNNER_TEMP/api-npm-audit.json" || true
+          node - "$RUNNER_TEMP/api-npm-audit.json" <<'NODE'
+          const fs = require("node:fs");
+          const report = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+          const findings = Object.entries(report.vulnerabilities ?? {}).map(([name, item]) => ({
+            name,
+            severity: item.severity,
+            isDirect: item.isDirect,
+            range: item.range,
+            fixAvailable: item.fixAvailable,
+            via: item.via.map((entry) => typeof entry === "string" ? entry : entry.title),
+          }));
+          console.log(JSON.stringify({ metadata: report.metadata?.vulnerabilities, findings }, null, 2));
+          NODE
+      - name: Fail on high or critical API dependency advisories
+        run: npm audit --audit-level=high
+      - run: npm run typecheck
+      - run: npm test
+      - name: Validate Prisma schema
+        run: npx --yes prisma@6.2.1 validate --schema ../../prisma/schema.prisma
+      - name: Generate initial migration SQL when no committed initial migration exists
+        run: |
+          if [ ! -f ../../prisma/migrations/0001_initial/migration.sql ]; then
+            npm run db:migrate:initial
+          else
+            echo "Using the committed initial migration SQL"
+          fi
+      - name: Retain committed migration SQL for review
+        uses: actions/upload-artifact@v4
+        with:
+          name: prisma-migrations
+          path: |
+            prisma/migrations/**/*.sql
+            prisma/migrations/migration_lock.toml
+          if-no-files-found: error
+          retention-days: 14
+      - name: Apply generated migration to a clean PostgreSQL database
+        run: npm run db:migrate:deploy
+      - name: Verify database migration state
+        run: npm run db:migrate:status
+      - name: Rehearse baseline upgrade from an existing db-push database
+        env:
+          PGPASSWORD: ci
+          LEGACY_DATABASE_URL: postgresql://dcc:ci@localhost:5432/dcc_legacy
+          RESTORE_DATABASE_URL: postgresql://dcc:ci@localhost:5432/dcc_restore
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes postgresql-client
+          createdb -h localhost -U dcc dcc_legacy
+          DATABASE_URL="$LEGACY_DATABASE_URL" npx prisma db push --schema ../../prisma/schema.prisma --skip-generate
+          psql "$LEGACY_DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          DROP INDEX "Session_expiresAt_idx";
+          DROP INDEX "OAuthAttempt_expiresAt_idx";
+          DROP INDEX "UnipileConnectionAttempt_expiresAt_idx";
+          DROP INDEX "ChannelAccount_status_syncRetryAt_lastSyncAt_idx";
+          ALTER TABLE "ChannelAccount" DROP COLUMN "syncRetryAttempts", DROP COLUMN "syncRetryAt";
+          INSERT INTO "Tenant" ("id", "name") VALUES ('baseline-tenant', 'Baseline rehearsal');
+          INSERT INTO "User" ("id", "tenantId", "email", "passwordHash")
+            VALUES ('baseline-user', 'baseline-tenant', 'baseline@example.invalid', 'test-only-hash');
+          INSERT INTO "Session" ("id", "userId", "tokenHash", "expiresAt")
+            VALUES ('baseline-session', 'baseline-user', 'baseline-token-hash', NOW() + INTERVAL '1 day');
+          INSERT INTO "Agent" ("id", "tenantId", "name")
+            VALUES ('baseline-agent', 'baseline-tenant', 'Baseline agent');
+          INSERT INTO "ChannelAccount" ("id", "tenantId", "agentId", "provider", "externalAccountId", "updatedAt")
+            VALUES ('baseline-account', 'baseline-tenant', 'baseline-agent', 'WHATSAPP', 'baseline-external-account', NOW());
+          INSERT INTO "Conversation" ("id", "channelAccountId", "externalThreadId", "updatedAt")
+            VALUES ('baseline-conversation', 'baseline-account', 'baseline-thread', NOW());
+          INSERT INTO "Message" ("id", "conversationId", "externalMessageId", "direction", "metadata")
+            VALUES
+              ('baseline-message-invalid-time', 'baseline-conversation', 'baseline-invalid-time', 'INBOUND',
+               '{"statusUpdatedAt":"2026-99-99T99:99:99Z"}'::jsonb),
+              ('baseline-message-valid-time', 'baseline-conversation', 'baseline-valid-time', 'INBOUND',
+               '{"statusUpdatedAt":"2026-12-01T10:20:30Z"}'::jsonb);
+          SQL
+          DATABASE_URL="$LEGACY_DATABASE_URL" npx prisma migrate resolve --applied 0001_initial --schema ../../prisma/schema.prisma
+          DATABASE_URL="$LEGACY_DATABASE_URL" npm run db:migrate:deploy
+          test "$(psql "$LEGACY_DATABASE_URL" -Atc "SELECT count(*) FROM \"Tenant\" WHERE \"id\" = 'baseline-tenant'")" = "1"
+          test "$(psql "$LEGACY_DATABASE_URL" -Atc "SELECT count(*) FROM \"User\" WHERE \"id\" = 'baseline-user' AND \"tenantId\" = 'baseline-tenant'")" = "1"
+          test "$(psql "$LEGACY_DATABASE_URL" -Atc "SELECT count(*) FROM \"Session\" WHERE \"id\" = 'baseline-session' AND \"userId\" = 'baseline-user'")" = "1"
+          test "$(psql "$LEGACY_DATABASE_URL" -Atc "SELECT count(*) FROM \"Message\" WHERE \"id\" = 'baseline-message-invalid-time' AND \"statusUpdatedAt\" IS NULL")" = "1"
+          test "$(psql "$LEGACY_DATABASE_URL" -Atc "SELECT count(*) FROM \"Message\" WHERE \"id\" = 'baseline-message-valid-time' AND \"statusUpdatedAt\" = TIMESTAMP '2026-12-01 10:20:30'")" = "1"
+          test "$(psql "$LEGACY_DATABASE_URL" -Atc "SELECT count(*) FROM pg_indexes WHERE schemaname = 'public' AND indexname IN ('Session_expiresAt_idx', 'OAuthAttempt_expiresAt_idx', 'UnipileConnectionAttempt_expiresAt_idx')")" = "3"
+          test "$(psql "$LEGACY_DATABASE_URL" -Atc "SELECT count(*) FROM pg_indexes WHERE schemaname = 'public' AND indexname = 'ChannelAccount_status_syncRetryAt_lastSyncAt_idx'")" = "1"
+          test "$(psql "$LEGACY_DATABASE_URL" -Atc "SELECT count(*) FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'ChannelAccount' AND column_name IN ('syncRetryAttempts', 'syncRetryAt')")" = "2"
+          # Rehearse a custom-format backup and restore into a separate database.
+          docker run --rm --network host -e PGPASSWORD=ci -v "$RUNNER_TEMP:/backup" postgres:16 \
+            pg_dump --format=custom --no-owner --no-acl --file=/backup/dcc-legacy.dump "$LEGACY_DATABASE_URL"
+          docker run --rm --network host -v "$RUNNER_TEMP:/backup" postgres:16 \
+            pg_restore --list /backup/dcc-legacy.dump >/dev/null
+          createdb -h localhost -U dcc dcc_restore
+          docker run --rm --network host -v "$RUNNER_TEMP:/backup" postgres:16 \
+            pg_restore --exit-on-error --no-owner --no-acl --dbname="$RESTORE_DATABASE_URL" /backup/dcc-legacy.dump
+          DATABASE_URL="$RESTORE_DATABASE_URL" npm run db:migrate:status
+          test "$(psql "$RESTORE_DATABASE_URL" -Atc "SELECT count(*) FROM \"Tenant\" WHERE \"id\" = 'baseline-tenant'")" = "1"
+          test "$(psql "$RESTORE_DATABASE_URL" -Atc "SELECT count(*) FROM \"Session\" WHERE \"id\" = 'baseline-session'")" = "1"
+          test "$(psql "$RESTORE_DATABASE_URL" -Atc "SELECT count(*) FROM pg_indexes WHERE schemaname = 'public' AND indexname = 'ChannelAccount_status_syncRetryAt_lastSyncAt_idx'")" = "1"
+
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: apps/web
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - name: Install web dependencies from the committed lockfile
+        run: npm ci
+      - name: Fail on high or critical web dependency advisories
+        run: npm audit --audit-level=high
+      - run: npm run build

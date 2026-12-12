@@ -1,0 +1,199 @@
+import assert from "node:assert/strict";
+import { once } from "node:events";
+import express, { type RequestHandler } from "express";
+import type { PrismaClient } from "@prisma/client";
+import { describe, it } from "node:test";
+import { createEmailInboxRouter, emailAttachmentErrorResponse, emailProviderErrorResponse } from "../src/email/inbox-routes.js";
+
+async function postSend(body: unknown) {
+  const prisma = {
+    channelAccount: {
+      findFirst: async () => ({
+        id: "account-1",
+        tenantId: "tenant-1",
+        agentId: "agent-1",
+        provider: "GMAIL",
+        externalAccountId: "mailbox@example.test",
+        displayName: "Mailbox",
+        emailAddress: "mailbox@example.test",
+      }),
+    },
+  } as unknown as PrismaClient;
+  const auth: RequestHandler = (request, _response, next) => {
+    Object.assign(request, {
+      auth: {
+        userId: "user-1",
+        tenantId: "tenant-1",
+        sessionId: "session-1",
+        email: "owner@example.test",
+      },
+    });
+    next();
+  };
+  const app = express();
+  app.use(express.json({ limit: "14mb" }));
+  app.use(createEmailInboxRouter(prisma, auth));
+  const server = app.listen(0);
+  await once(server, "listening");
+  try {
+    const address = server.address();
+    assert.ok(address && typeof address === "object");
+    return await fetch("http://127.0.0.1:" + address.port + "/agents/agent-1/email/accounts/account-1/send", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+}
+
+async function getAttachmentWithoutMailbox() {
+  const prisma = {
+    channelAccount: { findFirst: async () => null },
+  } as unknown as PrismaClient;
+  const auth: RequestHandler = (request, _response, next) => {
+    Object.assign(request, {
+      auth: {
+        userId: "user-1",
+        tenantId: "tenant-1",
+        sessionId: "session-1",
+        email: "owner@example.test",
+      },
+    });
+    next();
+  };
+  const app = express();
+  app.use(createEmailInboxRouter(prisma, auth));
+  const server = app.listen(0);
+  await once(server, "listening");
+  try {
+    const address = server.address();
+    assert.ok(address && typeof address === "object");
+    return await fetch(
+      "http://127.0.0.1:" + address.port +
+      "/agents/agent-1/email/accounts/account-1/messages/message-1/attachments/attachment-1",
+    );
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+}
+
+const baseMessage = {
+  to: [{ address: "recipient@example.test" }],
+  subject: "Attachment validation",
+  textBody: "See attached",
+  idempotencyKey: "attachment-test-1",
+};
+
+describe("email provider error handling", () => {
+  it("uses generic operation-specific messages instead of reflecting provider details", () => {
+    assert.deepEqual(emailProviderErrorResponse("folders"), {
+      status: 502, error: "Could not list email folders",
+    });
+    assert.deepEqual(emailProviderErrorResponse("conversations"), {
+      status: 502, error: "Could not load email conversations",
+    });
+    assert.deepEqual(emailProviderErrorResponse("messages"), {
+      status: 502, error: "Could not read email messages",
+    });
+    assert.deepEqual(emailProviderErrorResponse("send"), {
+      status: 502, error: "Email delivery failed",
+    });
+    assert.deepEqual(emailProviderErrorResponse("mark-read"), {
+      status: 502, error: "Could not update email read state",
+    });
+    assert.deepEqual(emailProviderErrorResponse("archive"), {
+      status: 502, error: "Could not archive email conversations",
+    });
+  });
+});
+
+describe("private email attachment response headers", () => {
+  it("marks attachment routes as private, non-cacheable, and nosniff", async () => {
+    const response = await getAttachmentWithoutMailbox();
+    assert.equal(response.status, 404);
+    assert.equal(response.headers.get("cache-control"), "private, no-store");
+    assert.equal(response.headers.get("pragma"), "no-cache");
+    assert.equal(response.headers.get("x-content-type-options"), "nosniff");
+  });
+});
+
+describe("email attachment download error handling", () => {
+  it("maps provider size-limit errors to 413 without exposing provider details", () => {
+    assert.deepEqual(
+      emailAttachmentErrorResponse(new Error("Gmail attachment exceeds the 10 MiB retrieval limit")),
+      { status: 413, error: "Email attachment exceeds the 10 MiB retrieval limit" },
+    );
+  });
+
+  it("hides provider response bodies and internal errors from clients", () => {
+    assert.deepEqual(
+      emailAttachmentErrorResponse(new Error("Microsoft Graph 403: account token secret")),
+      { status: 502, error: "Could not download email attachment" },
+    );
+    assert.deepEqual(
+      emailAttachmentErrorResponse(new Error("Unipile API 500: internal provider trace")),
+      { status: 502, error: "Could not download email attachment" },
+    );
+    assert.deepEqual(
+      emailAttachmentErrorResponse(new Error("database connection details")),
+      { status: 502, error: "Could not download email attachment" },
+    );
+    assert.deepEqual(
+      emailAttachmentErrorResponse("unknown failure"),
+      { status: 502, error: "Could not download email attachment" },
+    );
+  });
+});
+
+describe("email send attachment validation", () => {
+  it("rejects filenames containing header control characters", async () => {
+    const response = await postSend({
+      ...baseMessage,
+      attachments: [{
+        fileName: "invoice\r\nBcc: attacker@example.test.pdf",
+        mimeType: "application/pdf",
+        contentBase64: Buffer.from("file").toString("base64"),
+      }],
+    });
+    assert.equal(response.status, 400);
+  });
+
+  it("rejects malformed attachment base64", async () => {
+    const response = await postSend({
+      ...baseMessage,
+      attachments: [{
+        fileName: "invoice.pdf",
+        mimeType: "application/pdf",
+        contentBase64: "not base64!",
+      }],
+    });
+    assert.equal(response.status, 400);
+  });
+
+  it("rejects attachment payloads exceeding the per-file size limit", async () => {
+    const response = await postSend({
+      ...baseMessage,
+      attachments: [{
+        fileName: "large.pdf",
+        mimeType: "application/pdf",
+        contentBase64: "A".repeat(4_194_305),
+      }],
+    });
+    assert.equal(response.status, 400);
+  });
+
+  it("rejects aggregate attachments exceeding the combined size limit", async () => {
+    const contentBase64 = Buffer.alloc(2_400_000).toString("base64");
+    const response = await postSend({
+      ...baseMessage,
+      attachments: Array.from({ length: 4 }, (_, index) => ({
+        fileName: `part-${index}.pdf`,
+        mimeType: "application/pdf",
+        contentBase64,
+      })),
+    });
+    assert.equal(response.status, 400);
+  });
+});

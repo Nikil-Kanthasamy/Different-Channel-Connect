@@ -8,6 +8,37 @@ import type {
 } from "./types.js";
 
 type GraphAddress = { emailAddress?: { name?: string; address?: string } };
+async function mapWithConcurrency<T, R>(
+  items: T[],
+  concurrency: number,
+  mapper: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let nextIndex = 0;
+  await Promise.all(Array.from({ length: Math.min(concurrency, items.length) }, async () => {
+    while (nextIndex < items.length) {
+      const index = nextIndex++;
+      results[index] = await mapper(items[index]!, index);
+    }
+  }));
+  return results;
+}
+
+type GraphAttachment = {
+  id: string;
+  name?: string;
+  contentType?: string;
+  size?: number;
+  "@odata.type"?: string;
+};
+type GraphDeltaMessage = GraphMessage & { "@removed"?: { reason?: string } };
+export interface OutlookDeltaPage {
+  items: ReturnType<typeof graphMessage>[];
+  deletedMessageIds: string[];
+  nextCursor?: string;
+  deltaCursor?: string;
+}
+
 type GraphMessage = {
   id: string;
   conversationId: string;
@@ -21,7 +52,27 @@ type GraphMessage = {
   isRead?: boolean;
   hasAttachments?: boolean;
   internetMessageId?: string;
+  attachments?: GraphAttachment[];
 };
+function graphCursorPath(cursor?: string): string | undefined {
+  if (!cursor) return undefined;
+  try {
+    const url = new URL(cursor);
+    if (
+      url.origin !== "https://graph.microsoft.com" ||
+      !url.pathname.startsWith("/v1.0/") ||
+      url.username ||
+      url.password ||
+      url.hash
+    ) {
+      throw new Error("Invalid Microsoft Graph pagination cursor");
+    }
+    return url.pathname.slice("/v1.0".length) + url.search;
+  } catch {
+    throw new Error("Invalid Microsoft Graph pagination cursor");
+  }
+}
+
 function graphAddresses(items: GraphAddress[] = []): EmailAddress[] {
   return items.flatMap((item) => item.emailAddress?.address
     ? [{ address: item.emailAddress.address, name: item.emailAddress.name }]
@@ -29,7 +80,6 @@ function graphAddresses(items: GraphAddress[] = []): EmailAddress[] {
 }
 function graphMessage(message: GraphMessage, ownerAddress?: string) {
   const from = graphAddresses(message.from ? [message.from] : [])[0];
-  const date = message.receivedDateTime ?? message.sentDateTime;
   const outbound = Boolean(ownerAddress && from?.address.toLowerCase() === ownerAddress.toLowerCase());
   return {
     externalMessageId: message.id,
@@ -39,8 +89,20 @@ function graphMessage(message: GraphMessage, ownerAddress?: string) {
     subject: message.subject,
     textBody: message.body?.contentType?.toLowerCase() === "text" ? message.body.content : undefined,
     htmlBody: message.body?.contentType?.toLowerCase() === "html" ? message.body.content : undefined,
-    sentAt: outbound && date ? new Date(date) : undefined,
-    receivedAt: !outbound && message.receivedDateTime ? new Date(message.receivedDateTime) : undefined,
+    sentAt: outbound && (message.sentDateTime ?? message.receivedDateTime)
+      ? new Date(message.sentDateTime ?? message.receivedDateTime!)
+      : undefined,
+    receivedAt: !outbound && (message.receivedDateTime ?? message.sentDateTime)
+      ? new Date(message.receivedDateTime ?? message.sentDateTime!)
+      : undefined,
+    attachments: (message.attachments ?? [])
+      .filter((attachment) => !attachment["@odata.type"] || attachment["@odata.type"] === "#microsoft.graph.fileAttachment")
+      .map((attachment) => ({
+        fileName: attachment.name ?? "attachment",
+        mimeType: attachment.contentType,
+        byteSize: attachment.size,
+        providerFileId: attachment.id,
+      })),
     metadata: { isRead: message.isRead, hasAttachments: message.hasAttachments, internetMessageId: message.internetMessageId },
   };
 }
@@ -53,8 +115,12 @@ export class MicrosoftGraphAdapter implements EmailProviderAdapter {
 
   private async request<T>(account: ConnectedAccount, path: string, init: RequestInit = {}): Promise<T> {
     const token = await this.accessToken(account);
+    const timeoutSignal = AbortSignal.timeout(30_000);
+    const signal = init.signal ? AbortSignal.any([init.signal, timeoutSignal]) : timeoutSignal;
     const response = await this.fetcher("https://graph.microsoft.com/v1.0" + path, {
       ...init,
+      redirect: "error",
+      signal,
       headers: {
         Authorization: "Bearer " + token,
         "Content-Type": "application/json",
@@ -80,6 +146,58 @@ export class MicrosoftGraphAdapter implements EmailProviderAdapter {
     }));
   }
 
+  /**
+   * Fetches one page of Microsoft Graph per-folder delta changes.
+   * Persist nextCursor until the round completes; then persist deltaCursor
+   * and use it as the cursor for the next synchronization round.
+   */
+  async syncFolderDelta(input: {
+    account: ConnectedAccount;
+    folderId: string;
+    cursor?: string;
+    pageSize?: number;
+  }): Promise<OutlookDeltaPage> {
+    if (input.account.provider !== "outlook") {
+      throw new Error("Outlook delta sync requires an Outlook account");
+    }
+    if (!input.folderId || input.folderId.length > 512) {
+      throw new Error("Invalid Outlook folder ID");
+    }
+    const folderPath = "/me/mailFolders/" + encodeURIComponent(input.folderId) + "/messages/delta";
+    const cursorPath = graphCursorPath(input.cursor);
+    if (cursorPath && cursorPath.split("?")[0] !== folderPath) {
+      throw new Error("Invalid Microsoft Graph delta cursor");
+    }
+    const params = new URLSearchParams({
+      "$top": String(Math.min(Math.max(input.pageSize ?? 50, 1), 100)),
+      "$select": "id,conversationId,subject,body,from,toRecipients,ccRecipients,receivedDateTime,sentDateTime,isRead,hasAttachments,internetMessageId",
+    });
+    const page = await this.request<{
+      value?: GraphDeltaMessage[];
+      "@odata.nextLink"?: string;
+      "@odata.deltaLink"?: string;
+    }>(input.account, cursorPath ?? folderPath + "?" + params);
+    const changes = page.value ?? [];
+    const deletedMessageIds = changes
+      .filter((message) => Boolean(message["@removed"]))
+      .map((message) => message.id);
+    const liveMessages = changes.filter((message) => !message["@removed"]);
+    const items = await mapWithConcurrency(liveMessages, 4, async (message) => {
+      if (!message.hasAttachments) return graphMessage(message, input.account.address);
+      const attachmentPage = await this.request<{ value?: GraphAttachment[] }>(
+        input.account,
+        "/me/messages/" + encodeURIComponent(message.id) + "/attachments?$select=id,name,contentType,size",
+      );
+      return graphMessage({ ...message, attachments: attachmentPage.value ?? [] }, input.account.address);
+    });
+    return {
+      items,
+      deletedMessageIds,
+      nextCursor: page["@odata.nextLink"],
+      deltaCursor: page["@odata.deltaLink"],
+    };
+  }
+
   async listThreads(input: { account: ConnectedAccount; folderId?: string; query?: string; cursor?: string; limit: number }) {
     const folder = input.folderId ? "/me/mailFolders/" + encodeURIComponent(input.folderId) + "/messages" : "/me/messages";
     const params = new URLSearchParams({
@@ -88,12 +206,11 @@ export class MicrosoftGraphAdapter implements EmailProviderAdapter {
       "$orderby": "receivedDateTime desc",
     });
     if (input.query) params.set("$search", '"' + input.query.replace(/"/g, "") + '"');
-    if (input.cursor) {
-      const separator = input.cursor.includes("?") ? "&" : "?";
-      const page = await this.request<{ value?: GraphMessage[]; "@odata.nextLink"?: string }>(input.account, input.cursor.startsWith("http") ? input.cursor.replace("https://graph.microsoft.com/v1.0", "") : folder + separator + params);
-      return this.groupThreads(page);
-    }
-    const page = await this.request<{ value?: GraphMessage[]; "@odata.nextLink"?: string }>(input.account, folder + "?" + params);
+    const cursorPath = graphCursorPath(input.cursor);
+    const page = await this.request<{ value?: GraphMessage[]; "@odata.nextLink"?: string }>(
+      input.account,
+      cursorPath ?? folder + "?" + params,
+    );
     return this.groupThreads(page);
   }
 
@@ -101,19 +218,20 @@ export class MicrosoftGraphAdapter implements EmailProviderAdapter {
     const grouped = new Map<string, EmailThread>();
     for (const message of page.value ?? []) {
       const existing = grouped.get(message.conversationId);
-      const participants = [
-        ...graphAddresses(message.from ? [message.from] : []),
-        ...graphAddresses(message.toRecipients),
-        ...graphAddresses(message.ccRecipients),
-      ];
+      const from = graphAddresses(message.from ? [message.from] : [])[0];
+      const messageDate = message.receivedDateTime ?? message.sentDateTime;
       if (!existing) grouped.set(message.conversationId, {
         externalThreadId: message.conversationId,
         subject: message.subject,
         participants: [],
-        lastMessageAt: message.receivedDateTime ? new Date(message.receivedDateTime) : undefined,
+        lastMessageAt: messageDate ? new Date(messageDate) : undefined,
       });
       const thread = grouped.get(message.conversationId)!;
-      for (const participant of participants) {
+      if (messageDate) {
+        const timestamp = new Date(messageDate);
+        if (!thread.lastMessageAt || timestamp > thread.lastMessageAt) thread.lastMessageAt = timestamp;
+      }
+      for (const participant of [...(from ? [from] : []), ...graphAddresses(message.toRecipients), ...graphAddresses(message.ccRecipients)]) {
         if (!thread.participants.some((item) => item.address.toLowerCase() === participant.address.toLowerCase())) {
           thread.participants.push(participant);
         }
@@ -130,13 +248,56 @@ export class MicrosoftGraphAdapter implements EmailProviderAdapter {
       "$top": String(Math.min(Math.max(input.limit, 1), 100)),
       "$filter": "conversationId eq '" + input.threadId.replace(/'/g, "''") + "'",
       "$select": "id,conversationId,subject,body,from,toRecipients,receivedDateTime,sentDateTime,isRead,hasAttachments,internetMessageId",
-      "$orderby": "receivedDateTime asc",
+      "$orderby": "receivedDateTime desc",
     });
-    const path = input.cursor?.startsWith("http")
-      ? input.cursor.replace("https://graph.microsoft.com/v1.0", "")
-      : "/me/messages?" + params;
+    const path = graphCursorPath(input.cursor) ?? "/me/messages?" + params;
     const data = await this.request<{ value?: GraphMessage[]; "@odata.nextLink"?: string }>(input.account, path);
-    return { items: (data.value ?? []).map((message) => graphMessage(message, input.account.address)), nextCursor: data["@odata.nextLink"] };
+    const items = await mapWithConcurrency(data.value ?? [], 4, async (message) => {
+      if (!message.hasAttachments) return graphMessage(message, input.account.address);
+      const attachmentPage = await this.request<{ value?: GraphAttachment[] }>(
+        input.account,
+        "/me/messages/" + encodeURIComponent(message.id) + "/attachments?$select=id,name,contentType,size",
+      );
+      return graphMessage({ ...message, attachments: attachmentPage.value ?? [] }, input.account.address);
+    });
+    return { items, nextCursor: data["@odata.nextLink"] };
+  }
+
+  async getAttachment(input: { account: ConnectedAccount; messageId: string; attachmentId: string }) {
+    const token = await this.accessToken(input.account);
+    const response = await this.fetcher(
+      "https://graph.microsoft.com/v1.0/me/messages/" + encodeURIComponent(input.messageId) +
+        "/attachments/" + encodeURIComponent(input.attachmentId) + "/$value",
+      {
+        headers: { Authorization: "Bearer " + token },
+        redirect: "error",
+        signal: AbortSignal.timeout(30_000),
+      },
+    );
+    if (!response.ok) {
+      const detail = await response.text();
+      throw new Error("Microsoft Graph " + response.status + ": " + detail.slice(0, 500));
+    }
+    if (!response.body) throw new Error("Microsoft Graph returned an empty attachment response");
+    const reader = response.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let byteSize = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        byteSize += value.byteLength;
+        if (byteSize > 10 * 1024 * 1024) {
+          await reader.cancel();
+          throw new Error("Outlook attachment exceeds the 10 MiB retrieval limit");
+        }
+        chunks.push(value);
+      }
+    } finally {
+      reader.releaseLock();
+    }
+    const bytes = Buffer.concat(chunks.map((chunk) => Buffer.from(chunk)));
+    return { contentBase64: bytes.toString("base64"), byteSize };
   }
 
   async sendEmail(input: EmailComposeInput) {

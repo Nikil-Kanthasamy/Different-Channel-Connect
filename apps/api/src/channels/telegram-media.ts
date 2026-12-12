@@ -1,114 +1,135 @@
-import { createHash } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { Router, type RequestHandler } from "express";
 import { PrismaClient, Provider } from "@prisma/client";
-import { decodeEncryptionKey, decryptSecret } from "../security/token-crypto.js";
 
 export const TELEGRAM_MAX_FILE_BYTES = 20 * 1024 * 1024;
+const STORAGE_DIR = path.resolve(process.env.TELEGRAM_MEDIA_DIR || "./var/telegram-media");
 
-export type TelegramFileDescriptor = {
-  fileId: string;
-  fileUniqueId: string;
-  fileName: string;
-  mimeType?: string;
-  byteSize?: number;
+function isSafeMimeType(value: string): boolean {
+  return /^[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]*\/[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]*$/.test(value);
+}
+
+export type TelegramFile = { file_id: string; file_unique_id?: string; file_size?: number; file_name?: string; mime_type?: string };
+export type TelegramMessage = {
+  message_id?: number;
+  date?: number;
+  text?: string;
+  caption?: string;
+  chat?: { id?: number | string; title?: string };
+  sender_chat?: { id?: number | string; title?: string };
+  from?: { id?: number; first_name?: string; last_name?: string; username?: string };
+  document?: TelegramFile;
+  photo?: TelegramFile[];
+  video?: TelegramFile;
+  audio?: TelegramFile;
+  voice?: TelegramFile;
+  video_note?: TelegramFile;
+  animation?: TelegramFile;
+  sticker?: TelegramFile;
 };
 
-function tokenFromCipher(cipher: Uint8Array | null): string {
-  if (!cipher) throw new Error("Telegram bot token is not configured");
-  return decryptSecret(JSON.parse(Buffer.from(cipher).toString("utf8")), decodeEncryptionKey());
+function safeFileName(value: string | undefined, fallback: string): string {
+    const cleaned = path.basename(value || fallback).replace(/[^\p{L}\p{N}._ -]/gu, "_").trim();
+  return cleaned && cleaned !== "." ? cleaned.slice(0, 180) : fallback;
 }
 
-export function extractTelegramFile(message: unknown): TelegramFileDescriptor | undefined {
-  if (typeof message !== "object" || message === null) return undefined;
-  const m = message as Record<string, unknown>;
-  const candidate = (value: unknown): Record<string, unknown> | undefined =>
-    typeof value === "object" && value !== null ? value as Record<string, unknown> : undefined;
-  const photos = Array.isArray(m.photo) ? m.photo : [];
-  const photo = photos.map(candidate).filter((x): x is Record<string, unknown> => Boolean(x))
-    .sort((a, b) => Number(b.file_size ?? 0) - Number(a.file_size ?? 0))[0];
-  const item = photo ?? candidate(m.document) ?? candidate(m.video) ?? candidate(m.audio) ??
-    candidate(m.voice) ?? candidate(m.animation) ?? candidate(m.sticker);
-  if (!item || typeof item.file_id !== "string" || typeof item.file_unique_id !== "string") return undefined;
-  const fileId = item.file_id;
-  const fileUniqueId = item.file_unique_id;
-  const mimeType = typeof item.mime_type === "string" ? item.mime_type : undefined;
-  const fileName = typeof item.file_name === "string" ? item.file_name :
-    photo ? "photo.jpg" : typeof item.file_name === "string" ? item.file_name :
-    typeof item.emoji === "string" ? "sticker.webp" : "telegram-attachment";
-  const byteSize = Number.isSafeInteger(item.file_size) && Number(item.file_size) >= 0 ? Number(item.file_size) : undefined;
-  return { fileId, fileUniqueId, fileName, mimeType, byteSize };
+export function extractTelegramFile(message: TelegramMessage): {
+  fileId: string; fileUniqueId: string; fileName: string; mimeType?: string; byteSize?: number;
+} | undefined {
+  const file = message.document ?? message.video ?? message.audio ?? message.voice ??
+    message.video_note ?? message.animation ?? message.sticker ??
+    (Array.isArray(message.photo) ? [...message.photo].sort((a, b) => (b.file_size ?? 0) - (a.file_size ?? 0))[0] : undefined);
+  if (!file?.file_id) return undefined;
+  const typeFallback = message.photo ? "image.jpg" : message.video ? "video.mp4" :
+    message.audio ? "audio" : message.voice ? "voice.ogg" :
+    message.video_note ? "video-note.mp4" : message.animation ? "animation.gif" :
+    message.sticker ? "sticker.webp" : "attachment";
+  return {
+    fileId: file.file_id,
+    fileUniqueId: file.file_unique_id || file.file_id,
+    fileName: safeFileName(file.file_name, typeFallback),
+    mimeType: file.mime_type || (message.photo ? "image/jpeg" : message.video ? "video/mp4" :
+      message.voice ? "audio/ogg" : message.video_note ? "video/mp4" :
+      message.animation ? "image/gif" : message.sticker ? "image/webp" : undefined),
+    byteSize: file.file_size,
+  };
 }
 
-async function readBounded(response: Response, maxBytes: number): Promise<Buffer> {
-  const length = Number(response.headers.get("content-length"));
-  if (Number.isFinite(length) && length > maxBytes) throw new Error("Telegram attachment exceeds the configured size limit");
-  if (!response.body) throw new Error("Telegram file response was empty");
-  const reader = response.body.getReader();
+/** Fetches Telegram media server-side and stores it under an opaque, non-user-controlled key. */
+export async function downloadTelegramAttachment(
+  token: string,
+  attachment: { fileId: string; fileName: string; byteSize?: number; fileUniqueId?: string; mimeType?: string },
+  options: { directory?: string; fetcher?: typeof fetch } = {},
+): Promise<{ storageKey: string; byteSize: number }> {
+  const fetcher = options.fetcher ?? fetch;
+  const storageDir = path.resolve(options.directory ?? STORAGE_DIR);
+  if (attachment.byteSize !== undefined &&
+      (!Number.isSafeInteger(attachment.byteSize) || attachment.byteSize < 0 || attachment.byteSize > TELEGRAM_MAX_FILE_BYTES)) {
+    throw new Error("Telegram attachment exceeds the configured size limit");
+  }
+  const infoResponse = await fetcher(`https://api.telegram.org/bot${token}/getFile`, {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    redirect: "error",
+    signal: AbortSignal.timeout(30_000),
+    body: JSON.stringify({ file_id: attachment.fileId }),
+  });
+  const info = await infoResponse.json() as { ok?: boolean; result?: { file_path?: string; file_size?: number }; description?: string };
+  if (!infoResponse.ok || info.ok !== true || !info.result?.file_path) {
+    throw new Error("Telegram could not provide the attachment file path");
+  }
+  if (info.result.file_size !== undefined &&
+      (!Number.isSafeInteger(info.result.file_size) || info.result.file_size < 0 || info.result.file_size > TELEGRAM_MAX_FILE_BYTES)) {
+    throw new Error("Telegram attachment exceeds the supported 20 MB limit");
+  }
+  const filePath = info.result.file_path;
+  // Telegram returns a relative file path, not a URL. Restrict its alphabet so
+  // query, fragment, encoded separators, backslashes, and control characters
+  // cannot alter the authenticated download URL's meaning.
+  if (!/^[A-Za-z0-9._/-]+$/.test(filePath) ||
+      filePath.startsWith("/") || filePath.includes("//") ||
+      filePath.split("/").some((part) => part === "." || part === "..")) {
+    throw new Error("Telegram returned an invalid attachment path");
+  }
+  const fileResponse = await fetcher(`https://api.telegram.org/file/bot${token}/${filePath}`, {
+    redirect: "error",
+    signal: AbortSignal.timeout(30_000),
+  });
+  if (!fileResponse.ok) throw new Error("Telegram attachment download failed");
+  const declaredLength = Number(fileResponse.headers.get("content-length"));
+  if (Number.isFinite(declaredLength) && declaredLength > TELEGRAM_MAX_FILE_BYTES) {
+    throw new Error("Telegram attachment exceeds the supported 20 MB limit");
+  }
+  if (!fileResponse.body) throw new Error("Telegram attachment response was empty");
+  const reader = fileResponse.body.getReader();
   const chunks: Uint8Array[] = [];
-  let total = 0;
+  let totalBytes = 0;
   while (true) {
     const { done, value } = await reader.read();
     if (done) break;
-    total += value.byteLength;
-    if (total > maxBytes) {
+    totalBytes += value.byteLength;
+    if (totalBytes > TELEGRAM_MAX_FILE_BYTES) {
       await reader.cancel();
-      throw new Error("Telegram attachment exceeds the configured size limit");
+      throw new Error("Telegram attachment exceeds the supported 20 MB limit");
     }
     chunks.push(value);
   }
-  return Buffer.concat(chunks.map((chunk) => Buffer.from(chunk)), total);
-}
-
-export async function downloadTelegramAttachment(
-  token: string,
-  descriptor: TelegramFileDescriptor,
-  options: { directory?: string; maxBytes?: number; fetcher?: typeof fetch } = {},
-): Promise<{ storageKey: string; byteSize: number }> {
-  const maxBytes = Math.min(Math.max(options.maxBytes ?? TELEGRAM_MAX_FILE_BYTES, 1), TELEGRAM_MAX_FILE_BYTES);
-  if (descriptor.byteSize !== undefined && descriptor.byteSize > maxBytes) {
-    throw new Error("Telegram attachment exceeds the configured size limit");
+  const bytes = Buffer.concat(chunks.map((chunk) => Buffer.from(chunk)), totalBytes);
+  if (bytes.byteLength === 0) throw new Error("Telegram returned an empty attachment");
+  if (info.result.file_size !== undefined && bytes.byteLength !== info.result.file_size) {
+    throw new Error("Telegram attachment size is invalid or exceeds the 20 MB limit");
   }
-  const fetcher = options.fetcher ?? fetch;
-  const metadataResponse = await fetcher(`https://api.telegram.org/bot${token}/getFile`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ file_id: descriptor.fileId }),
-  });
-  const metadataText = await metadataResponse.text();
-  const metadata = metadataText ? JSON.parse(metadataText) as {
-    ok?: boolean; result?: { file_path?: string; file_size?: number }; description?: string;
-  } : {};
-  if (!metadataResponse.ok || metadata.ok !== true || !metadata.result?.file_path) {
-    throw new Error(`Telegram getFile failed: ${metadata.description ?? metadataResponse.statusText}`);
-  }
-  if (metadata.result.file_size !== undefined && metadata.result.file_size > maxBytes) {
-    throw new Error("Telegram attachment exceeds the configured size limit");
-  }
-  const filePath = metadata.result.file_path;
-  if (filePath.startsWith("/") || filePath.split("/").some((part) => part === "..")) {
-    throw new Error("Telegram returned an invalid file path");
-  }
-  const fileResponse = await fetcher(`https://api.telegram.org/file/bot${token}/${filePath.split("/").map(encodeURIComponent).join("/")}`);
-  if (!fileResponse.ok) throw new Error(`Telegram file download failed: ${fileResponse.status}`);
-  const data = await readBounded(fileResponse, maxBytes);
-  const digest = createHash("sha256").update(descriptor.fileUniqueId).digest("hex");
-  const extension = path.extname(descriptor.fileName).toLowerCase().replace(/[^.a-z0-9]/g, "").slice(0, 12);
-  const storageKey = digest + extension;
-  const directory = path.resolve(options.directory ?? process.env.TELEGRAM_MEDIA_DIR ?? "./data/telegram-media");
-  await mkdir(directory, { recursive: true });
-  try {
-    await writeFile(path.join(directory, storageKey), data, { flag: "wx", mode: 0o600 });
-  } catch (error) {
-    if (!(typeof error === "object" && error !== null && "code" in error && error.code === "EEXIST")) throw error;
-  }
-  return { storageKey, byteSize: data.byteLength };
+  const storageKey = randomUUID();
+  await mkdir(storageDir, { recursive: true });
+  await writeFile(path.join(storageDir, storageKey), bytes, { flag: "wx", mode: 0o600 });
+  return { storageKey, byteSize: bytes.byteLength };
 }
 
 export function createTelegramMediaRouter(
   prisma: PrismaClient,
   requireAuth: RequestHandler,
+  directory = STORAGE_DIR,
 ): Router {
   const router = Router();
   router.get("/attachments/telegram/:attachmentId", requireAuth, async (request, response) => {
@@ -117,23 +138,40 @@ export function createTelegramMediaRouter(
         id: String(request.params.attachmentId),
         message: { conversation: { account: { tenantId: request.auth!.tenantId, provider: Provider.TELEGRAM } } },
       },
-      select: { fileName: true, mimeType: true, storageKey: true },
+      select: {
+        fileName: true, mimeType: true, storageKey: true,
+      },
     });
-    if (!attachment?.storageKey) { response.status(404).json({ error: "Attachment not found" }); return; }
-    const directory = path.resolve(process.env.TELEGRAM_MEDIA_DIR ?? "./data/telegram-media");
-    const filePath = path.resolve(directory, attachment.storageKey);
-    if (!filePath.startsWith(directory + path.sep)) { response.status(400).json({ error: "Invalid attachment path" }); return; }
+    if (!attachment?.storageKey) {
+      response.status(404).json({ error: "Attachment not found" });
+      return;
+    }
+    if (!/^[0-9a-f-]{36}$/i.test(attachment.storageKey)) {
+      response.status(404).json({ error: "Attachment not found" });
+      return;
+    }
     try {
-      const data = await readFile(filePath);
-      const fileName = attachment.fileName.replace(/[\r\n"\\]/g, "_").slice(0, 180) || "attachment";
-      response.setHeader("Content-Type", attachment.mimeType ?? "application/octet-stream");
-      response.setHeader("Content-Length", String(data.byteLength));
-      response.setHeader("Content-Disposition", `attachment; filename="${fileName}"`);
+      const bytes = await readFile(path.join(path.resolve(directory), attachment.storageKey));
+      response.setHeader("Content-Type", attachment.mimeType && isSafeMimeType(attachment.mimeType) ? attachment.mimeType : "application/octet-stream");
+      response.setHeader("Content-Length", String(bytes.byteLength));
+      response.setHeader("Content-Disposition", `attachment; filename="${safeFileName(attachment.fileName, "attachment").replace(/["\\\\]/g, "_")}"`);
       response.setHeader("X-Content-Type-Options", "nosniff");
-      response.send(data);
+      response.setHeader("Cache-Control", "private, no-store");
+      response.send(bytes);
     } catch {
-      response.status(404).json({ error: "Attachment file is not available on this server" });
+      response.status(404).json({ error: "Attachment file is unavailable" });
     }
   });
   return router;
+}
+
+/** Removes a downloaded file when its webhook receipt cannot be committed. */
+export async function removeTelegramAttachment(storageKey: string, directory = STORAGE_DIR): Promise<void> {
+  if (!/^[0-9a-f-]{36}$/i.test(storageKey)) return;
+  try {
+    await unlink(path.join(path.resolve(directory), storageKey));
+  } catch (error) {
+    if (typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT") return;
+    throw error;
+  }
 }
