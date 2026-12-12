@@ -263,13 +263,30 @@ export function createMessagingRouter(prisma: PrismaClient, requireAuth: Request
           take: 20,
         });
         const latest = earlyStatuses
-          .map((event) => event.payload as { status?: string; timestamp?: Date | string })
-          .filter((event) => typeof event.status === "string" && event.timestamp)
-          .sort((a, b) => new Date(String(b.timestamp)).getTime() - new Date(String(a.timestamp)).getTime())[0];
-        if (latest?.status) {
-          await prisma.message.update({
-            where: { id: savedMessage.id },
-            data: { providerStatus: latest.status },
+          .map((event) => event.payload as { status?: string; timestamp?: Date | string; errorCode?: string; errorTitle?: string })
+          .map((event) => ({ ...event, timestamp: event.timestamp ? new Date(String(event.timestamp)) : undefined }))
+          .filter((event) => typeof event.status === "string" && event.timestamp && !Number.isNaN(event.timestamp.getTime()))
+          .sort((a, b) => b.timestamp!.getTime() - a.timestamp!.getTime())[0];
+        if (latest?.status && latest.timestamp) {
+          const existingMetadata = typeof savedMessage.metadata === "object" && savedMessage.metadata !== null && !Array.isArray(savedMessage.metadata)
+            ? savedMessage.metadata as Record<string, unknown>
+            : {};
+          await prisma.message.updateMany({
+            where: {
+              id: savedMessage.id,
+              OR: [{ statusUpdatedAt: null }, { statusUpdatedAt: { lte: latest.timestamp } }],
+            },
+            data: {
+              providerStatus: latest.status,
+              statusUpdatedAt: latest.timestamp,
+              metadata: {
+                ...existingMetadata,
+                providerStatus: latest.status,
+                ...(typeof latest.errorCode === "string" ? { statusErrorCode: latest.errorCode } : {}),
+                ...(typeof latest.errorTitle === "string" ? { statusErrorTitle: latest.errorTitle } : {}),
+                statusUpdatedAt: latest.timestamp.toISOString(),
+              },
+            },
           });
           await prisma.outboundDelivery.updateMany({
             where: {
@@ -277,7 +294,7 @@ export function createMessagingRouter(prisma: PrismaClient, requireAuth: Request
               idempotencyKey: key,
               status: "PROCESSING",
             },
-            data: { status: latest.status, externalMessageId: sent.externalMessageId },
+            data: { status: latest.status, statusUpdatedAt: latest.timestamp, externalMessageId: sent.externalMessageId },
           });
         }
       }
