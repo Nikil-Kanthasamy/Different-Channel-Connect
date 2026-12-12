@@ -37,7 +37,43 @@ export function nativeImapConnectionErrorResponse(error: unknown): { status: num
   };
 }
 
-export function createNativeImapRouter(prisma: PrismaClient, requireAuth: RequestHandler): Router {
+export type NativeImapRouterDependencies = {
+  resolvePublicMailHost: typeof resolvePublicMailHost;
+  verifyImap: (target: Awaited<ReturnType<typeof resolvePublicMailHost>>, credentials: NativeImapSmtpCredentials["imap"]) => Promise<void>;
+  verifySmtp: (target: Awaited<ReturnType<typeof resolvePublicMailHost>>, credentials: NativeImapSmtpCredentials["smtp"]) => Promise<void>;
+};
+
+const defaultNativeImapDependencies: NativeImapRouterDependencies = {
+  resolvePublicMailHost,
+  verifyImap: async (target, credentials) => {
+    const client = new ImapFlow({
+      host: target.address, port: credentials.port, secure: credentials.secure,
+      doSTARTTLS: credentials.port === 143,
+      auth: { user: credentials.username, pass: credentials.password },
+      tls: { rejectUnauthorized: true, servername: credentials.host },
+      connectionTimeout: 30_000, greetingTimeout: 15_000, socketTimeout: 60_000, logger: false,
+    });
+    client.on("error", () => undefined);
+    await client.connect();
+    await client.logout();
+  },
+  verifySmtp: async (target, credentials) => {
+    const client = nodemailer.createTransport({
+      host: target.address, port: credentials.port, secure: credentials.secure,
+      requireTLS: !credentials.secure,
+      auth: { user: credentials.username, pass: credentials.password },
+      tls: { rejectUnauthorized: true, servername: credentials.host },
+      connectionTimeout: 30_000, greetingTimeout: 15_000, socketTimeout: 60_000,
+    });
+    try { await client.verify(); } finally { client.close(); }
+  },
+};
+
+export function createNativeImapRouter(
+  prisma: PrismaClient,
+  requireAuth: RequestHandler,
+  dependencies: NativeImapRouterDependencies = defaultNativeImapDependencies,
+): Router {
   const router = Router();
   router.post("/agents/:agentId/providers/imap_smtp/connect-native", requireAuth, async (request, response) => {
     const auth = request.auth;
@@ -81,8 +117,8 @@ export function createNativeImapRouter(prisma: PrismaClient, requireAuth: Reques
       return;
     }
     try {
-      const imapTarget = await resolvePublicMailHost(String(imap!.host));
-      const smtpTarget = await resolvePublicMailHost(String(smtp!.host));
+      const imapTarget = await dependencies.resolvePublicMailHost(String(imap!.host));
+      const smtpTarget = await dependencies.resolvePublicMailHost(String(smtp!.host));
       const credentials: NativeImapSmtpCredentials = {
         imap: {
           host: String(imap!.host), port: Number(imap!.port), secure: Boolean(imap!.secure),
@@ -93,38 +129,8 @@ export function createNativeImapRouter(prisma: PrismaClient, requireAuth: Reques
           username: String(smtp!.username), password: String(smtp!.password),
         },
       };
-      const imapClient = new ImapFlow({
-        host: imapTarget.address,
-        port: credentials.imap.port,
-        secure: credentials.imap.secure,
-        doSTARTTLS: credentials.imap.port === 143,
-        auth: { user: credentials.imap.username, pass: credentials.imap.password },
-        tls: { rejectUnauthorized: true, servername: credentials.imap.host },
-        connectionTimeout: 30_000,
-        greetingTimeout: 15_000,
-        socketTimeout: 60_000,
-        logger: false,
-      });
-      imapClient.on("error", () => undefined);
-      await imapClient.connect();
-      await imapClient.logout();
-
-      const smtpClient = nodemailer.createTransport({
-        host: smtpTarget.address,
-        port: credentials.smtp.port,
-        secure: credentials.smtp.secure,
-        requireTLS: !credentials.smtp.secure,
-        auth: { user: credentials.smtp.username, pass: credentials.smtp.password },
-        tls: { rejectUnauthorized: true, servername: credentials.smtp.host },
-        connectionTimeout: 30_000,
-        greetingTimeout: 15_000,
-        socketTimeout: 60_000,
-      });
-      try {
-        await smtpClient.verify();
-      } finally {
-        smtpClient.close();
-      }
+      await dependencies.verifyImap(imapTarget, credentials.imap);
+      await dependencies.verifySmtp(smtpTarget, credentials.smtp);
 
       const provider = "IMAP_SMTP" as const;
       const externalAccountId = "native:" + emailAddress;
