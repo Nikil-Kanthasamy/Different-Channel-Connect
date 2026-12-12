@@ -1,0 +1,119 @@
+import assert from "node:assert/strict";
+import express, { type RequestHandler } from "express";
+import type { PrismaClient } from "@prisma/client";
+import { createServer, type Server } from "node:http";
+import { describe, it } from "node:test";
+import type { ProviderAdapter } from "../src/channels/adapter.js";
+import { createMessagingAdapterRegistry } from "../src/channels/messaging-registry.js";
+import { createMessagingRouter } from "../src/channels/messaging-routes.js";
+
+const authContext = { userId: "user-a", tenantId: "tenant-a", sessionId: "session-a", email: "a@example.test" };
+
+describe("WhatsApp early delivery-status reconciliation", () => {
+  it("persists the early receipt timestamp when the send route creates the local message", async () => {
+    const earlyTimestamp = new Date("2026-10-09T09:00:00.000Z");
+    let messageUpdate: Record<string, unknown> | undefined;
+    const deliveryUpdates: Array<Record<string, unknown>> = [];
+    const prisma = {
+      channelAccount: {
+        findFirst: async () => ({
+          id: "account-a",
+          tenantId: "tenant-a",
+          agentId: "agent-a",
+          provider: "WHATSAPP",
+          externalAccountId: "phone-number-a",
+          status: "CONNECTED",
+          displayName: "Test WhatsApp",
+          emailAddress: null,
+          metadata: {},
+        }),
+      },
+      outboundDelivery: {
+        findUnique: async () => null,
+        create: async () => ({}),
+        updateMany: async (args: Record<string, unknown>) => {
+          deliveryUpdates.push(args);
+          return { count: 1 };
+        },
+      },
+      conversation: {
+        upsert: async () => ({ id: "conversation-a" }),
+      },
+      message: {
+        upsert: async () => ({
+          id: "message-a",
+          metadata: { custom: "preserve" },
+          statusUpdatedAt: null,
+        }),
+        updateMany: async (args: Record<string, unknown>) => {
+          messageUpdate = args;
+          return { count: 1 };
+        },
+      },
+      providerEvent: {
+        findMany: async () => [{
+          payload: {
+            status: "delivered",
+            timestamp: earlyTimestamp.toISOString(),
+          },
+        }],
+      },
+    } as unknown as PrismaClient;
+    const adapter = {
+      provider: "whatsapp",
+      getCapabilities: () => ["send_messages"],
+      listAccounts: async () => [],
+      listConversations: async () => ({ items: [] }),
+      listMessages: async () => ({ items: [] }),
+      sendMessage: async () => ({
+        externalMessageId: "wamid.early-status",
+        acceptedAt: new Date("2026-10-09T08:59:00.000Z"),
+      }),
+    } as unknown as ProviderAdapter;
+    const registry = createMessagingAdapterRegistry({ whatsapp: () => adapter });
+    const auth: RequestHandler = (request, _response, next) => {
+      Object.assign(request, { auth: authContext });
+      next();
+    };
+    const app = express();
+    app.use(express.json());
+    app.use(createMessagingRouter(prisma, auth, registry));
+    const server: Server = createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const address = server.address();
+      assert.ok(address && typeof address !== "string");
+      const response = await fetch(
+        `http://127.0.0.1:${address.port}/agents/agent-a/channels/account-a/conversations/15551234567/messages`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ text: "hello", idempotencyKey: "idempotency-123" }),
+        },
+      );
+      assert.equal(response.status, 202);
+      assert.deepEqual((messageUpdate?.where as Record<string, unknown>)?.OR, [
+        { statusUpdatedAt: null },
+        { statusUpdatedAt: { lte: earlyTimestamp } },
+      ]);
+      const data = messageUpdate?.data as Record<string, unknown>;
+      assert.equal(data.providerStatus, "delivered");
+      assert.equal((data.statusUpdatedAt as Date).getTime(), earlyTimestamp.getTime());
+      assert.deepEqual(data.metadata, {
+        custom: "preserve",
+        providerStatus: "delivered",
+        statusUpdatedAt: earlyTimestamp.toISOString(),
+      });
+      const earlyDeliveryUpdate = deliveryUpdates.find((update) =>
+        (update.data as Record<string, unknown>)?.status === "delivered"
+      );
+      assert.ok(earlyDeliveryUpdate);
+      assert.equal(
+        ((earlyDeliveryUpdate.data as Record<string, unknown>).statusUpdatedAt as Date).getTime(),
+        earlyTimestamp.getTime(),
+      );
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    }
+  });
+});
