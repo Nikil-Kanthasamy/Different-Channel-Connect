@@ -340,6 +340,20 @@ app.use((error: unknown, _request: express.Request, response: express.Response, 
   response.status(status === 413 ? 413 : 500).json({ error: status === 413 ? "Request body exceeds the 20 MB upload limit" : "Internal server error" });
 });
 
+// Shared rate limits and distributed workers require Redis to be ready before
+// the API accepts traffic. With offline queuing disabled, the first command
+// against a lazy client would otherwise fail while the initial connection starts.
+if (redis) {
+  try {
+    await redis.connect();
+  } catch {
+    console.error("Redis connection failed; refusing to start the API without shared rate limiting");
+    await prisma.$disconnect().catch(() => undefined);
+    redis.disconnect();
+    throw new Error("Required Redis connection failed");
+  }
+}
+
 const server = app.listen(port, () => {
   console.log("Different Channel Connect API listening on port " + port);
 });
