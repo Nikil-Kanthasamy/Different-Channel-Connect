@@ -263,43 +263,59 @@ export function createMessagingRouter(prisma: PrismaClient, requireAuth: Request
             eventType: "message.status",
             externalEventId: { startsWith: sent.externalMessageId + ":" },
           },
-          select: { payload: true },
+          select: { payload: true, receivedAt: true },
           take: 20,
         });
-        const latest = earlyStatuses
-          .map((event) => event.payload as { status?: string; timestamp?: Date | string; errorCode?: string; errorTitle?: string })
-          .map((event) => ({ ...event, timestamp: event.timestamp ? new Date(String(event.timestamp)) : undefined }))
+        const orderedEarlyStatuses = earlyStatuses
+          .map((event) => ({
+            ...(event.payload as { status?: string; timestamp?: Date | string; errorCode?: string; errorTitle?: string }),
+            receivedAt: event.receivedAt,
+          }))
+          .map((event) => ({
+            ...event,
+            timestamp: event.timestamp ? new Date(String(event.timestamp)) : undefined,
+          }))
           .filter((event) => typeof event.status === "string" && event.timestamp && !Number.isNaN(event.timestamp.getTime()))
-          .sort((a, b) => b.timestamp!.getTime() - a.timestamp!.getTime())[0];
-        if (latest?.status && latest.timestamp) {
-          const existingMetadata = typeof savedMessage.metadata === "object" && savedMessage.metadata !== null && !Array.isArray(savedMessage.metadata)
-            ? savedMessage.metadata as Record<string, unknown>
-            : {};
-          await prisma.message.updateMany({
+          .sort((a, b) => a.timestamp!.getTime() - b.timestamp!.getTime()
+            || a.receivedAt.getTime() - b.receivedAt.getTime());
+        let reconciledMetadata = typeof savedMessage.metadata === "object" && savedMessage.metadata !== null && !Array.isArray(savedMessage.metadata)
+          ? savedMessage.metadata as Record<string, unknown>
+          : {};
+        for (const earlyStatus of orderedEarlyStatuses) {
+          if (!earlyStatus.status || !earlyStatus.timestamp) continue;
+          const nextMetadata: Record<string, unknown> = {
+            ...reconciledMetadata,
+            providerStatus: earlyStatus.status,
+            statusUpdatedAt: earlyStatus.timestamp.toISOString(),
+          };
+          if (typeof earlyStatus.errorCode === "string") nextMetadata.statusErrorCode = earlyStatus.errorCode;
+          else delete nextMetadata.statusErrorCode;
+          if (typeof earlyStatus.errorTitle === "string") nextMetadata.statusErrorTitle = earlyStatus.errorTitle;
+          else delete nextMetadata.statusErrorTitle;
+          const messageUpdate = await prisma.message.updateMany({
             where: {
               id: savedMessage.id,
-              ...whatsappMessageStatusTimestampWhere(latest.timestamp, latest.status),
+              ...whatsappMessageStatusTimestampWhere(earlyStatus.timestamp, earlyStatus.status),
             },
             data: {
-              providerStatus: latest.status,
-              statusUpdatedAt: latest.timestamp,
-              metadata: {
-                ...existingMetadata,
-                providerStatus: latest.status,
-                ...(typeof latest.errorCode === "string" ? { statusErrorCode: latest.errorCode } : {}),
-                ...(typeof latest.errorTitle === "string" ? { statusErrorTitle: latest.errorTitle } : {}),
-                statusUpdatedAt: latest.timestamp.toISOString(),
-              },
+              providerStatus: earlyStatus.status,
+              statusUpdatedAt: earlyStatus.timestamp,
+              metadata: nextMetadata,
             },
           });
+          if (messageUpdate.count > 0) reconciledMetadata = nextMetadata;
           await prisma.outboundDelivery.updateMany({
             where: {
               channelAccountId: context.account.id,
               idempotencyKey: key,
-              status: "PROCESSING",
-              ...whatsappDeliveryStatusTimestampWhere(latest.timestamp, latest.status),
+              externalMessageId: sent.externalMessageId,
+              ...whatsappDeliveryStatusTimestampWhere(earlyStatus.timestamp, earlyStatus.status),
             },
-            data: { status: latest.status, statusUpdatedAt: latest.timestamp, externalMessageId: sent.externalMessageId },
+            data: {
+              status: earlyStatus.status,
+              statusUpdatedAt: earlyStatus.timestamp,
+              externalMessageId: sent.externalMessageId,
+            },
           });
         }
       }
