@@ -254,6 +254,61 @@ describe("WhatsApp webhook HTTP boundary", () => {
 });
 
 describe("WhatsApp webhook recovery query isolation", () => {
+
+  it("does not let a recovered stale status overwrite newer message or delivery state", async () => {
+    const incomingTimestamp = new Date("2025-10-09T08:53:20.000Z");
+    const newerTimestamp = new Date("2025-10-09T09:00:00.000Z");
+    let messageUpdateCalls = 0;
+    let deliveryUpdateArgs: Record<string, unknown> | undefined;
+    const prisma = {
+      providerEvent: {
+        findMany: async () => [{
+          id: "receipt-1",
+          channelAccountId: "account-1",
+          eventType: "message.status",
+          payload: {
+            externalMessageId: "wamid.recovered-status",
+            recipient: "15551234567",
+            status: "delivered",
+            timestamp: incomingTimestamp.toISOString(),
+            errorCode: "E1",
+          },
+          receivedAt: new Date("2025-10-09T08:54:00.000Z"),
+        }],
+        updateMany: async () => ({ count: 1 }),
+      },
+      $transaction: async (callback: (tx: unknown) => Promise<void>) => callback({
+        channelAccount: { findFirst: async () => ({ id: "account-1" }) },
+        conversation: { findUnique: async () => ({ id: "conversation-1" }) },
+        message: {
+          findFirst: async () => ({
+            metadata: { providerStatus: "read", statusUpdatedAt: newerTimestamp.toISOString(), keep: "metadata" },
+            statusUpdatedAt: newerTimestamp,
+          }),
+          updateMany: async () => { messageUpdateCalls += 1; return { count: 1 }; },
+        },
+        outboundDelivery: {
+          updateMany: async (args: Record<string, unknown>) => {
+            deliveryUpdateArgs = args;
+            return { count: 0 };
+          },
+        },
+        providerEvent: { update: async () => ({}) },
+      }),
+    } as unknown as PrismaClient;
+    const result = await recoverUnprocessedWhatsAppWebhooks(prisma, {
+      minimumAgeMs: 0,
+      now: () => new Date("2026-01-01T00:00:00.000Z"),
+    });
+    assert.deepEqual(result, { examined: 1, recovered: 1, failed: 0 });
+    assert.equal(messageUpdateCalls, 0);
+    assert.deepEqual((deliveryUpdateArgs?.where as Record<string, unknown>)?.OR, [
+      { statusUpdatedAt: null },
+      { statusUpdatedAt: { lte: incomingTimestamp } },
+    ]);
+    assert.equal((deliveryUpdateArgs?.data as Record<string, unknown>)?.statusUpdatedAt, incomingTimestamp);
+  });
+
   it("selects only native WhatsApp receipt event types", async () => {
     let query: Record<string, unknown> | undefined;
     const prisma = {
