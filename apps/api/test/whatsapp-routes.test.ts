@@ -37,6 +37,7 @@ describe("WhatsApp connection verification", () => {
       $transaction: async (callback: (tx: unknown) => Promise<unknown>) => callback({
         $queryRawUnsafe: async () => [],
         channelAccount: {
+          findUnique: async () => ({ status: "DISCONNECTED" }),
           count: async () => 0,
           update: async (args: { data: Record<string, unknown> }) => {
             accountUpdate = args.data;
