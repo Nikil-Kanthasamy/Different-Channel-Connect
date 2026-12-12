@@ -10,6 +10,10 @@ Provider credentials use AES-256-GCM. For routine deployments, configure `TOKEN_
 
 The API pins Zod 4.6.7 or later to remain beyond the patched boundary for the high-severity array-validation resource-consumption advisory. Its npm overrides also force `deepmerge-ts` 8.0.2+ and `effect` 3.22.1+ beneath Prisma 6.19.3, whose published configuration package still pins vulnerable transitive releases. These overrides are compatibility workarounds: retain them until the Prisma 6 line publishes patched transitive dependencies, then remove them only after regenerating dependencies and rerunning the full API/migration suite. CI reports the API audit tree and fails on high or critical advisories in both API and web packages.
 
+### Reproducible npm installs
+
+The API and web workspaces each require their own `package-lock.json`. CI uses the committed lockfile with `npm ci` when present. While a workspace lockfile is absent, CI generates it, uploads a short-lived artifact for review, and still validates a clean `npm ci` installation from that generated lockfile. Download and commit both artifacts before treating dependency resolution as fully reproducible across developer machines and deployment environments; artifact retention is temporary and is not a substitute for version control.
+
 ## Health endpoints
 
 - `GET /health/live` is a liveness check and does not access PostgreSQL.
