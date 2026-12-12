@@ -12,7 +12,7 @@ The API pins Zod 4.6.7 or later to remain beyond the patched boundary for the hi
 
 ### Reproducible npm installs
 
-The API and web workspaces each require their own `package-lock.json`. CI uses the committed lockfile with `npm ci` when present. While a workspace lockfile is absent, CI generates it, uploads a short-lived artifact for review, and still validates a clean `npm ci` installation from that generated lockfile. Download and commit both artifacts before treating dependency resolution as fully reproducible across developer machines and deployment environments; artifact retention is temporary and is not a substitute for version control.
+The API and web workspaces each have a committed npm lockfile (lockfileVersion 3). CI runs `npm ci` directly in both workspaces and fails if either lockfile is missing or out of sync with its package manifest; it does not generate replacement lockfiles during validation. When changing dependencies, regenerate the affected workspace lockfile with `npm install` and commit the manifest and lockfile together. This keeps local, CI, and deployment dependency resolution reproducible.
 
 ## Health endpoints
 
