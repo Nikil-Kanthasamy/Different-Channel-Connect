@@ -337,7 +337,7 @@ app.use((error: unknown, _request: express.Request, response: express.Response, 
   console.error("Unhandled API error", error);
   const status = typeof error === "object" && error !== null && "status" in error && typeof error.status === "number"
     ? error.status : 500;
-  response.status(status === 413 ? 413 : 500).json({ error: status === 413 ? "Request body exceeds the 20 MB upload limit" : "Internal server error" });
+  response.status(status === 413 ? 413 : 500).json({ error: status === 413 ? "Request body is too large" : "Internal server error" });
 });
 
 // Shared rate limits and distributed workers require Redis to be ready before
