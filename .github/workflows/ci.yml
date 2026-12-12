@@ -40,22 +40,8 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 22
-      - name: Use committed API lockfile or generate one for review
-        run: |
-          if [ -f package-lock.json ]; then
-            echo "Using committed API package-lock.json"
-          else
-            echo "No committed API lockfile yet; generating a review artifact"
-            npm install --package-lock-only --ignore-scripts
-          fi
-      - name: Retain generated API lockfile for commit
-        uses: actions/upload-artifact@v4
-        with:
-          name: api-package-lock
-          path: apps/api/package-lock.json
-          if-no-files-found: error
-          retention-days: 14
-      - run: npm ci
+      - name: Install API dependencies from the committed lockfile
+        run: npm ci
       - name: Report API dependency audit findings
         run: |
           npm audit --json > "$RUNNER_TEMP/api-npm-audit.json" || true
@@ -166,22 +152,8 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 22
-      - name: Use committed web lockfile or generate one for review
-        run: |
-          if [ -f package-lock.json ]; then
-            echo "Using committed web package-lock.json"
-          else
-            echo "No committed web lockfile yet; generating a review artifact"
-            npm install --package-lock-only --ignore-scripts
-          fi
-      - name: Retain generated web lockfile for commit
-        uses: actions/upload-artifact@v4
-        with:
-          name: web-package-lock
-          path: apps/web/package-lock.json
-          if-no-files-found: error
-          retention-days: 14
-      - run: npm ci
+      - name: Install web dependencies from the committed lockfile
+        run: npm ci
       - name: Fail on high or critical web dependency advisories
         run: npm audit --audit-level=high
       - run: npm run build
