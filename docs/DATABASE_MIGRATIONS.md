@@ -1,6 +1,6 @@
 # Database migrations
 
-The shared Prisma schema lives at `prisma/schema.prisma`. Production schema changes must be represented by committed SQL migrations; do not use `prisma db push` against production.
+The shared Prisma schema lives at `prisma/schema.prisma`. This branch requires PostgreSQL 16 or newer; migration `0006_message_status_ordering` uses PostgreSQL 16's `pg_input_is_valid` to safely validate legacy timestamp values before casting. Production schema changes must be represented by committed SQL migrations; do not use `prisma db push` against production.
 
 ## Initial migration (committed)
 
