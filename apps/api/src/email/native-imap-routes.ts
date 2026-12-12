@@ -137,9 +137,10 @@ export function createNativeImapRouter(prisma: PrismaClient, requireAuth: Reques
         return;
       }
       const saved = await prisma.$transaction(async (tx) => {
-        if (!existing || existing.status === "DISCONNECTED") {
-          const lockKey = auth.tenantId + ":" + agent.id + ":imap_smtp";
-          await tx.$queryRawUnsafe("SELECT pg_advisory_xact_lock(hashtext($1))", lockKey);
+        const lockKey = auth.tenantId + ":" + agent.id + ":imap_smtp";
+        await tx.$queryRawUnsafe("SELECT pg_advisory_xact_lock(hashtext($1))", lockKey);
+        const currentAccount = existing ? await tx.channelAccount.findUnique({ where: { id: existing.id }, select: { status: true } }) : null;
+        if (!currentAccount || currentAccount.status === "DISCONNECTED") {
           const count = await tx.channelAccount.count({
             where: { tenantId: auth.tenantId, agentId: agent.id, provider, status: { not: "DISCONNECTED" } },
           });
