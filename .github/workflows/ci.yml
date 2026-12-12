@@ -40,8 +40,14 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 22
-      - name: Generate API lockfile for reproducibility review
-        run: npm install --package-lock-only --ignore-scripts
+      - name: Use committed API lockfile or generate one for review
+        run: |
+          if [ -f package-lock.json ]; then
+            echo "Using committed API package-lock.json"
+          else
+            echo "No committed API lockfile yet; generating a review artifact"
+            npm install --package-lock-only --ignore-scripts
+          fi
       - name: Retain generated API lockfile for commit
         uses: actions/upload-artifact@v4
         with:
@@ -146,8 +152,14 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 22
-      - name: Generate web lockfile for reproducibility review
-        run: npm install --package-lock-only --ignore-scripts
+      - name: Use committed web lockfile or generate one for review
+        run: |
+          if [ -f package-lock.json ]; then
+            echo "Using committed web package-lock.json"
+          else
+            echo "No committed web lockfile yet; generating a review artifact"
+            npm install --package-lock-only --ignore-scripts
+          fi
       - name: Retain generated web lockfile for commit
         uses: actions/upload-artifact@v4
         with:
