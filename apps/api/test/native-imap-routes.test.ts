@@ -123,7 +123,7 @@ describe("native IMAP/SMTP connection route validation", () => {
       }),
     } as unknown as PrismaClient;
     const dependencies = {
-      resolvePublicMailHost: async (host: string) => ({ address: host === "imap.example.test" ? "203.0.113.10" : "203.0.113.11" }),
+      resolvePublicMailHost: async (host: string) => ({ address: host === "imap.example.test" ? "203.0.113.10" : "203.0.113.11", family: 4 as const }),
       verifyImap: async () => undefined,
       verifySmtp: async () => undefined,
     };
