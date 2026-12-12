@@ -70,11 +70,13 @@ export function createTelegramRouter(
       return;
     }
 
+    const lockKey = auth.tenantId + ":" + agent.id + ":telegram";
+    const accessTokenCipher = sealTelegramToken(parsed.data.botToken);
+    const secretCipher = sealTelegramSecret(webhookSecret);
     try {
       const account = await prisma.$transaction(async (tx) => {
+        await tx.$queryRawUnsafe("SELECT pg_advisory_xact_lock(hashtext($1))", lockKey);
         if (!existing || existing.status === "DISCONNECTED") {
-          const lockKey = auth.tenantId + ":" + agent.id + ":telegram";
-          await tx.$queryRawUnsafe("SELECT pg_advisory_xact_lock(hashtext($1))", lockKey);
           const count = await tx.channelAccount.count({
             where: { tenantId: auth.tenantId, agentId: agent.id, provider, status: { not: "DISCONNECTED" } },
           });
@@ -112,14 +114,14 @@ export function createTelegramRouter(
           where: { channelAccountId: saved.id },
           create: {
             channelAccountId: saved.id,
-            accessTokenCipher: sealTelegramToken(parsed.data.botToken),
-            secretCipher: sealTelegramSecret(webhookSecret),
+            accessTokenCipher,
+            secretCipher,
             encryptionKeyId: process.env.TOKEN_ENCRYPTION_KEY_ID || "local-v1",
             scopes: [],
           },
           update: {
-            accessTokenCipher: sealTelegramToken(parsed.data.botToken),
-            secretCipher: sealTelegramSecret(webhookSecret),
+            accessTokenCipher,
+            secretCipher,
             encryptionKeyId: process.env.TOKEN_ENCRYPTION_KEY_ID || "local-v1",
             expiresAt: null,
             scopes: [],
@@ -143,13 +145,27 @@ export function createTelegramRouter(
         }, fetcher);
       } catch (error) {
         await prisma.$transaction(async (tx) => {
-          await tx.channelAccount.updateMany({
-            where: { id: account.id, tenantId: auth.tenantId },
-            data: { status: "DISCONNECTED" },
-          });
-          await tx.encryptedCredential.deleteMany({
+          await tx.$queryRawUnsafe("SELECT pg_advisory_xact_lock(hashtext($1))", lockKey);
+          const currentCredential = await tx.encryptedCredential.findUnique({
             where: { channelAccountId: account.id },
+            select: { accessTokenCipher: true, secretCipher: true },
           });
+          const isCurrentAttempt =
+            currentCredential?.accessTokenCipher !== null &&
+            currentCredential?.accessTokenCipher !== undefined &&
+            currentCredential?.secretCipher !== null &&
+            currentCredential?.secretCipher !== undefined &&
+            Buffer.from(currentCredential.accessTokenCipher).equals(Buffer.from(accessTokenCipher)) &&
+            Buffer.from(currentCredential.secretCipher).equals(Buffer.from(secretCipher));
+          if (isCurrentAttempt) {
+            await tx.channelAccount.updateMany({
+              where: { id: account.id, tenantId: auth.tenantId, status: "CONNECTED" },
+              data: { status: "DISCONNECTED" },
+            });
+            await tx.encryptedCredential.deleteMany({
+              where: { channelAccountId: account.id },
+            });
+          }
           await tx.auditLog.create({
             data: {
               tenantId: auth.tenantId,
@@ -157,7 +173,11 @@ export function createTelegramRouter(
               action: "channel_account.connection_failed",
               resourceType: "channel_account",
               resourceId: account.id,
-              metadata: { provider: "telegram", reason: "webhook_registration_failed" } as Prisma.InputJsonValue,
+              metadata: {
+                provider: "telegram",
+                reason: "webhook_registration_failed",
+                cleanupApplied: isCurrentAttempt,
+              } as Prisma.InputJsonValue,
             },
           });
         });
