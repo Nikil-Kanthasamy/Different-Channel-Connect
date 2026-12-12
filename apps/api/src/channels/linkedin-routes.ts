@@ -54,9 +54,10 @@ export function createLinkedInRouter(
     }
     try {
       const saved = await prisma.$transaction(async (tx) => {
-        if (!existing || existing.status === "DISCONNECTED") {
-          const lockKey = auth.tenantId + ":" + agent.id + ":linkedin";
-          await tx.$queryRawUnsafe("SELECT pg_advisory_xact_lock(hashtext($1))", lockKey);
+        const lockKey = auth.tenantId + ":" + agent.id + ":linkedin";
+        await tx.$queryRawUnsafe("SELECT pg_advisory_xact_lock(hashtext($1))", lockKey);
+        const currentAccount = existing ? await tx.channelAccount.findUnique({ where: { id: existing.id }, select: { status: true } }) : null;
+        if (!currentAccount || currentAccount.status === "DISCONNECTED") {
           const count = await tx.channelAccount.count({
             where: { tenantId: auth.tenantId, agentId: agent.id, provider, status: { not: "DISCONNECTED" } },
           });
@@ -212,9 +213,10 @@ export function createLinkedInRouter(
         return;
       }
       const account = await prisma.$transaction(async (tx) => {
-        if (!existing || existing.status === "DISCONNECTED") {
-          const lockKey = payload.tenantId + ":" + payload.agentId + ":linkedin";
-          await tx.$queryRawUnsafe("SELECT pg_advisory_xact_lock(hashtext($1))", lockKey);
+        const lockKey = payload.tenantId + ":" + payload.agentId + ":linkedin";
+        await tx.$queryRawUnsafe("SELECT pg_advisory_xact_lock(hashtext($1))", lockKey);
+        const currentAccount = existing ? await tx.channelAccount.findUnique({ where: { id: existing.id }, select: { status: true } }) : null;
+        if (!currentAccount || currentAccount.status === "DISCONNECTED") {
           const activeCount = await tx.channelAccount.count({
             where: { tenantId: payload.tenantId, agentId: payload.agentId, provider: Provider.LINKEDIN, status: { not: "DISCONNECTED" } },
           });
