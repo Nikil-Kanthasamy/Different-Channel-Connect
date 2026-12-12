@@ -106,7 +106,7 @@ describe("WhatsApp webhook HTTP boundary", () => {
       $transaction: async (callback: (tx: unknown) => Promise<void>) => callback({
         conversation: { findUnique: async () => ({ id: "conversation-1" }) },
         message: {
-          findFirst: async () => ({ metadata: { providerStatus: "read", statusUpdatedAt: "2025-10-09T09:00:00.000Z", custom: "preserve" } }),
+          findFirst: async () => ({ metadata: { providerStatus: "read", statusUpdatedAt: "2025-10-09T09:00:00.000Z", custom: "preserve" }, statusUpdatedAt: new Date("2025-10-09T09:00:00.000Z") }),
           updateMany: async () => { messageUpdates += 1; return { count: 1 }; },
         },
         outboundDelivery: {
