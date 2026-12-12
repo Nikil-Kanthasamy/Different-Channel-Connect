@@ -1,5 +1,5 @@
 import { Router, type RequestHandler } from "express";
-import { PrismaClient } from "@prisma/client";
+import { Prisma, PrismaClient } from "@prisma/client";
 import { z } from "zod";
 import type { ConnectedAccount } from "./adapter.js";
 import type { ProviderId } from "./catalog.js";
@@ -300,7 +300,7 @@ export function createMessagingRouter(prisma: PrismaClient, requireAuth: Request
             data: {
               providerStatus: earlyStatus.status,
               statusUpdatedAt: earlyStatus.timestamp,
-              metadata: nextMetadata,
+              metadata: nextMetadata as Prisma.InputJsonValue,
             },
           });
           if (messageUpdate.count > 0) reconciledMetadata = nextMetadata;
