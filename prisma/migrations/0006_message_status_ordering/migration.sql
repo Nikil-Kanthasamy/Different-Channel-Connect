@@ -7,5 +7,4 @@ UPDATE "Message"
 SET "statusUpdatedAt" = ((("metadata" ->> 'statusUpdatedAt')::timestamptz) AT TIME ZONE 'UTC')
 WHERE "statusUpdatedAt" IS NULL
   AND jsonb_typeof("metadata") = 'object'
-  AND ("metadata" ->> 'statusUpdatedAt') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]{1,3})?Z;
-;
+  AND ("metadata" ->> 'statusUpdatedAt') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]{1,3})?Z$';
