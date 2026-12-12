@@ -74,7 +74,7 @@ describe("LinkedIn OAuth callback browser redirects", () => {
 });
 
 describe("LinkedIn provider connection capacity locking", () => {
-  it("acquires the provider lock before re-reading account status and checking capacity", async () => {
+  it("acquires the provider lock before checking capacity for a new account", async () => {
     process.env.TOKEN_ENCRYPTION_KEY = Buffer.alloc(32, 7).toString("base64");
     process.env.TOKEN_ENCRYPTION_KEY_ID = "test-key";
     const events: string[] = [];
@@ -108,7 +108,7 @@ describe("LinkedIn provider connection capacity locking", () => {
         body: JSON.stringify({ accessToken: "a-valid-linkedin-access-token-long-enough" }),
       });
       assert.equal(response.status, 201);
-      assert.deepEqual(events, ["lock", "account-status-read", "capacity-count", "account-create", "credential-upsert", "audit-create"]);
+      assert.deepEqual(events, ["lock", "capacity-count", "account-create", "credential-upsert", "audit-create"]);
     } finally {
       await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
     }
