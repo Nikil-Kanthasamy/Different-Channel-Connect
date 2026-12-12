@@ -132,9 +132,16 @@ describe("email OAuth account capacity", () => {
       },
       channelAccount: { findUnique: async () => null },
       $transaction: async (callback: (tx: unknown) => Promise<unknown>) => callback({
-        $queryRawUnsafe: async () => [],
+        $queryRawUnsafe: async (_query: string, lockKey: string) => {
+          transactionOrder.push("lock");
+          acquiredLockKey = lockKey;
+          return [];
+        },
         channelAccount: {
-          count: async () => 0,
+          count: async () => {
+            transactionOrder.push("capacity-count");
+            return 0;
+          },
           create: async () => { accountCreated = true; return {}; },
         },
         encryptedCredential: { upsert: async () => ({}) },
