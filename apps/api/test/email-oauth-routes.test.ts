@@ -110,6 +110,8 @@ describe("email OAuth account capacity", () => {
     const { state } = createOAuthState({ tenantId: "tenant-a", agentId: "agent-a" }, stateSecret);
     const codeVerifierCipher = Buffer.from(JSON.stringify(encryptSecret("test-pkce-verifier", encryptionKey, "test-key")));
     let accountCreated = false;
+    const transactionOrder: string[] = [];
+    let acquiredLockKey: string | undefined;
     globalThis.fetch = async (input) => {
       const url = String(input);
       if (url === "https://oauth2.googleapis.com/token") {
@@ -153,6 +155,8 @@ describe("email OAuth account capacity", () => {
       assert.equal(response.status, 303);
       assert.match(response.headers.get("location") ?? "", /Provider\+account\+capacity\+reached/);
       assert.equal(accountCreated, false);
+      assert.equal(acquiredLockKey, "tenant-a:agent-a:gmail");
+      assert.deepEqual(transactionOrder, ["lock", "capacity-count"]);
     } finally {
       globalThis.fetch = originalFetch;
       await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
