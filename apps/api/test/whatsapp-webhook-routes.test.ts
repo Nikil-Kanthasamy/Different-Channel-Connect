@@ -145,7 +145,11 @@ describe("WhatsApp webhook HTTP boundary", () => {
       assert.equal(messageUpdates, 0);
       assert.deepEqual((deliveryUpdateArgs?.where as Record<string, unknown>)?.OR, [
         { statusUpdatedAt: null },
-        { statusUpdatedAt: { lte: new Date(1760000000000) } },
+        { statusUpdatedAt: { lt: new Date(1760000000000) } },
+        {
+          statusUpdatedAt: new Date(1760000000000),
+          status: { in: ["sent", "SENT", "delivered", "DELIVERED"] },
+        },
       ]);
     });
   });
@@ -198,7 +202,11 @@ describe("WhatsApp webhook HTTP boundary", () => {
       assert.deepEqual(await response.json(), { received: true, processed: 1, duplicates: 0 });
       assert.deepEqual((messageUpdateArgs?.where as Record<string, unknown>)?.OR, [
         { statusUpdatedAt: null },
-        { statusUpdatedAt: { lte: new Date(1760000000000) } },
+        { statusUpdatedAt: { lt: new Date(1760000000000) } },
+        {
+          statusUpdatedAt: new Date(1760000000000),
+          providerStatus: { in: ["sent", "SENT", "delivered", "DELIVERED"] },
+        },
       ]);
       assert.equal((messageUpdateArgs?.data as Record<string, unknown>)?.statusUpdatedAt instanceof Date, true);
     });
@@ -304,7 +312,11 @@ describe("WhatsApp webhook recovery query isolation", () => {
     assert.equal(messageUpdateCalls, 0);
     assert.deepEqual((deliveryUpdateArgs?.where as Record<string, unknown>)?.OR, [
       { statusUpdatedAt: null },
-      { statusUpdatedAt: { lte: incomingTimestamp } },
+      { statusUpdatedAt: { lt: incomingTimestamp } },
+      {
+        statusUpdatedAt: incomingTimestamp,
+        status: { in: ["sent", "SENT", "delivered", "DELIVERED"] },
+      },
     ]);
     assert.equal(((deliveryUpdateArgs?.data as Record<string, unknown>)?.statusUpdatedAt as Date).getTime(), incomingTimestamp.getTime());
   });
