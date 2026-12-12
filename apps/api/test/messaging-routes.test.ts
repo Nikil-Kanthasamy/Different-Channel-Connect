@@ -94,7 +94,11 @@ describe("WhatsApp early delivery-status reconciliation", () => {
       assert.equal(response.status, 202);
       assert.deepEqual((messageUpdate?.where as Record<string, unknown>)?.OR, [
         { statusUpdatedAt: null },
-        { statusUpdatedAt: { lte: earlyTimestamp } },
+        { statusUpdatedAt: { lt: earlyTimestamp } },
+        {
+          statusUpdatedAt: earlyTimestamp,
+          providerStatus: { in: ["sent", "SENT", "delivered", "DELIVERED"] },
+        },
       ]);
       const data = messageUpdate?.data as Record<string, unknown>;
       assert.equal(data.providerStatus, "delivered");
