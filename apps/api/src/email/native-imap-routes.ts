@@ -2,7 +2,7 @@ import { Router, type RequestHandler } from "express";
 import { Prisma, PrismaClient } from "@prisma/client";
 import { ImapFlow } from "imapflow";
 import nodemailer from "nodemailer";
-import { configuredProviderAccountMaximum, evaluateAccountCapacity } from "../channels/capacity.js";
+import { configuredProviderAccountMaximum, evaluateAccountCapacity, ProviderAccountCapacityError } from "../channels/capacity.js";
 import { decodeActiveEncryptionKey, encryptSecret } from "../security/token-crypto.js";
 import type { NativeImapSmtpCredentials } from "./native-imap-smtp-adapter.js";
 import { resolvePublicMailHost } from "./native-imap-security.js";
@@ -28,7 +28,7 @@ function seal(value: string): Uint8Array<ArrayBuffer> {
 }
 
 export function nativeImapConnectionErrorResponse(error: unknown): { status: number; error: string } {
-  const isCapacityError = error instanceof Error && error.message.toLowerCase().includes("capacity");
+  const isCapacityError = error instanceof ProviderAccountCapacityError;
   return {
     status: isCapacityError ? 409 : 400,
     error: isCapacityError
@@ -147,7 +147,7 @@ export function createNativeImapRouter(prisma: PrismaClient, requireAuth: Reques
           const capacity = evaluateAccountCapacity({
             providerId: "imap_smtp", currentCount: count, requestedCount: 1, configuredMaximum: maximum,
           });
-          if (!capacity?.allowed) throw new Error("Provider account capacity reached");
+          if (!capacity?.allowed) throw new ProviderAccountCapacityError();
         }
         const account = existing
           ? await tx.channelAccount.update({
