@@ -1,0 +1,132 @@
+import assert from "node:assert/strict";
+import express, { type RequestHandler } from "express";
+import type { PrismaClient } from "@prisma/client";
+import { createServer, type Server } from "node:http";
+import { afterEach, describe, it } from "node:test";
+import { createWhatsAppRouter } from "../src/channels/whatsapp-routes.js";
+
+const originalGraphVersion = process.env.WHATSAPP_GRAPH_API_VERSION;
+const originalEncryptionKey = process.env.TOKEN_ENCRYPTION_KEY;
+const originalEncryptionKeyId = process.env.TOKEN_ENCRYPTION_KEY_ID;
+
+afterEach(() => {
+  if (originalGraphVersion === undefined) delete process.env.WHATSAPP_GRAPH_API_VERSION;
+  else process.env.WHATSAPP_GRAPH_API_VERSION = originalGraphVersion;
+  if (originalEncryptionKey === undefined) delete process.env.TOKEN_ENCRYPTION_KEY;
+  else process.env.TOKEN_ENCRYPTION_KEY = originalEncryptionKey;
+  if (originalEncryptionKeyId === undefined) delete process.env.TOKEN_ENCRYPTION_KEY_ID;
+  else process.env.TOKEN_ENCRYPTION_KEY_ID = originalEncryptionKeyId;
+});
+
+describe("WhatsApp connection verification", () => {
+  it("uses a bounded non-redirecting Meta request and restores capabilities on reconnect", async () => {
+    process.env.WHATSAPP_GRAPH_API_VERSION = "v23.0";
+    process.env.TOKEN_ENCRYPTION_KEY = Buffer.alloc(32, 9).toString("base64");
+    process.env.TOKEN_ENCRYPTION_KEY_ID = "test-key";
+
+    let verificationInit: RequestInit | undefined;
+    let accountUpdate: Record<string, unknown> | undefined;
+    let credentialUpsert: Record<string, unknown> | undefined;
+    const prisma = {
+      agent: { findFirst: async () => ({ id: "agent-a" }) },
+      channelAccount: {
+        findUnique: async () => ({
+          id: "account-a", tenantId: "tenant-a", agentId: "agent-a", status: "DISCONNECTED",
+        }),
+      },
+      $transaction: async (callback: (tx: unknown) => Promise<unknown>) => callback({
+        $queryRawUnsafe: async () => [],
+        channelAccount: {
+          count: async () => 0,
+          update: async (args: { data: Record<string, unknown> }) => {
+            accountUpdate = args.data;
+            return { id: "account-a", displayName: "Verified Business", status: "CONNECTED" };
+          },
+        },
+        encryptedCredential: {
+          upsert: async (args: Record<string, unknown>) => { credentialUpsert = args; return {}; },
+        },
+        auditLog: { create: async () => ({}) },
+      }),
+    } as unknown as PrismaClient;
+    const auth: RequestHandler = (request, _response, next) => {
+      request.auth = {
+        tenantId: "tenant-a", userId: "user-a", sessionId: "session-a", email: "a@example.test",
+      };
+      next();
+    };
+    const app = express();
+    app.use(express.json());
+    app.use(createWhatsAppRouter(prisma, auth, async (input, init) => {
+      assert.equal(String(input), "https://graph.facebook.com/v23.0/123456789?fields=id%2Cdisplay_phone_number%2Cverified_name");
+      verificationInit = init;
+      return new Response(JSON.stringify({
+        id: "123456789", display_phone_number: "+1 555 0100", verified_name: "Verified Business",
+      }), { status: 200 });
+    }));
+
+    const server: Server = createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const address = server.address();
+      assert.ok(address && typeof address !== "string");
+      const response = await fetch(`http://127.0.0.1:${address.port}/agents/agent-a/providers/whatsapp/connect`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          phoneNumberId: "123456789",
+          businessAccountId: "987654321",
+          accessToken: "test-whatsapp-access-token-long-enough",
+        }),
+      });
+      assert.equal(response.status, 201);
+      assert.equal(verificationInit?.redirect, "error");
+      assert.ok(verificationInit?.signal instanceof AbortSignal);
+      assert.equal(verificationInit?.signal?.aborted, false);
+      assert.deepEqual(accountUpdate?.capabilities, ["send_messages", "webhooks"]);
+      assert.deepEqual((credentialUpsert?.create as Record<string, unknown>)?.scopes, []);
+      assert.ok((credentialUpsert?.create as Record<string, unknown>)?.accessTokenCipher);
+      assert.equal((credentialUpsert?.create as Record<string, unknown>)?.accessTokenCipher instanceof Uint8Array, true);
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    }
+  });
+
+  it("returns a temporary verification error when the Meta request fails", async () => {
+    process.env.WHATSAPP_GRAPH_API_VERSION = "v23.0";
+    const prisma = {
+      agent: { findFirst: async () => ({ id: "agent-a" }) },
+    } as unknown as PrismaClient;
+    const auth: RequestHandler = (request, _response, next) => {
+      request.auth = {
+        tenantId: "tenant-a", userId: "user-a", sessionId: "session-a", email: "a@example.test",
+      };
+      next();
+    };
+    const app = express();
+    app.use(express.json());
+    app.use(createWhatsAppRouter(prisma, auth, async () => {
+      throw new TypeError("fetch failed");
+    }));
+    const server: Server = createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const address = server.address();
+      assert.ok(address && typeof address !== "string");
+      const response = await fetch(`http://127.0.0.1:${address.port}/agents/agent-a/providers/whatsapp/connect`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          phoneNumberId: "123456789",
+          accessToken: "test-whatsapp-access-token-long-enough",
+        }),
+      });
+      assert.equal(response.status, 503);
+      assert.deepEqual(await response.json(), {
+        error: "WhatsApp verification is temporarily unavailable. Please try again.",
+      });
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    }
+  });
+});
