@@ -225,7 +225,7 @@ export function createLinkedInRouter(
             configuredMaximum: configuredProviderAccountMaximum(),
           });
           if (!capacity?.allowed) {
-            throw new Error("LinkedIn provider account capacity reached");
+            throw new ProviderAccountCapacityError();
           }
         }
         const saved = existing
