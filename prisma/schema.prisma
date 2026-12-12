@@ -179,6 +179,7 @@ model Message {
   sentAt            DateTime?
   receivedAt        DateTime?
   providerStatus    String?
+  statusUpdatedAt   DateTime?
   metadata          Json?
   createdAt         DateTime         @default(now())
   conversation      Conversation     @relation(fields: [conversationId], references: [id], onDelete: Cascade)
