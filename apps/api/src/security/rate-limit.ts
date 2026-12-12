@@ -20,6 +20,7 @@ export function configuredPositiveInteger(
 
 export class FixedWindowRateLimiter {
   private readonly buckets = new Map<string, Bucket>();
+  private lastNow: number | undefined;
 
   constructor(
     private readonly windowMs: number,
@@ -32,22 +33,32 @@ export class FixedWindowRateLimiter {
   }
 
   consume(key: string, now = Date.now()): { allowed: boolean; remaining: number; retryAfterSeconds: number } {
-    // Expire old buckets before considering capacity. Never evict a live bucket:
-    // doing so would let an attacker reset another client's request allowance.
-    for (const [entryKey, entry] of this.buckets) {
-      if (now - entry.startedAt >= this.windowMs || now < entry.startedAt) {
-        this.buckets.delete(entryKey);
+    // Buckets are inserted in start-time order. On normal monotonic clocks,
+    // prune only expired entries from the head instead of scanning the full map
+    // on every request. A clock rollback takes the slower path to discard only
+    // buckets whose start time is now in the future.
+    if (this.lastNow !== undefined && now < this.lastNow) {
+      for (const [entryKey, entry] of this.buckets) {
+        if (now < entry.startedAt) this.buckets.delete(entryKey);
+      }
+    } else {
+      while (true) {
+        const oldest = this.buckets.entries().next().value as [string, Bucket] | undefined;
+        if (!oldest || now - oldest[1].startedAt < this.windowMs) break;
+        this.buckets.delete(oldest[0]);
       }
     }
+    this.lastNow = now;
 
     let bucket = this.buckets.get(key);
     if (!bucket) {
       if (this.buckets.size >= this.maxKeys) {
-        const earliestExpiry = Math.min(...Array.from(this.buckets.values(), (entry) => entry.startedAt + this.windowMs));
+        const oldest = this.buckets.values().next().value as Bucket | undefined;
+        if (!oldest) throw new Error("Rate-limit bucket capacity invariant violated");
         return {
           allowed: false,
           remaining: 0,
-          retryAfterSeconds: Math.max(1, Math.ceil((earliestExpiry - now) / 1000)),
+          retryAfterSeconds: Math.max(1, Math.ceil((oldest.startedAt + this.windowMs - now) / 1000)),
         };
       }
       bucket = { startedAt: now, count: 0 };
