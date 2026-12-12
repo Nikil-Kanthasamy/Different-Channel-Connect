@@ -33,8 +33,6 @@ jobs:
         with:
           node-version: 22
       - run: npm install
-      - name: Apply non-breaking API dependency security fixes
-        run: npm audit fix || true
       - name: Report API dependency audit findings
         run: |
           npm audit --json > "$RUNNER_TEMP/api-npm-audit.json" || true
@@ -51,13 +49,8 @@ jobs:
           }));
           console.log(JSON.stringify({ metadata: report.metadata?.vulnerabilities, findings }, null, 2));
           NODE
-      - name: Export resolved API dependency lockfile
-        uses: actions/upload-artifact@v4
-        with:
-          name: api-package-lock
-          path: apps/api/package-lock.json
-          if-no-files-found: error
-          retention-days: 7
+      - name: Fail on high or critical API dependency advisories
+        run: npm audit --audit-level=high
       - run: npm run typecheck
       - run: npm test
       - name: Validate Prisma schema
@@ -136,11 +129,6 @@ jobs:
         with:
           node-version: 22
       - run: npm install
-      - name: Export resolved web dependency lockfile
-        uses: actions/upload-artifact@v4
-        with:
-          name: web-package-lock
-          path: apps/web/package-lock.json
-          if-no-files-found: error
-          retention-days: 7
+      - name: Fail on high or critical web dependency advisories
+        run: npm audit --audit-level=high
       - run: npm run build
