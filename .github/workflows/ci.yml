@@ -1,5 +1,12 @@
 name: CI
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 on:
   push:
     branches: [main, "feat/**"]
@@ -8,6 +15,7 @@ on:
 jobs:
   api:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     services:
       postgres:
         image: postgres:16
@@ -32,7 +40,16 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 22
-      - run: npm install
+      - name: Generate API lockfile for reproducibility review
+        run: npm install --package-lock-only --ignore-scripts
+      - name: Retain generated API lockfile for commit
+        uses: actions/upload-artifact@v4
+        with:
+          name: api-package-lock
+          path: apps/api/package-lock.json
+          if-no-files-found: error
+          retention-days: 14
+      - run: npm ci
       - name: Report API dependency audit findings
         run: |
           npm audit --json > "$RUNNER_TEMP/api-npm-audit.json" || true
@@ -120,6 +137,7 @@ jobs:
 
   web:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: apps/web
@@ -128,7 +146,16 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 22
-      - run: npm install
+      - name: Generate web lockfile for reproducibility review
+        run: npm install --package-lock-only --ignore-scripts
+      - name: Retain generated web lockfile for commit
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-package-lock
+          path: apps/web/package-lock.json
+          if-no-files-found: error
+          retention-days: 14
+      - run: npm ci
       - name: Fail on high or critical web dependency advisories
         run: npm audit --audit-level=high
       - run: npm run build
