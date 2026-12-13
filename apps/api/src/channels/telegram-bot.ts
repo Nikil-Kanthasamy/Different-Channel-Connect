@@ -1,3 +1,7 @@
+import { readProviderResponseBody } from "../email/http-response.js";
+
+const TELEGRAM_RESPONSE_LIMIT = 1024 * 1024;
+
 export interface TelegramBotProfile {
   id: number;
   is_bot: boolean;
@@ -23,7 +27,7 @@ async function telegramRequest<T>(
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(30_000),
   });
-  const text = await response.text();
+  const text = await readProviderResponseBody(response, TELEGRAM_RESPONSE_LIMIT);
   const data = text ? JSON.parse(text) as { ok?: boolean; result?: T; description?: string } : {};
   if (!response.ok || data.ok !== true || data.result === undefined) {
     throw new Error(`Telegram Bot API ${response.status}: ${data.description ?? text.slice(0, 300)}`);
