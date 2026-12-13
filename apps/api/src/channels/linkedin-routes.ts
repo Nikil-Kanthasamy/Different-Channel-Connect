@@ -20,6 +20,27 @@ function unseal(cipher: Uint8Array | null): string {
   return decryptSecret(JSON.parse(Buffer.from(cipher).toString("utf8")), decodeEncryptionKeyring());
 }
 
+export async function markLinkedInReconnectRequired(
+  prisma: PrismaClient,
+  account: { id: string; tenantId: string; agentId: string },
+): Promise<boolean> {
+  return prisma.$transaction(async (tx) => {
+    const lockKey = account.tenantId + ":" + account.agentId + ":linkedin";
+    await tx.$queryRawUnsafe("SELECT pg_advisory_xact_lock(hashtext($1))", lockKey);
+    const updated = await tx.channelAccount.updateMany({
+      where: {
+        id: account.id,
+        tenantId: account.tenantId,
+        agentId: account.agentId,
+        provider: Provider.LINKEDIN,
+        status: "CONNECTED",
+      },
+      data: { status: "RECONNECT_REQUIRED" },
+    });
+    return updated.count === 1;
+  });
+}
+
 export function createLinkedInRouter(
   prisma: PrismaClient,
   requireAuth: RequestHandler,
@@ -348,7 +369,9 @@ export function createLinkedInRouter(
         response.status(502).json({ error: "LinkedIn token refresh failed temporarily. Please retry." });
         return;
       }
-      await prisma.channelAccount.update({ where: { id: account.id }, data: { status: "RECONNECT_REQUIRED" } });
+      await markLinkedInReconnectRequired(prisma, {
+          id: account.id, tenantId: account.tenantId, agentId: account.agentId,
+        });
       response.status(409).json({ error: "LinkedIn access token expired or could not be refreshed. Reconnect the member account to continue publishing." });
       return;
     }
@@ -370,7 +393,9 @@ export function createLinkedInRouter(
       response.status(201).json({ postId: result.postId, acceptedAt: result.acceptedAt });
     } catch (error) {
       if (error instanceof LinkedInApiError && error.status === 401) {
-        await prisma.channelAccount.update({ where: { id: account.id }, data: { status: "RECONNECT_REQUIRED" } });
+        await markLinkedInReconnectRequired(prisma, {
+          id: account.id, tenantId: account.tenantId, agentId: account.agentId,
+        });
         response.status(409).json({ error: "LinkedIn rejected the access token. Reconnect the member account to continue publishing." });
         return;
       }
@@ -432,7 +457,9 @@ export function createLinkedInRouter(
     } catch (error) {
       const status = error instanceof LinkedInApiError && [400, 401, 403, 429].includes(error.status) ? error.status : 502;
       if (error instanceof LinkedInApiError && error.status === 401) {
-        await prisma.channelAccount.update({ where: { id: account.id }, data: { status: "RECONNECT_REQUIRED" } });
+        await markLinkedInReconnectRequired(prisma, {
+          id: account.id, tenantId: account.tenantId, agentId: account.agentId,
+        });
       }
       response.status(status).json({ error: error instanceof LinkedInApiError && error.status === 429 ? "LinkedIn is rate limiting requests. Please retry later." : "LinkedIn image upload failed. Check the image and account permissions." });
     }
@@ -480,7 +507,9 @@ export function createLinkedInRouter(
     } catch (error) {
       const status = error instanceof LinkedInApiError && [400, 401, 403, 429].includes(error.status) ? error.status : 502;
       if (error instanceof LinkedInApiError && error.status === 401) {
-        await prisma.channelAccount.update({ where: { id: account.id }, data: { status: "RECONNECT_REQUIRED" } });
+        await markLinkedInReconnectRequired(prisma, {
+          id: account.id, tenantId: account.tenantId, agentId: account.agentId,
+        });
       }
       response.status(status).json({ error: error instanceof LinkedInApiError && error.status === 429 ? "LinkedIn is rate limiting requests. Please retry later." : "LinkedIn organization post could not be published. Check Page access and permissions." });
     }
