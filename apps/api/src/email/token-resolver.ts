@@ -137,7 +137,7 @@ export async function resolveNativeImapSmtpCredentials(
     where: { id: channelAccountId },
     include: { credential: true },
   });
-  if (account?.provider !== "IMAP_SMTP" || !account.credential?.secretCipher) {
+  if (account?.provider !== "IMAP_SMTP" || account.status !== "CONNECTED" || !account.credential?.secretCipher) {
     throw new Error("Native IMAP/SMTP credentials are missing");
   }
   const value = JSON.parse(open(account.credential.secretCipher)) as Partial<NativeImapSmtpCredentials>;
