@@ -235,6 +235,18 @@ describe("GmailAdapter", () => {
     );
   });
 
+  it("rejects non-canonical Gmail base64url trailing bits", async () => {
+    const adapter = new GmailAdapter(async () => "test-token", async () => new Response(JSON.stringify({
+      // "Zh" decodes permissively to "f", but canonical base64url is "Zg".
+      data: "Zh",
+      size: 1,
+    }), { status: 200 }));
+    await assert.rejects(
+      adapter.getAttachment({ account, messageId: "message-1", attachmentId: "non-canonical" }),
+      /malformed attachment data/,
+    );
+  });
+
   it("rejects Gmail attachment payloads whose declared size does not match decoded bytes", async () => {
     const adapter = new GmailAdapter(async () => "test-token", async () => new Response(JSON.stringify({
       data: Buffer.from("hello").toString("base64url"),
