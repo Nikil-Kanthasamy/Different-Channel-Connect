@@ -101,7 +101,7 @@ export async function refreshLinkedInToken(input: {
     redirect: "error",
     signal: AbortSignal.timeout(15_000),
   });
-  const data = await response.json() as LinkedInTokenResponse & { error?: string; error_description?: string };
+  const data = await readProviderResponseJson<LinkedInTokenResponse & { error?: string; error_description?: string }>(response, LINKEDIN_OAUTH_RESPONSE_LIMIT);
   if (!response.ok) {
     throw new LinkedInApiError(response.status, "LinkedIn token refresh failed: " + (data.error_description ?? data.error ?? response.status));
   }
