@@ -61,6 +61,25 @@ describe("UnipileEmailAdapter", () => {
     assert.equal(result.byteSize, expected.byteLength);
   });
 
+  it("cancels Unipile attachment responses rejected by declared Content-Length", async () => {
+    process.env.UNIPILE_DSN = "api.unipile.com";
+    process.env.UNIPILE_ACCESS_TOKEN = "test-key";
+    let cancelled = false;
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) { controller.enqueue(new Uint8Array([1])); },
+      cancel() { cancelled = true; },
+    });
+    const adapter = new UnipileEmailAdapter(async () => new Response(body, {
+      status: 200,
+      headers: { "content-length": String(10 * 1024 * 1024 + 1) },
+    }));
+    await assert.rejects(
+      adapter.getAttachment({ account, messageId: "email-1", attachmentId: "declared-large" }),
+      /10 MiB retrieval limit/,
+    );
+    assert.equal(cancelled, true);
+  });
+
   it("stops reading Unipile attachments above 10 MiB", async () => {
     process.env.UNIPILE_DSN = "api.unipile.com";
     process.env.UNIPILE_ACCESS_TOKEN = "test-key";
