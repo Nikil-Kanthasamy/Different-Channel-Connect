@@ -134,7 +134,7 @@ export class MicrosoftGraphAdapter implements EmailProviderAdapter {
       throw new Error("Microsoft Graph " + response.status + ": " + detail.slice(0, 500));
     }
     if (response.status === 204 || response.status === 202) return undefined as T;
-    return await response.json() as T;
+    return await readProviderResponseJson<T>(response, 32 * 1024 * 1024);
   }
 
   async listFolders(account: ConnectedAccount): Promise<EmailFolder[]> {
