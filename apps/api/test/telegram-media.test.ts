@@ -171,4 +171,19 @@ describe("Telegram media cleanup", () => {
       await rm(directory, { recursive: true, force: true });
     }
   });
+
+  it("cancels oversized getFile metadata responses", async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), "telegram-media-bound-"));
+    let cancelled = false;
+    const oversized = new ReadableStream<Uint8Array>({
+      start(controller) { controller.enqueue(new TextEncoder().encode("x".repeat(64 * 1024 + 1))); },
+      cancel() { cancelled = true; },
+    });
+    try {
+      await assert.rejects(() => downloadTelegramAttachment("token", { fileId: "file-1", fileName: "file.bin" }, {
+        directory, fetcher: async () => new Response(oversized),
+      }), /size limit/);
+      assert.equal(cancelled, true);
+    } finally { await rm(directory, { recursive: true, force: true }); }
+  });
 });
