@@ -10,13 +10,34 @@ function seal(value: string) {
   return new Uint8Array(Buffer.from(JSON.stringify(payload), "utf8"));
 }
 
+export async function markEmailReconnectRequired(
+  prisma: PrismaClient,
+  account: { id: string; tenantId: string; agentId: string; provider: "GMAIL" | "OUTLOOK" },
+): Promise<boolean> {
+  return prisma.$transaction(async (tx) => {
+    const lockKey = account.tenantId + ":" + account.agentId + ":" + account.provider.toLowerCase();
+    await tx.$queryRawUnsafe("SELECT pg_advisory_xact_lock(hashtext($1))", lockKey);
+    const updated = await tx.channelAccount.updateMany({
+      where: {
+        id: account.id,
+        tenantId: account.tenantId,
+        agentId: account.agentId,
+        provider: account.provider,
+        status: "CONNECTED",
+      },
+      data: { status: "RECONNECT_REQUIRED", syncRetryAttempts: 0, syncRetryAt: null },
+    });
+    return updated.count === 1;
+  });
+}
+
 export async function resolveEmailAccessToken(prisma: PrismaClient, channelAccountId: string): Promise<string> {
   const account = await prisma.channelAccount.findUnique({
     where: { id: channelAccountId },
     include: { credential: true },
   });
   const credential = account?.credential;
-  if (!account || !credential?.accessTokenCipher) throw new Error("Mailbox credentials are missing");
+  if (!account || account.status !== "CONNECTED" || !credential?.accessTokenCipher) throw new Error("Connected mailbox credentials are missing");
   const expiresSoon = credential.expiresAt && credential.expiresAt.getTime() <= Date.now() + 120_000;
   if (!expiresSoon) return open(credential.accessTokenCipher);
   if (!credential.refreshTokenCipher) throw new Error("Mailbox authorization expired; reconnect the account");
@@ -72,9 +93,9 @@ export async function resolveEmailAccessToken(prisma: PrismaClient, channelAccou
     // that successfully refreshed account as requiring reconnection.
     if (!sameCredential && concurrentToken) return concurrentToken;
     if (sameCredential) {
-      await prisma.channelAccount.update({
-        where: { id: account.id },
-        data: { status: "RECONNECT_REQUIRED" },
+      await markEmailReconnectRequired(prisma, {
+        id: account.id, tenantId: account.tenantId, agentId: account.agentId,
+        provider: account.provider as "GMAIL" | "OUTLOOK",
       });
     }
     throw new Error(result.error_description ?? result.error ?? "Mailbox token refresh failed");
