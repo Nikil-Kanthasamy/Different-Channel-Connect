@@ -1,3 +1,7 @@
+import { readProviderResponseBody } from "../email/http-response.js";
+
+const UNIPILE_RESPONSE_LIMIT = 10 * 1024 * 1024;
+
 export function unipileOrigin(env: NodeJS.ProcessEnv = process.env): string {
   const dsn = env.UNIPILE_DSN?.trim();
   if (!dsn) throw new Error("UNIPILE_DSN is required");
@@ -33,7 +37,7 @@ export async function unipileRequest<T>(
       ...init.headers,
     },
   });
-  const text = await response.text();
+  const text = await readProviderResponseBody(response, UNIPILE_RESPONSE_LIMIT);
   const data = text ? JSON.parse(text) as unknown : undefined;
   if (!response.ok) {
     const detail = typeof data === "object" && data !== null && "message" in data
