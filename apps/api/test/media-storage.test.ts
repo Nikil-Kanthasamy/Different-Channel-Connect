@@ -44,6 +44,26 @@ describe("S3-compatible media storage", () => {
     }
   });
 
+  it("cancels oversized private object-storage downloads while streaming", async () => {
+    let cancelled = false;
+    const storage = new S3CompatibleMediaStorage({
+      endpoint: "https://objects.example.test", bucket: "private-media-bucket",
+      region: "us-east-1", accessKey: "a", secretKey: "b",
+      fetcher: async () => new Response(new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new Uint8Array(20 * 1024 * 1024));
+          controller.enqueue(new Uint8Array(1));
+        },
+        cancel() { cancelled = true; },
+      }), { status: 200 }),
+    });
+    await assert.rejects(
+      () => storage.get("123e4567-e89b-12d3-a456-426614174000"),
+      /20 MB limit/,
+    );
+    assert.equal(cancelled, true);
+  });
+
   it("rejects malformed or header-injecting content types before upload", async () => {
     let requests = 0;
     const storage = new S3CompatibleMediaStorage({
