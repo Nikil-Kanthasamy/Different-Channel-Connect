@@ -95,7 +95,31 @@ export class S3CompatibleMediaStorage implements MediaStorage {
   }
   async get(key: string): Promise<Buffer> {
     const response = await this.request("GET", key);
-    return Buffer.from(await response.arrayBuffer());
+    const maxBytes = 20 * 1024 * 1024;
+    const declaredLength = Number(response.headers.get("content-length"));
+    if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
+      await response.body?.cancel();
+      throw new Error("Stored media exceeds the supported 20 MB limit");
+    }
+    if (!response.body) return Buffer.alloc(0);
+    const reader = response.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let totalBytes = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        totalBytes += value.byteLength;
+        if (totalBytes > maxBytes) {
+          await reader.cancel();
+          throw new Error("Stored media exceeds the supported 20 MB limit");
+        }
+        chunks.push(value);
+      }
+    } finally {
+      reader.releaseLock();
+    }
+    return Buffer.concat(chunks.map((chunk) => Buffer.from(chunk)), totalBytes);
   }
   async delete(key: string): Promise<void> {
     await this.request("DELETE", key);
