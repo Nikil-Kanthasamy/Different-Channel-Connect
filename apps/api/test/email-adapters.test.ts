@@ -300,6 +300,23 @@ describe("GmailAdapter", () => {
     );
   });
 
+  it("cancels oversized streamed Gmail attachment metadata responses", async () => {
+    let cancelled = false;
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array(8 * 1024 * 1024));
+        controller.enqueue(new Uint8Array(7 * 1024 * 1024));
+      },
+      cancel() { cancelled = true; },
+    });
+    const adapter = new GmailAdapter(async () => "test-token", async () => new Response(body, { status: 200 }));
+    await assert.rejects(
+      adapter.getAttachment({ account, messageId: "message-1", attachmentId: "streamed-large" }),
+      /10 MiB retrieval limit/,
+    );
+    assert.equal(cancelled, true);
+  });
+
   it("rejects Gmail attachment downloads above 10 MiB", async () => {
     const adapter = new GmailAdapter(async () => "test-token", async () => new Response(JSON.stringify({
       data: Buffer.alloc(10 * 1024 * 1024 + 1).toString("base64url"),
@@ -790,14 +807,15 @@ describe("MicrosoftGraphAdapter", () => {
     );
   });
 
-  it("stops reading Outlook attachment downloads above 10 MiB", async () => {
+  it("cancels streamed Outlook attachment downloads above 10 MiB", async () => {
+    let cancelled = false;
     const adapter = new MicrosoftGraphAdapter(async () => "test-token", async () => new Response(
       new ReadableStream({
         start(controller) {
           controller.enqueue(new Uint8Array(6 * 1024 * 1024));
           controller.enqueue(new Uint8Array(5 * 1024 * 1024));
-          controller.close();
         },
+        cancel() { cancelled = true; },
       }),
       { status: 200 },
     ));
@@ -809,6 +827,7 @@ describe("MicrosoftGraphAdapter", () => {
       }),
       /10 MiB retrieval limit/,
     );
+    assert.equal(cancelled, true);
   });
 
   it("sends Outlook mail through Microsoft Graph", async () => {
