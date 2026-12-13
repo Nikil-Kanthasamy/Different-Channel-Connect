@@ -90,6 +90,7 @@ All paths below are scoped to an authenticated tenant and agent and require a co
 - `GET /agents/:agentId/email/accounts/:accountId/threads/:threadId/messages?cursor=&limit=`
 - `GET /agents/:agentId/email/accounts/:accountId/messages/:messageId/attachments/:attachmentId` — tenant-scoped attachment content retrieval for Gmail, Outlook, native IMAP/SMTP, and Unipile; response contains base64 content and decoded byte size, limited to 10 MiB.
 - `POST /agents/:agentId/email/accounts/:accountId/send`
+- `GET /agents/:agentId/email/accounts/:accountId/deliveries?idempotencyKey=` — returns tenant-scoped delivery status, provider message ID when known, and safe error code for an idempotency key. This lookup remains available for disconnected accounts so uncertain sends can be reconciled.
 - `POST /agents/:agentId/email/accounts/:accountId/reply`
 - `POST /agents/:agentId/email/accounts/:accountId/reply-all`
 - `POST /agents/:agentId/email/accounts/:accountId/forward`
