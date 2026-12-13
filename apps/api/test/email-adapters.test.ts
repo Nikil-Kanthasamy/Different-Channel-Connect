@@ -228,6 +228,19 @@ describe("GmailAdapter", () => {
     assert.equal(result.byteSize, expected.byteLength);
   });
 
+  it("bounds Gmail attachment error response bodies", async () => {
+    const adapter = new GmailAdapter(async () => "test-token", async () =>
+      new Response("x".repeat(4096), { status: 502 }));
+    await assert.rejects(
+      adapter.getAttachment({ account, messageId: "message-1", attachmentId: "provider-error" }),
+      (error: unknown) => {
+        assert.ok(error instanceof Error);
+        assert.equal(error.message, "Gmail API 502: " + "x".repeat(500));
+        return true;
+      },
+    );
+  });
+
   it("rejects Gmail attachment responses that omit content data", async () => {
     const adapter = new GmailAdapter(async () => "test-token", async () => new Response(JSON.stringify({
       size: 0,
@@ -724,6 +737,23 @@ describe("MicrosoftGraphAdapter", () => {
     });
     assert.equal(Buffer.from(result.contentBase64, "base64").toString(), "outlook attachment");
     assert.equal(result.byteSize, expected.byteLength);
+  });
+
+  it("bounds Outlook attachment error response bodies", async () => {
+    const adapter = new MicrosoftGraphAdapter(async () => "test-token", async () =>
+      new Response("x".repeat(4096), { status: 502 }));
+    await assert.rejects(
+      adapter.getAttachment({
+        account: { ...account, provider: "outlook" },
+        messageId: "message-1",
+        attachmentId: "provider-error",
+      }),
+      (error: unknown) => {
+        assert.ok(error instanceof Error);
+        assert.equal(error.message, "Microsoft Graph 502: " + "x".repeat(500));
+        return true;
+      },
+    );
   });
 
   it("stops reading Outlook attachment downloads above 10 MiB", async () => {
