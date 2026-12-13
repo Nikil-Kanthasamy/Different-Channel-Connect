@@ -123,3 +123,21 @@ describe("Telegram webhook HTTP boundary", () => {
   });
 
 });
+
+describe("Telegram webhook request size boundary", () => {
+  it("rejects an update larger than the raw-body limit before account lookup", async () => {
+    let accountLookups = 0;
+    const prisma = {
+      channelAccount: { findFirst: async () => { accountLookups += 1; return null; } },
+    } as unknown as PrismaClient;
+    await withServer(prisma, async (baseUrl) => {
+      const response = await fetch(baseUrl + "/api/v1/webhooks/telegram/123456", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-telegram-bot-api-secret-token": "expected-telegram-secret" },
+        body: "x".repeat(1024 * 1024 + 1),
+      });
+      assert.equal(response.status, 413);
+      assert.equal(accountLookups, 0);
+    });
+  });
+});
