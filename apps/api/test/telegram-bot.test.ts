@@ -60,4 +60,13 @@ describe("Telegram Bot API client", () => {
       token: "token", chatId: "123", text: "x".repeat(4097),
     }), /between 1 and 4096/);
   });
+  it("cancels provider response streams that exceed 1024 * 1024 bytes", async () => {
+    let cancelled = false;
+    const oversized = new ReadableStream<Uint8Array>({
+      start(controller) { controller.enqueue(new TextEncoder().encode("x".repeat(1024 * 1024+1))); },
+      cancel() { cancelled = true; },
+    });
+    await assert.rejects(() => getTelegramBotProfile("123456:abcdefghijklmnopqrstuvwxyz", async () => new Response(oversized)), /size limit/);
+    assert.equal(cancelled, true);
+  });
 });
