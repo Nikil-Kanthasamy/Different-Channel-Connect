@@ -3,7 +3,7 @@ import { Prisma, PrismaClient, Provider } from "@prisma/client";
 import type { ConnectedAccount } from "../channels/adapter.js";
 import { getProvider } from "../channels/catalog.js";
 import { createEmailAdapterRegistry } from "./registry.js";
-import { resolveEmailAccessToken, resolveNativeImapSmtpCredentials } from "./token-resolver.js";
+import { markEmailReconnectRequired, resolveEmailAccessToken, resolveNativeImapSmtpCredentials } from "./token-resolver.js";
 import type { EmailProviderAdapter, EmailThread } from "./types.js";
 import { runWithRedisLease, type RedisLeaseClient } from "./distributed-lease.js";
 import { findMissingImapMessageIds, parseNativeImapUidCheckpoint } from "./native-imap-smtp-adapter.js";
@@ -752,7 +752,7 @@ export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWor
           OR: [{ syncRetryAt: null }, { syncRetryAt: { lte: now } }],
         },
         select: {
-          id: true, provider: true, externalAccountId: true, displayName: true,
+          id: true, tenantId: true, agentId: true, provider: true, externalAccountId: true, displayName: true,
           emailAddress: true, metadata: true, lastSyncAt: true,
           syncRetryAttempts: true, syncRetryAt: true,
         },
@@ -800,10 +800,10 @@ export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWor
           }
           const message = error instanceof Error ? error.message : String(error);
           if (/^(?:Gmail API|Microsoft Graph) 401:/.test(message)) {
-            await prisma.channelAccount.updateMany({
-              where: { id: account.id, status: "CONNECTED" },
-              data: { status: "RECONNECT_REQUIRED", syncRetryAttempts: 0, syncRetryAt: null },
-            }).catch(() => undefined);
+            await markEmailReconnectRequired(prisma, {
+              id: account.id, tenantId: account.tenantId, agentId: account.agentId,
+              provider: account.provider as "GMAIL" | "OUTLOOK",
+            }).catch(() => false);
           } else {
             const attempts = Math.min(account.syncRetryAttempts + 1, 10);
             const delayMs = getEmailSyncRetryDelayMs(attempts);
