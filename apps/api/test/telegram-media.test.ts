@@ -62,6 +62,40 @@ describe("Telegram media handling", () => {
     }
   });
 
+  it("cancels a Telegram media response rejected by declared content length", async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), "telegram-preflight-bound-"));
+    let cancelled = false;
+    const oversized = new ReadableStream<Uint8Array>({
+      start(controller) { controller.enqueue(new Uint8Array([1])); },
+      cancel() { cancelled = true; },
+    });
+    try {
+      await assert.rejects(() => downloadTelegramAttachment("token", { fileId: "file-1", fileName: "large.bin" }, {
+        directory,
+        fetcher: async (input) => String(input).endsWith("/getFile")
+          ? new Response(JSON.stringify({ ok: true, result: { file_path: "large/file.bin" } }))
+          : new Response(oversized, { headers: { "content-length": String(TELEGRAM_MAX_FILE_BYTES + 1) } }),
+      }), /exceeds the supported 20 MB limit/);
+      assert.equal(cancelled, true);
+    } finally { await rm(directory, { recursive: true, force: true }); }
+  });
+
+  it("releases the Telegram media reader lock when a streamed read fails", async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), "telegram-reader-release-"));
+    const failedBody = new ReadableStream<Uint8Array>({
+      start(controller) { controller.error(new Error("stream failure")); },
+    });
+    try {
+      await assert.rejects(() => downloadTelegramAttachment("token", { fileId: "file-1", fileName: "file.bin" }, {
+        directory,
+        fetcher: async (input) => String(input).endsWith("/getFile")
+          ? new Response(JSON.stringify({ ok: true, result: { file_path: "file/file.bin" } }))
+          : new Response(failedBody),
+      }), /stream failure/);
+      assert.equal(failedBody.locked, false);
+    } finally { await rm(directory, { recursive: true, force: true }); }
+  });
+
   it("rejects an empty media object instead of persisting a zero-byte attachment", async () => {
     const directory = await mkdtemp(path.join(os.tmpdir(), "telegram-empty-media-"));
     try {
