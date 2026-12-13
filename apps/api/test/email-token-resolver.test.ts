@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 import type { PrismaClient } from "@prisma/client";
 import { describe, it } from "node:test";
 import { decryptSecret, encryptSecret } from "../src/security/token-crypto.js";
-import { resolveEmailAccessToken } from "../src/email/token-resolver.js";
+import { markEmailReconnectRequired, resolveEmailAccessToken } from "../src/email/token-resolver.js";
 
 function cipher(value: string, key: Buffer): Uint8Array {
   return new Uint8Array(Buffer.from(JSON.stringify(encryptSecret(value, key, process.env.TOKEN_ENCRYPTION_KEY_ID || "local-v1")), "utf8"));
@@ -27,7 +27,10 @@ describe("email OAuth access-token refresh", () => {
 
     const account = {
       id: "mailbox-1",
+      tenantId: "tenant-1",
+      agentId: "agent-1",
       provider: "GMAIL",
+      status: "CONNECTED",
       credential: {
         accessTokenCipher: cipher("expired-access-token", key),
         refreshTokenCipher: cipher("refresh-token-original", key),
@@ -90,7 +93,10 @@ describe("email OAuth access-token refresh", () => {
     process.env.GOOGLE_CLIENT_SECRET = "google-secret";
     const account = {
       id: "mailbox-no-expiry",
+      tenantId: "tenant-1",
+      agentId: "agent-1",
       provider: "GMAIL",
+      status: "CONNECTED",
       credential: {
         accessTokenCipher: cipher("expired-access-token", key),
         refreshTokenCipher: cipher("refresh-token", key),
@@ -130,7 +136,10 @@ describe("email OAuth access-token refresh", () => {
     process.env.GOOGLE_CLIENT_SECRET = "google-secret";
     const account = {
       id: "mailbox-race",
+      tenantId: "tenant-1",
+      agentId: "agent-1",
       provider: "GMAIL",
+      status: "CONNECTED",
       credential: {
         accessTokenCipher: cipher("old-access-token", key),
         refreshTokenCipher: cipher("old-refresh-token", key),
