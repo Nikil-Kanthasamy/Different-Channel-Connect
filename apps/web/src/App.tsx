@@ -465,7 +465,7 @@ export default function App() {
         }
       }
       if (!deliveryTrackingPending) {
-        if (emailPendingStorageKey) localStorage.removeItem(emailPendingStorageKey);
+        if (emailPendingStorageKey) clearPendingEmailKey(emailPendingStorageKey);
         setNotice(selectedFile ? (isSocial ? "WhatsApp media submitted to provider." : "Email attachment submitted to provider.") : "Message submitted to provider.");
       }
       setTo(""); setSubject(""); setBody(""); setSelectedFile(null);
