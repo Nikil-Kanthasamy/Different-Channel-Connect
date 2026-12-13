@@ -5,12 +5,26 @@ import { GmailAdapter } from "../src/email/google-adapter.js";
 import { MicrosoftGraphAdapter } from "../src/email/microsoft-adapter.js";
 import { createEmailAdapterRegistry } from "../src/email/registry.js";
 import { findMissingImapMessageIds } from "../src/email/native-imap-smtp-adapter.js";
+import { readProviderErrorDetail } from "../src/email/http-response.js";
 
 const account: ConnectedAccount = {
   provider: "gmail",
   externalAccountId: "account-1",
   capabilities: ["list_conversations", "read_messages", "send_messages"],
 };
+
+describe("bounded provider error responses", () => {
+  it("reads no more than the configured byte limit", async () => {
+    const response = new Response("x".repeat(4096), { status: 502 });
+    const detail = await readProviderErrorDetail(response, 64);
+    assert.equal(Buffer.byteLength(detail), 64);
+  });
+
+  it("returns an empty detail when the provider supplies no response body", async () => {
+    const response = new Response(null, { status: 502 });
+    assert.equal(await readProviderErrorDetail(response), "");
+  });
+});
 
 describe("IMAP deletion reconciliation", () => {
   it("returns only indexed UIDs absent from the matching live folder inventory", () => {
