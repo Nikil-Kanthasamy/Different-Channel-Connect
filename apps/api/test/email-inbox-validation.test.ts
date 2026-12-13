@@ -48,6 +48,62 @@ async function postSend(body: unknown) {
   }
 }
 
+async function getDeliveryStatus() {
+  const prisma = {
+    channelAccount: {
+      findFirst: async (args: { where: { tenantId: string; agentId: string; id: string } }) => {
+        assert.deepEqual(args.where, {
+          tenantId: "tenant-1",
+          agentId: "agent-1",
+          id: "account-1",
+          provider: { in: ["GMAIL", "OUTLOOK", "IMAP_SMTP"] },
+        });
+        return { id: "account-1" };
+      },
+    },
+    outboundDelivery: {
+      findUnique: async (args: { where: { channelAccountId_idempotencyKey: { channelAccountId: string; idempotencyKey: string } } }) => {
+        assert.deepEqual(args.where.channelAccountId_idempotencyKey, {
+          channelAccountId: "account-1",
+          idempotencyKey: "delivery-key-1",
+        });
+        return {
+          status: "PROCESSING",
+          externalMessageId: null,
+          errorCode: null,
+          createdAt: new Date("2026-12-13T00:00:00.000Z"),
+          updatedAt: new Date("2026-12-13T00:01:00.000Z"),
+        };
+      },
+    },
+  } as unknown as PrismaClient;
+  const auth: RequestHandler = (request, _response, next) => {
+    Object.assign(request, {
+      auth: {
+        userId: "user-1",
+        tenantId: "tenant-1",
+        sessionId: "session-1",
+        email: "owner@example.test",
+      },
+    });
+    next();
+  };
+  const app = express();
+  app.use(createEmailInboxRouter(prisma, auth));
+  const server = app.listen(0);
+  await once(server, "listening");
+  try {
+    const address = server.address();
+    assert.ok(address && typeof address === "object");
+    return await fetch(
+      "http://127.0.0.1:" + address.port +
+      "/agents/agent-1/email/accounts/account-1/deliveries/delivery-key-1",
+    );
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+}
+
 async function getAttachmentWithoutMailbox() {
   const prisma = {
     channelAccount: { findFirst: async () => null },
@@ -122,6 +178,21 @@ describe("email send failure certainty", () => {
     assert.equal(isDefinitiveEmailSendRejection(new Error("Microsoft Graph 500: server error")), false);
     assert.equal(isDefinitiveEmailSendRejection(Object.assign(new Error("socket reset"), { code: "ECONNRESET" })), false);
     assert.equal(isDefinitiveEmailSendRejection(new Error("request timed out")), false);
+  });
+});
+
+describe("tenant-scoped email delivery status", () => {
+  it("returns status metadata for an idempotency key without exposing delivery content", async () => {
+    const response = await getDeliveryStatus();
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("cache-control"), "private, no-store");
+    assert.deepEqual(await response.json(), {
+      status: "PROCESSING",
+      externalMessageId: undefined,
+      errorCode: undefined,
+      createdAt: "2026-12-13T00:00:00.000Z",
+      updatedAt: "2026-12-13T00:01:00.000Z",
+    });
   });
 });
 
