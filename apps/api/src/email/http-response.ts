@@ -52,6 +52,6 @@ export async function readProviderResponseBody(response: Response, maxBytes: num
 /** Parse JSON only after enforcing a response byte limit. */
 export async function readProviderResponseJson<T>(response: Response, maxBytes: number): Promise<T> {
   const body = await readProviderResponseBody(response, maxBytes);
-  try { return (body ? JSON.parse(body) : {}) as T; }
+  try { return JSON.parse(body) as T; }
   catch { throw new Error("Provider returned an invalid JSON response"); }
 }
