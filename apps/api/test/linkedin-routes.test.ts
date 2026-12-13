@@ -3,7 +3,7 @@ import express, { type RequestHandler } from "express";
 import type { PrismaClient } from "@prisma/client";
 import { createServer, type Server } from "node:http";
 import { afterEach, describe, it } from "node:test";
-import { createLinkedInRouter } from "../src/channels/linkedin-routes.js";
+import { createLinkedInRouter, markLinkedInReconnectRequired } from "../src/channels/linkedin-routes.js";
 
 const originalAppBaseUrl = process.env.APP_BASE_URL;
 const originalEncryptionKey = process.env.TOKEN_ENCRYPTION_KEY;
@@ -154,5 +154,68 @@ describe("LinkedIn provider connection capacity locking", () => {
     } finally {
       await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
     }
+  });
+});
+
+
+describe("LinkedIn reconnect-required state transitions", () => {
+  it("takes the disconnect-compatible provider lock and only updates a connected account", async () => {
+    const events: string[] = [];
+    let updateArgs: unknown;
+    const prisma = {
+      $transaction: async (callback: (tx: unknown) => Promise<unknown>) => callback({
+        $queryRawUnsafe: async (_query: string, lockKey: string) => {
+          events.push("lock");
+          assert.equal(lockKey, "tenant-a:agent-a:linkedin");
+        },
+        channelAccount: {
+          updateMany: async (args: unknown) => {
+            events.push("conditional-status-update");
+            updateArgs = args;
+            return { count: 1 };
+          },
+        },
+      }),
+    } as unknown as PrismaClient;
+    const changed = await markLinkedInReconnectRequired(prisma, {
+      id: "account-a", tenantId: "tenant-a", agentId: "agent-a",
+    });
+    assert.equal(changed, true);
+    assert.deepEqual(events, ["lock", "conditional-status-update"]);
+    assert.deepEqual(updateArgs, {
+      where: {
+        id: "account-a", tenantId: "tenant-a", agentId: "agent-a",
+        provider: "LINKEDIN", status: "CONNECTED",
+      },
+      data: { status: "RECONNECT_REQUIRED" },
+    });
+  });
+
+  it("leaves an account unchanged when disconnect already won the race", async () => {
+    let updateArgs: unknown;
+    const prisma = {
+      $transaction: async (callback: (tx: unknown) => Promise<unknown>) => callback({
+        $queryRawUnsafe: async (_query: string, lockKey: string) => {
+          assert.equal(lockKey, "tenant-a:agent-a:linkedin");
+        },
+        channelAccount: {
+          updateMany: async (args: unknown) => {
+            updateArgs = args;
+            return { count: 0 };
+          },
+        },
+      }),
+    } as unknown as PrismaClient;
+    const changed = await markLinkedInReconnectRequired(prisma, {
+      id: "account-a", tenantId: "tenant-a", agentId: "agent-a",
+    });
+    assert.equal(changed, false);
+    assert.deepEqual(updateArgs, {
+      where: {
+        id: "account-a", tenantId: "tenant-a", agentId: "agent-a",
+        provider: "LINKEDIN", status: "CONNECTED",
+      },
+      data: { status: "RECONNECT_REQUIRED" },
+    });
   });
 });
