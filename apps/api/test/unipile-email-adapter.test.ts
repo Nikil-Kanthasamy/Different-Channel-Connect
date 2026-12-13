@@ -80,16 +80,17 @@ describe("UnipileEmailAdapter", () => {
     assert.equal(cancelled, true);
   });
 
-  it("stops reading Unipile attachments above 10 MiB", async () => {
+  it("cancels streamed Unipile attachments above 10 MiB", async () => {
     process.env.UNIPILE_DSN = "api.unipile.com";
     process.env.UNIPILE_ACCESS_TOKEN = "test-key";
+    let cancelled = false;
     const adapter = new UnipileEmailAdapter(async () => new Response(
       new ReadableStream({
         start(controller) {
           controller.enqueue(new Uint8Array(6 * 1024 * 1024));
           controller.enqueue(new Uint8Array(5 * 1024 * 1024));
-          controller.close();
         },
+        cancel() { cancelled = true; },
       }),
       { status: 200 },
     ));
@@ -97,6 +98,7 @@ describe("UnipileEmailAdapter", () => {
       adapter.getAttachment({ account, messageId: "email-1", attachmentId: "too-large" }),
       /10 MiB retrieval limit/,
     );
+    assert.equal(cancelled, true);
   });
 
   it("preserves original attachments when forwarding an Unipile email", async () => {
