@@ -188,8 +188,6 @@ describe("tenant-scoped email delivery status", () => {
     assert.equal(response.headers.get("cache-control"), "private, no-store");
     assert.deepEqual(await response.json(), {
       status: "PROCESSING",
-      externalMessageId: undefined,
-      errorCode: undefined,
       createdAt: "2026-12-13T00:00:00.000Z",
       updatedAt: "2026-12-13T00:01:00.000Z",
     });
