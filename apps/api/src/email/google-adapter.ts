@@ -128,7 +128,7 @@ export class GmailAdapter implements EmailProviderAdapter {
       throw new Error("Gmail API " + response.status + ": " + detail.slice(0, 500));
     }
     if (response.status === 204) return undefined as T;
-    return await response.json() as T;
+    return await readProviderResponseJson<T>(response, 32 * 1024 * 1024);
   }
 
   async listFolders(account: ConnectedAccount): Promise<EmailFolder[]> {
