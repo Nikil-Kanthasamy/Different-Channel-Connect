@@ -64,7 +64,7 @@ export function isDefinitiveEmailSendRejection(error: unknown): boolean {
     }
   }
   const message = error instanceof Error ? error.message : "";
-  const providerResponse = /^(?:Gmail API|Microsoft Graph) (4\\d\\d):/.exec(message);
+  const providerResponse = /^(?:Gmail API|Microsoft Graph) (4\d\d):/.exec(message);
   if (!providerResponse) return false;
   const status = Number(providerResponse[1]);
   // A timeout-like HTTP response can still leave the provider's side effect uncertain.
