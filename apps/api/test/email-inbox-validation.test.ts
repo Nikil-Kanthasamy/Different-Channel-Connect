@@ -31,7 +31,7 @@ async function postSend(body: unknown) {
     next();
   };
   const app = express();
-  app.use(express.json({ limit: "14mb" }));
+  app.use(express.json({ limit: "16mb" }));
   app.use(createEmailInboxRouter(prisma, auth));
   const server = app.listen(0);
   await once(server, "listening");
@@ -285,7 +285,7 @@ describe("email send attachment validation", () => {
 
 
 describe("email compose request size boundary", () => {
-  it("rejects JSON above the scoped 14 MiB parser limit before mailbox lookup", async () => {
+  it("rejects JSON above the scoped 16 MiB parser limit before mailbox lookup", async () => {
     let accountLookups = 0;
     const prisma = {
       channelAccount: {
@@ -319,7 +319,7 @@ describe("email compose request size boundary", () => {
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ textBody: "x".repeat(14 * 1024 * 1024 + 1) }),
+          body: JSON.stringify({ textBody: "x".repeat(16 * 1024 * 1024 + 1) }),
         },
       );
       assert.equal(response.status, 413);
