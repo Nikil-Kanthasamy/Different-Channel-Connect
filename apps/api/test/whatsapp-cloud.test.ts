@@ -88,6 +88,48 @@ describe("WhatsApp Cloud API primitives", () => {
     assert.equal(result.byteSize, 8);
   });
 
+
+  it("bounds and cancels oversized Meta response bodies for all WhatsApp send/upload operations", async () => {
+    const makeResponse = () => {
+      let cancelled = false;
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) { controller.enqueue(new TextEncoder().encode("x".repeat(20 * 1024))); },
+        cancel() { cancelled = true; },
+      });
+      return { response: new Response(stream, { status: 502 }), wasCancelled: () => cancelled };
+    };
+    const cases = [
+      () => {
+        const body = makeResponse();
+        return uploadWhatsAppMedia({
+          phoneNumberId: "123456789", accessToken: "token", bytes: Buffer.from("pdf"),
+          mimeType: "application/pdf", fileName: "file.pdf", graphApiVersion: "v23.0",
+        }, async () => body.response).then(() => { throw new Error("expected upload failure"); }).catch(() => {
+          assert.equal(body.wasCancelled(), true);
+        });
+      },
+      () => {
+        const body = makeResponse();
+        return sendWhatsAppMedia({
+          phoneNumberId: "123456789", accessToken: "token", recipient: "15551234567",
+          graphApiVersion: "v23.0", media: { type: "image", url: "https://cdn.example.test/file.jpg" },
+        }, async () => body.response).then(() => { throw new Error("expected media send failure"); }).catch(() => {
+          assert.equal(body.wasCancelled(), true);
+        });
+      },
+      () => {
+        const body = makeResponse();
+        return sendWhatsAppText({
+          phoneNumberId: "123456789", accessToken: "token", recipient: "15551234567",
+          text: "hello", graphApiVersion: "v23.0",
+        }, async () => body.response).then(() => { throw new Error("expected text send failure"); }).catch(() => {
+          assert.equal(body.wasCancelled(), true);
+        });
+      },
+    ];
+    for (const run of cases) await run();
+  });
+
   it("rejects unsupported media types and oversized workspace uploads before calling Meta", async () => {
     let calls = 0;
     const fetcher = async () => { calls += 1; return new Response("{}"); };
