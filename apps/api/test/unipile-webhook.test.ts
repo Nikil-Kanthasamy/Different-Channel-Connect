@@ -6,6 +6,7 @@ import type { PrismaClient } from "@prisma/client";
 import { describe, it } from "node:test";
 import { handleUnipileWebhook, InvalidUnipileWebhookSignatureError, isDuplicateProviderEventError, resolveUnipileProvider, unipileWebhookErrorResponse, verifyUnipileSignature } from "../src/channels/unipile-webhook.js";
 import { assertUnipileAccountIdentity } from "../src/channels/unipile-routes.js";
+import { createApiRateLimit } from "../src/security/rate-limit.js";
 
 describe("Unipile webhook error responses", () => {
   it("classifies signature and payload errors without exposing internal exception details", () => {
@@ -284,6 +285,49 @@ describe("Unipile webhook request size boundary", () => {
       assert.equal(response.status, 413);
       assert.deepEqual(await response.json(), { error: "Request body is too large" });
       assert.equal(webhookCalls, 0);
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    }
+  });
+});
+
+
+describe("Unipile hosted callback rate-limit ordering", () => {
+  it("applies the public callback rate limit before JSON parsing", async () => {
+    const app = express();
+    let callbackCalls = 0;
+    app.use("/api/v1/channels/unipile/callback", createApiRateLimit({ maxRequests: 1 }));
+    app.use(express.json({ limit: "1mb" }));
+    app.post("/api/v1/channels/unipile/callback/:callbackToken", (_request, response) => {
+      callbackCalls += 1;
+      response.status(200).json({ received: true });
+    });
+    app.use((error: unknown, _request: express.Request, response: express.Response, next: express.NextFunction) => {
+      if (response.headersSent) { next(error); return; }
+      const status = typeof error === "object" && error !== null && "status" in error && typeof error.status === "number"
+        ? error.status : 500;
+      response.status(status === 413 ? 413 : 500).json({ error: status === 413 ? "Request body is too large" : "Internal server error" });
+    });
+    const server = createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const address = server.address();
+      assert.ok(address && typeof address !== "string");
+      const url = `http://127.0.0.1:${address.port}/api/v1/channels/unipile/callback/token`;
+      const first = await fetch(url, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ name: "attempt-1", account_id: "account-1" }),
+      });
+      assert.equal(first.status, 200);
+      const second = await fetch(url, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ payload: "x".repeat(1024 * 1024 + 1) }),
+      });
+      assert.equal(second.status, 429);
+      assert.deepEqual(await second.json(), { error: "API request rate limit exceeded. Please retry later." });
+      assert.equal(callbackCalls, 1);
     } finally {
       await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
     }
