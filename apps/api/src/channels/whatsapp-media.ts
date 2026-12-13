@@ -78,20 +78,25 @@ export async function downloadWhatsAppAttachment(
   if (!fileResponse.ok || !fileResponse.body) throw new Error("WhatsApp media download failed");
   const declaredLength = Number(fileResponse.headers.get("content-length"));
   if (Number.isFinite(declaredLength) && declaredLength > WHATSAPP_MAX_MEDIA_BYTES) {
+    await fileResponse.body?.cancel();
     throw new Error("WhatsApp attachment exceeds the supported 20 MB limit");
   }
   const reader = fileResponse.body.getReader();
   const chunks: Uint8Array[] = [];
   let totalBytes = 0;
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    totalBytes += value.byteLength;
-    if (totalBytes > WHATSAPP_MAX_MEDIA_BYTES) {
-      await reader.cancel();
-      throw new Error("WhatsApp attachment exceeds the supported 20 MB limit");
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      totalBytes += value.byteLength;
+      if (totalBytes > WHATSAPP_MAX_MEDIA_BYTES) {
+        await reader.cancel();
+        throw new Error("WhatsApp attachment exceeds the supported 20 MB limit");
+      }
+      chunks.push(value);
     }
-    chunks.push(value);
+  } finally {
+    reader.releaseLock();
   }
   if (totalBytes === 0) throw new Error("WhatsApp returned an empty attachment");
   if (metadata.file_size !== undefined && totalBytes !== metadata.file_size) {
