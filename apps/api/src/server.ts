@@ -64,6 +64,7 @@ app.use(helmet());
 app.use(cors({ origin: parseAllowedOrigins(process.env.WEB_ORIGIN) }));
 // Signed provider callbacks are public routes and must be rate-limited before body parsing and signature verification.
 app.use("/api/v1/channels/webhook", webhookRateLimit);
+app.use("/api/v1/channels/unipile/callback", webhookRateLimit);
 app.use("/api/v1/webhooks", webhookRateLimit);
 app.post("/api/v1/channels/webhook/unipile", express.raw({ type: "application/json", limit: "2mb" }), async (request, response) => {
   try {
