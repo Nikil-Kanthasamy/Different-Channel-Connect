@@ -75,11 +75,11 @@ For each row, inspect the provider mailbox's Sent Items and provider activity ar
 -- Provider confirms acceptance. Supply the provider message ID if available.
 UPDATE "OutboundDelivery"
 SET status = 'SENT',
-    "externalMessageId" = :provider_message_id,
+    "externalMessageId" = '<provider-message-id>',
     "errorCode" = NULL,
     "statusUpdatedAt" = NOW(),
     "updatedAt" = NOW()
-WHERE id = :delivery_id AND status = 'PROCESSING';
+WHERE id = '<delivery-id>' AND status = 'PROCESSING';
 
 -- Use only when the provider confirms the message was not accepted.
 UPDATE "OutboundDelivery"
