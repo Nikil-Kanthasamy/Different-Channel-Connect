@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { readProviderErrorDetail } from "./http-response.js";
+import { readProviderErrorDetail, readProviderResponseJson } from "./http-response.js";
 import type { ConnectedAccount } from "../channels/adapter.js";
 import type {
   EmailAddress,
