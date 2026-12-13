@@ -75,7 +75,7 @@ export async function downloadTelegramAttachment(
     signal: AbortSignal.timeout(30_000),
     body: JSON.stringify({ file_id: attachment.fileId }),
   });
-  const info = await infoResponse.json() as { ok?: boolean; result?: { file_path?: string; file_size?: number }; description?: string };
+  const info = await readProviderResponseJson<{ ok?: boolean; result?: { file_path?: string; file_size?: number }; description?: string }>(infoResponse, 64 * 1024);
   if (!infoResponse.ok || info.ok !== true || !info.result?.file_path) {
     throw new Error("Telegram could not provide the attachment file path");
   }
