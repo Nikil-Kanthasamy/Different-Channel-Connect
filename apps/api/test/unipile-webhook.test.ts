@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import express from "express";
+import { createServer } from "node:http";
 import { createHmac } from "node:crypto";
 import type { PrismaClient } from "@prisma/client";
 import { describe, it } from "node:test";
@@ -247,6 +249,43 @@ describe("Unipile webhook recovery worker", () => {
     } finally {
       if (previousSecret === undefined) delete process.env.UNIPILE_WEBHOOK_SECRET;
       else process.env.UNIPILE_WEBHOOK_SECRET = previousSecret;
+    }
+  });
+});
+
+
+describe("Unipile webhook request size boundary", () => {
+  it("rejects a raw payload larger than 2 MiB before webhook processing", async () => {
+    const app = express();
+    let webhookCalls = 0;
+    app.post("/api/v1/channels/webhook/unipile", express.raw({ type: "application/json", limit: "2mb" }), (_request, response) => {
+      webhookCalls += 1;
+      response.status(200).json({ received: true });
+    });
+    app.use((error: unknown, _request: express.Request, response: express.Response, next: express.NextFunction) => {
+      if (response.headersSent) {
+        next(error);
+        return;
+      }
+      const status = typeof error === "object" && error !== null && "status" in error && typeof error.status === "number"
+        ? error.status : 500;
+      response.status(status === 413 ? 413 : 500).json({ error: status === 413 ? "Request body is too large" : "Internal server error" });
+    });
+    const server = createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const address = server.address();
+      assert.ok(address && typeof address !== "string");
+      const response = await fetch(`http://127.0.0.1:${address.port}/api/v1/channels/webhook/unipile`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: "x".repeat(2 * 1024 * 1024 + 1),
+      });
+      assert.equal(response.status, 413);
+      assert.deepEqual(await response.json(), { error: "Request body is too large" });
+      assert.equal(webhookCalls, 0);
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
     }
   });
 });
