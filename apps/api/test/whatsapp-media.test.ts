@@ -231,4 +231,20 @@ describe("WhatsApp media handling", () => {
     }, { fetcher: async () => { calls += 1; return new Response("{}"); } }), /exceeds the supported 20 MB limit/);
     assert.equal(calls, 0);
   });
+
+  it("cancels oversized media metadata responses", async () => {
+    process.env.WHATSAPP_GRAPH_API_VERSION = "v99.0";
+    const directory = await mkdtemp(path.join(os.tmpdir(), "whatsapp-media-bound-"));
+    let cancelled = false;
+    const oversized = new ReadableStream<Uint8Array>({
+      start(controller) { controller.enqueue(new TextEncoder().encode("x".repeat(64 * 1024 + 1))); },
+      cancel() { cancelled = true; },
+    });
+    try {
+      await assert.rejects(() => downloadWhatsAppAttachment("token", { mediaId: "media-1", fileName: "file.bin" }, {
+        directory, fetcher: async () => new Response(oversized),
+      }), /size limit/);
+      assert.equal(cancelled, true);
+    } finally { await rm(directory, { recursive: true, force: true }); }
+  });
 });
