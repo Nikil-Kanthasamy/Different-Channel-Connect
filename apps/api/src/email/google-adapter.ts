@@ -263,7 +263,7 @@ export class GmailAdapter implements EmailProviderAdapter {
       },
     );
     if (!response.ok) {
-      const detail = (await response.text()).slice(0, 500);
+      const detail = await readProviderErrorDetail(response);
       throw new Error("Gmail API " + response.status + ": " + detail);
     }
     if (!response.body) throw new Error("Gmail returned an empty attachment response");
