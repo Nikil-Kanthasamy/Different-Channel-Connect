@@ -18,6 +18,28 @@ async function fileToBase64(file: File): Promise<string> {
   return btoa(binary);
 }
 
+const pendingEmailKeys = new Map<string, string>();
+
+function getPendingEmailKey(key: string): string | null {
+  const memoryValue = pendingEmailKeys.get(key);
+  try {
+    const stored = localStorage.getItem(key);
+    return stored ?? memoryValue ?? null;
+  } catch {
+    return memoryValue ?? null;
+  }
+}
+
+function savePendingEmailKey(key: string, value: string): void {
+  pendingEmailKeys.set(key, value);
+  try { localStorage.setItem(key, value); } catch { /* Keep the in-memory guard for this page session. */ }
+}
+
+function clearPendingEmailKey(key: string): void {
+  pendingEmailKeys.delete(key);
+  try { localStorage.removeItem(key); } catch { /* Ignore unavailable browser storage. */ }
+}
+
 class ApiError extends Error {
   constructor(message: string, readonly status: number, readonly data: Record<string, unknown>) {
     super(message);
@@ -395,7 +417,7 @@ export default function App() {
         });
       } else {
         emailPendingStorageKey = "dcc_pending_email:" + agentId + ":" + accountId;
-        const existingPendingKey = localStorage.getItem(emailPendingStorageKey);
+        const existingPendingKey = getPendingEmailKey(emailPendingStorageKey);
         if (existingPendingKey) {
           const pendingStatus = await api<{ status: string }>(
             "/api/v1/agents/" + agentId + "/email/accounts/" + accountId +
@@ -403,7 +425,7 @@ export default function App() {
             token,
           );
           if (pendingStatus.status === "SENT") {
-            localStorage.removeItem(emailPendingStorageKey);
+            clearPendingEmailKey(emailPendingStorageKey);
             setNotice("This email was already accepted by the provider.");
             setTo(""); setSubject(""); setBody(""); setSelectedFile(null);
             return;
@@ -412,7 +434,7 @@ export default function App() {
             setNotice("Email delivery status is " + pendingStatus.status + ". Do not submit another send until it is reconciled.");
             return;
           }
-          localStorage.removeItem(emailPendingStorageKey);
+          clearPendingEmailKey(emailPendingStorageKey);
         }
         const isReply = messages.length > 0;
         const route = isReply ? "/reply" : "/send";
@@ -438,7 +460,7 @@ export default function App() {
         );
         if (sendResult.trackingPending) {
           deliveryTrackingPending = true;
-          localStorage.setItem(emailPendingStorageKey!, emailIdempotencyKey);
+          savePendingEmailKey(emailPendingStorageKey!, emailIdempotencyKey);
           setNotice("The provider accepted this email, but delivery tracking is pending. Do not send it again.");
         }
       }
@@ -448,11 +470,12 @@ export default function App() {
       }
       setTo(""); setSubject(""); setBody(""); setSelectedFile(null);
     } catch (e) {
-      const ambiguousSend = e instanceof ApiError
-        ? e.data.deliveryStatus === "UNKNOWN" || e.status >= 500
-        : !(e instanceof Error) || e.name === "TypeError";
+      const ambiguousSend = !(e instanceof ApiError) ||
+        e.data.deliveryStatus === "UNKNOWN" ||
+        e.status === 409 ||
+        (e.status >= 500 && e.data.deliveryStatus !== "FAILED");
       if (emailIdempotencyKey && emailPendingStorageKey && ambiguousSend && token) {
-        localStorage.setItem(emailPendingStorageKey, emailIdempotencyKey);
+        savePendingEmailKey(emailPendingStorageKey, emailIdempotencyKey);
         try {
           const status = await api<{ status: string }>(
             "/api/v1/agents/" + agentId + "/email/accounts/" + accountId +
