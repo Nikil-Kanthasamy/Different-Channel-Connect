@@ -286,7 +286,10 @@ export class GmailAdapter implements EmailProviderAdapter {
     const result = JSON.parse(Buffer.concat(chunks.map((chunk) => Buffer.from(chunk))).toString("utf8")) as {
       data?: string; size?: number;
     };
-    const encoded = result.data ?? "";
+    if (typeof result.data !== "string") {
+      throw new Error("Gmail returned an attachment response without content data");
+    }
+    const encoded = result.data;
     const maxBytes = 10 * 1024 * 1024;
     if ((result.size ?? 0) > maxBytes || encoded.length > Math.ceil(maxBytes / 3) * 4 + 4) {
       throw new Error("Gmail attachment exceeds the 10 MiB retrieval limit");
