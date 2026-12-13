@@ -138,6 +138,7 @@ describe("email OAuth account capacity", () => {
           return [];
         },
         channelAccount: {
+          findUnique: async () => null,
           count: async () => {
             transactionOrder.push("capacity-count");
             return 0;
