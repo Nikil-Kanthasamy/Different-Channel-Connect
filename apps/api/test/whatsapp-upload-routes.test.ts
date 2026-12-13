@@ -43,4 +43,48 @@ describe("WhatsApp workspace upload route", () => {
       await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
     }
   });
+  it("rejects uploads above the 20 MiB route limit before account lookup", async () => {
+    let accountLookups = 0;
+    const prisma = {
+      channelAccount: {
+        findFirst: async () => { accountLookups += 1; return null; },
+      },
+    } as unknown as PrismaClient;
+    const requireAuth: RequestHandler = (request, _response, next) => {
+      request.auth = {
+        tenantId: "tenant-1", userId: "user-1", sessionId: "session-1", email: "test@example.test",
+      };
+      next();
+    };
+    const app = express();
+    app.use(createWhatsAppUploadRouter(prisma, requireAuth));
+    app.use((error: unknown, _request: express.Request, response: express.Response, next: express.NextFunction) => {
+      if (response.headersSent) { next(error); return; }
+      const status = typeof error === "object" && error !== null && "status" in error &&
+        typeof error.status === "number" ? error.status : 500;
+      response.status(status === 413 ? 413 : 500).json({
+        error: status === 413 ? "Request body is too large" : "Internal server error",
+      });
+    });
+    const server: Server = createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("Test server did not bind to a TCP port");
+    try {
+      const response = await fetch(
+        `http://127.0.0.1:${address.port}/agents/agent-1/channels/account-1/media`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/octet-stream", "x-media-type": "image/jpeg" },
+          body: Buffer.alloc(20 * 1024 * 1024 + 1),
+        },
+      );
+      assert.equal(response.status, 413);
+      assert.deepEqual(await response.json(), { error: "Request body is too large" });
+      assert.equal(accountLookups, 0);
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    }
+  });
+
 });
