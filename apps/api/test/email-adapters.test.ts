@@ -215,7 +215,7 @@ describe("GmailAdapter", () => {
   });
 
   it("rejects Gmail attachment responses that omit content data", async () => {
-    const adapter = new GoogleEmailAdapter(async () => new Response(JSON.stringify({
+    const adapter = new GmailAdapter(async () => "test-token", async () => new Response(JSON.stringify({
       size: 0,
     }), { status: 200 }));
     await assert.rejects(
@@ -225,7 +225,7 @@ describe("GmailAdapter", () => {
   });
 
   it("rejects malformed Gmail attachment base64 instead of returning partial bytes", async () => {
-    const adapter = new GoogleEmailAdapter(async () => new Response(JSON.stringify({
+    const adapter = new GmailAdapter(async () => "test-token", async () => new Response(JSON.stringify({
       data: "aGVsbG8$",
       size: 5,
     }), { status: 200 }));
@@ -236,7 +236,7 @@ describe("GmailAdapter", () => {
   });
 
   it("rejects Gmail attachment payloads whose declared size does not match decoded bytes", async () => {
-    const adapter = new GoogleEmailAdapter(async () => new Response(JSON.stringify({
+    const adapter = new GmailAdapter(async () => "test-token", async () => new Response(JSON.stringify({
       data: Buffer.from("hello").toString("base64url"),
       size: 4,
     }), { status: 200 }));
