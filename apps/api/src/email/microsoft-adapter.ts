@@ -1,5 +1,5 @@
 import type { ConnectedAccount } from "../channels/adapter.js";
-import { readProviderErrorDetail } from "./http-response.js";
+import { readProviderErrorDetail, readProviderResponseJson } from "./http-response.js";
 import type {
   EmailAddress,
   EmailComposeInput,
