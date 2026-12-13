@@ -44,6 +44,23 @@ describe("S3-compatible media storage", () => {
     }
   });
 
+  it("cancels failed object-storage response bodies", async () => {
+    let cancelled = false;
+    const storage = new S3CompatibleMediaStorage({
+      endpoint: "https://objects.example.test", bucket: "private-media-bucket",
+      region: "us-east-1", accessKey: "a", secretKey: "b",
+      fetcher: async () => new Response(new ReadableStream<Uint8Array>({
+        start(controller) { controller.enqueue(new TextEncoder().encode("provider error")); },
+        cancel() { cancelled = true; },
+      }), { status: 503 }),
+    });
+    await assert.rejects(
+      () => storage.get("123e4567-e89b-12d3-a456-426614174000"),
+      /failed with HTTP 503/,
+    );
+    assert.equal(cancelled, true);
+  });
+
   it("cancels oversized private object-storage downloads while streaming", async () => {
     let cancelled = false;
     const storage = new S3CompatibleMediaStorage({
