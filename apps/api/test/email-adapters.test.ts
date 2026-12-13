@@ -214,6 +214,16 @@ describe("GmailAdapter", () => {
     assert.equal(result.byteSize, expected.byteLength);
   });
 
+  it("rejects Gmail attachment responses that omit content data", async () => {
+    const adapter = new GoogleEmailAdapter(async () => new Response(JSON.stringify({
+      size: 0,
+    }), { status: 200 }));
+    await assert.rejects(
+      adapter.getAttachment({ account, messageId: "message-1", attachmentId: "missing-data" }),
+      /without content data/,
+    );
+  });
+
   it("rejects malformed Gmail attachment base64 instead of returning partial bytes", async () => {
     const adapter = new GoogleEmailAdapter(async () => new Response(JSON.stringify({
       data: "aGVsbG8$",
