@@ -276,7 +276,7 @@ export class MicrosoftGraphAdapter implements EmailProviderAdapter {
       },
     );
     if (!response.ok) {
-      const detail = await response.text();
+      const detail = await readProviderErrorDetail(response);
       throw new Error("Microsoft Graph " + response.status + ": " + detail.slice(0, 500));
     }
     if (!response.body) throw new Error("Microsoft Graph returned an empty attachment response");
