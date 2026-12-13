@@ -22,7 +22,7 @@ function graphVersion(value: string): string {
 }
 
 async function readJson<T>(response: Response): Promise<T & { error?: { message?: string; code?: number; error_subcode?: number } }> {
-  const body = await readProviderResponseBody(response, INSTAGRAM_RESPONSE_LIMIT);
+  const body = await readProviderResponseBody(response, response.ok ? INSTAGRAM_RESPONSE_LIMIT : 16 * 1024);
   let data: T & { error?: { message?: string; code?: number; error_subcode?: number } };
   try { data = (body ? JSON.parse(body) : {}) as T & { error?: { message?: string; code?: number; error_subcode?: number } }; }
   catch { throw new Error("Instagram returned an invalid JSON response"); }
