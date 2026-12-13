@@ -53,6 +53,24 @@ export function emailAttachmentErrorResponse(error: unknown): { status: number; 
   return { status: 502, error: "Could not download email attachment" };
 }
 
+export function isDefinitiveEmailSendRejection(error: unknown): boolean {
+  if (typeof error === "object" && error !== null) {
+    const detail = error as { code?: unknown; responseCode?: unknown };
+    if (typeof detail.responseCode === "number" && detail.responseCode >= 400 && detail.responseCode <= 599) {
+      return true;
+    }
+    if (typeof detail.code === "string" && ["EAUTH", "EENVELOPE", "EMESSAGE"].includes(detail.code)) {
+      return true;
+    }
+  }
+  const message = error instanceof Error ? error.message : "";
+  const providerResponse = /^(?:Gmail API|Microsoft Graph) (4\\d\\d):/.exec(message);
+  if (!providerResponse) return false;
+  const status = Number(providerResponse[1]);
+  // A timeout-like HTTP response can still leave the provider's side effect uncertain.
+  return status !== 408 && status !== 425;
+}
+
 export type EmailProviderOperation = "folders" | "conversations" | "messages" | "send" | "mark-read" | "archive";
 
 export function emailProviderErrorResponse(operation: EmailProviderOperation): { status: number; error: string } {
@@ -344,12 +362,26 @@ export function createEmailInboxRouter(prisma: PrismaClient, requireAuth: Reques
           provider: mailbox.account.provider as "GMAIL" | "OUTLOOK",
         }).catch(() => false);
       }
-      await prisma.outboundDelivery.update({
-        where,
-        data: { status: "FAILED", errorCode: "PROVIDER_SEND_FAILED" },
-      }).catch(() => undefined);
+      if (isDefinitiveEmailSendRejection(error)) {
+        await prisma.outboundDelivery.update({
+          where,
+          data: { status: "FAILED", errorCode: "PROVIDER_SEND_FAILED" },
+        }).catch(() => undefined);
+      } else {
+        // A timeout, reset, or 5xx may happen after the provider accepted the
+        // message. Keep the idempotency reservation so a retry cannot duplicate it.
+        console.error("Email provider send outcome is uncertain; retaining idempotency reservation", {
+          accountId: mailbox.account.id,
+          error,
+        });
+      }
       const safeError = emailProviderErrorResponse("send");
-      response.status(safeError.status).json({ error: safeError.error });
+      response.status(safeError.status).json({
+        error: isDefinitiveEmailSendRejection(error)
+          ? safeError.error
+          : "Could not confirm whether the provider accepted this email. Do not retry with a new idempotency key.",
+        deliveryStatus: isDefinitiveEmailSendRejection(error) ? "FAILED" : "UNKNOWN",
+      });
       return;
     }
 
