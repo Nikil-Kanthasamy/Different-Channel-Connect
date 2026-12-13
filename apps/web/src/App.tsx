@@ -344,6 +344,7 @@ export default function App() {
 
   async function send(event: FormEvent) {
     let emailIdempotencyKey: string | undefined;
+    let deliveryTrackingPending = false;
     event.preventDefault(); setBusy(true); setError("");
     try {
       const provider = accounts.find((a) => a.id === accountId)?.provider ?? "";
@@ -412,10 +413,11 @@ export default function App() {
           { method: "POST", body: JSON.stringify(payload) },
         );
         if (sendResult.trackingPending) {
+          deliveryTrackingPending = true;
           setNotice("The provider accepted this email, but delivery tracking is pending. Do not send it again.");
         }
       }
-      if (!notice || !notice.includes("delivery tracking is pending")) {
+      if (!deliveryTrackingPending) {
         setNotice(selectedFile ? (isSocial ? "WhatsApp media submitted to provider." : "Email attachment submitted to provider.") : "Message submitted to provider.");
       }
       setTo(""); setSubject(""); setBody(""); setSelectedFile(null);
