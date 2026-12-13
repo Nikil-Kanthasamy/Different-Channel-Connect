@@ -204,3 +204,30 @@ describe("email OAuth access-token refresh", () => {
     assert.equal(status, "DISCONNECTED");
   });
 });
+
+
+describe("native IMAP/SMTP credential resolution", () => {
+  it("refuses credentials for a mailbox that is no longer connected", async () => {
+    let credentialReads = 0;
+    const prisma = {
+      channelAccount: {
+        findUnique: async () => ({
+          id: "native-mailbox-1",
+          provider: "IMAP_SMTP",
+          status: "DISCONNECTED",
+          credential: { secretCipher: new Uint8Array([1, 2, 3]) },
+        }),
+      },
+      encryptedCredential: {
+        findUnique: async () => { credentialReads += 1; return null; },
+      },
+    } as unknown as PrismaClient;
+
+    const { resolveNativeImapSmtpCredentials } = await import("../src/email/token-resolver.js");
+    await assert.rejects(
+      resolveNativeImapSmtpCredentials(prisma, "native-mailbox-1"),
+      /Native IMAP\/SMTP credentials are missing/,
+    );
+    assert.equal(credentialReads, 0);
+  });
+});
