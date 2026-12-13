@@ -97,7 +97,7 @@ async function getDeliveryStatus() {
     assert.ok(address && typeof address === "object");
     return await fetch(
       "http://127.0.0.1:" + address.port +
-      "/agents/agent-1/email/accounts/account-1/deliveries/delivery-key-1",
+      "/agents/agent-1/email/accounts/account-1/deliveries?idempotencyKey=delivery-key-1",
     );
   } finally {
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
