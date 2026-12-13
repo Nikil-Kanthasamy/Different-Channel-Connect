@@ -1,4 +1,5 @@
 import type { ConnectedAccount, NormalizedMessage } from "../channels/adapter.js";
+import { readProviderErrorDetail } from "./http-response.js";
 import { unipileApiKey, unipileOrigin, unipileRequest } from "../channels/unipile-client.js";
 import type {
   EmailAddress,
@@ -147,7 +148,7 @@ export class UnipileEmailAdapter implements EmailProviderAdapter {
       signal: AbortSignal.timeout(30_000),
     });
     if (!response.ok) {
-      const detail = (await response.text()).slice(0, 500);
+      const detail = await readProviderErrorDetail(response);
       throw new Error("Unipile API " + response.status + ": " + detail);
     }
     if (!response.body) throw new Error("Unipile returned an empty attachment response");
