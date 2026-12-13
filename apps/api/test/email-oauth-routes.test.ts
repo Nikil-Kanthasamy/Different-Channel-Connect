@@ -171,4 +171,111 @@ describe("email OAuth account capacity", () => {
     }
   });
 
+  it("updates a mailbox that appeared after the pre-transaction lookup instead of creating a duplicate", async () => {
+    const originalFetch = globalThis.fetch;
+    const stateSecret = "test-oauth-state-secret-with-more-than-thirty-two-characters";
+    const encryptionKey = Buffer.alloc(32, 9);
+    process.env.MAX_ACCOUNTS_PER_PROVIDER_PER_AGENT = "1";
+    process.env.OAUTH_STATE_SECRET = stateSecret;
+    process.env.TOKEN_ENCRYPTION_KEY = encryptionKey.toString("base64");
+    process.env.TOKEN_ENCRYPTION_KEY_ID = "test-key";
+    process.env.GOOGLE_CLIENT_ID = "google-client";
+    process.env.GOOGLE_CLIENT_SECRET = "google-secret";
+    process.env.GOOGLE_REDIRECT_URI = "https://example.test/api/v1/oauth/google/callback";
+    process.env.APP_BASE_URL = "http://localhost:5173";
+    const { state } = createOAuthState({ tenantId: "tenant-a", agentId: "agent-a" }, stateSecret);
+    const codeVerifierCipher = Buffer.from(JSON.stringify(encryptSecret("test-pkce-verifier", encryptionKey, "test-key")));
+    const appearedAccount = {
+      id: "mailbox-created-by-parallel-callback",
+      tenantId: "tenant-a",
+      agentId: "agent-a",
+      status: "RECONNECT_REQUIRED",
+    };
+    const events: string[] = [];
+    let createCalled = false;
+    let updateCalled = false;
+    globalThis.fetch = async (input) => {
+      const url = String(input);
+      if (url === "https://oauth2.googleapis.com/token") {
+        return new Response(JSON.stringify({ access_token: "test-access-token", expires_in: 3600, scope: "gmail.readonly" }), { status: 200 });
+      }
+      if (url === "https://gmail.googleapis.com/gmail/v1/users/me/profile") {
+        return new Response(JSON.stringify({ emailAddress: "mailbox@example.test" }), { status: 200 });
+      }
+      return new Response("unexpected request", { status: 404 });
+    };
+    const prisma = {
+      oAuthAttempt: {
+        findFirst: async () => ({
+          id: "attempt-race", tenantId: "tenant-a", agentId: "agent-a", provider: "GMAIL",
+          codeVerifierCipher, expiresAt: new Date(Date.now() + 60_000), usedAt: null,
+        }),
+        updateMany: async () => ({ count: 1 }),
+      },
+      channelAccount: { findUnique: async () => null },
+      $transaction: async (callback: (tx: unknown) => Promise<unknown>) => callback({
+        $queryRawUnsafe: async (_query: string, lockKey: string) => {
+          events.push("lock:" + lockKey);
+          return [];
+        },
+        channelAccount: {
+          findUnique: async (args: { where: { provider_externalAccountId: { provider: string; externalAccountId: string } } }) => {
+            assert.deepEqual(args.where.provider_externalAccountId, {
+              provider: "GMAIL",
+              externalAccountId: "mailbox@example.test",
+            });
+            events.push("identity-reread");
+            return appearedAccount;
+          },
+          count: async () => {
+            events.push("capacity-count");
+            return 1;
+          },
+          update: async (args: { where: { id: string }; data: { status: string } }) => {
+            assert.equal(args.where.id, appearedAccount.id);
+            assert.equal(args.data.status, "CONNECTED");
+            updateCalled = true;
+            events.push("account-update");
+            return { ...appearedAccount, status: "CONNECTED" };
+          },
+          create: async () => {
+            createCalled = true;
+            throw new Error("duplicate mailbox create must not run");
+          },
+        },
+        encryptedCredential: {
+          findUnique: async () => null,
+          upsert: async () => { events.push("credential-upsert"); return {}; },
+        },
+        auditLog: { create: async () => { events.push("audit-create"); return {}; } },
+      }),
+    } as unknown as PrismaClient;
+    const app = express();
+    app.use(createEmailOAuthRouter(prisma, ((_request, _response, next) => next()) as RequestHandler));
+    const server: Server = createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const address = server.address();
+      assert.ok(address && typeof address !== "string");
+      const response = await originalFetch(
+        `http://127.0.0.1:${address.port}/oauth/google/callback?state=${encodeURIComponent(state)}&code=authorization-code`,
+        { redirect: "manual" },
+      );
+      assert.equal(response.status, 303);
+      assert.match(response.headers.get("location") ?? "", /connected=gmail/);
+      assert.equal(createCalled, false);
+      assert.equal(updateCalled, true);
+      assert.deepEqual(events, [
+        "lock:tenant-a:agent-a:gmail",
+        "identity-reread",
+        "account-update",
+        "credential-upsert",
+        "audit-create",
+      ]);
+    } finally {
+      globalThis.fetch = originalFetch;
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    }
+  });
+
 });
