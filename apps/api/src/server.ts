@@ -59,12 +59,15 @@ if (redis) {
 const webhookRateLimit = redis
   ? createRedisApiRateLimit(redis, { maxRequests: 300, keyPrefix: "dcc:rate-limit:webhook:" })
   : createApiRateLimit({ maxRequests: 300 });
+const authRateLimit = redis ? createRedisAuthRateLimit(redis) : createAuthRateLimit();
 
 app.use(helmet());
 app.use(cors({ origin: parseAllowedOrigins(process.env.WEB_ORIGIN) }));
 // Signed provider callbacks are public routes and must be rate-limited before body parsing and signature verification.
 app.use("/api/v1/channels/webhook", webhookRateLimit);
 app.use("/api/v1/channels/unipile/callback", webhookRateLimit);
+app.use("/api/v1/auth/register", authRateLimit);
+app.use("/api/v1/auth/login", authRateLimit);
 app.use("/api/v1/webhooks", webhookRateLimit);
 app.post("/api/v1/channels/webhook/unipile", express.raw({ type: "application/json", limit: "2mb" }), async (request, response) => {
   try {
@@ -87,7 +90,6 @@ app.use(express.json({ limit: "1mb" }));
 
 app.use(createHealthRouter(prisma));
 
-const authRateLimit = redis ? createRedisAuthRateLimit(redis) : createAuthRateLimit();
 const apiRateLimit = redis ? createRedisApiRateLimit(redis) : createApiRateLimit();
 // Public provider catalog/readiness and auth routes are source-IP limited too; signed webhooks above keep their own verification/recovery path.
 app.use("/api/v1", apiRateLimit);
@@ -143,7 +145,7 @@ const registerSchema = z.object({
   email: z.string().trim().email().max(254).transform((value) => value.toLowerCase()),
   password: z.string().min(12).max(256),
 });
-app.post("/api/v1/auth/register", authRateLimit, async (request, response) => {
+app.post("/api/v1/auth/register", async (request, response) => {
   const parsed = registerSchema.safeParse(request.body);
   if (!parsed.success) {
     response.status(400).json({ error: "Invalid registration details", details: parsed.error.flatten() });
@@ -182,7 +184,7 @@ const loginSchema = z.object({
   email: z.string().trim().email().max(254).transform((value) => value.toLowerCase()),
   password: z.string().min(1).max(256),
 });
-app.post("/api/v1/auth/login", authRateLimit, async (request, response) => {
+app.post("/api/v1/auth/login", async (request, response) => {
   const parsed = loginSchema.safeParse(request.body);
   if (!parsed.success) {
     response.status(400).json({ error: "Invalid login details" });
