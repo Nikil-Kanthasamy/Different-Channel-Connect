@@ -347,6 +347,7 @@ export default function App() {
 
   async function send(event: FormEvent) {
     let emailIdempotencyKey: string | undefined;
+    let emailPendingStorageKey: string | undefined;
     let deliveryTrackingPending = false;
     event.preventDefault(); setBusy(true); setError("");
     try {
@@ -393,6 +394,26 @@ export default function App() {
           body: JSON.stringify(payload),
         });
       } else {
+        emailPendingStorageKey = "dcc_pending_email:" + agentId + ":" + accountId;
+        const existingPendingKey = sessionStorage.getItem(emailPendingStorageKey);
+        if (existingPendingKey) {
+          const pendingStatus = await api<{ status: string }>(
+            "/api/v1/agents/" + agentId + "/email/accounts/" + accountId +
+              "/deliveries?idempotencyKey=" + encodeURIComponent(existingPendingKey),
+            token,
+          );
+          if (pendingStatus.status === "SENT") {
+            sessionStorage.removeItem(emailPendingStorageKey);
+            setNotice("This email was already accepted by the provider.");
+            setTo(""); setSubject(""); setBody(""); setSelectedFile(null);
+            return;
+          }
+          if (pendingStatus.status !== "FAILED") {
+            setNotice("Email delivery status is " + pendingStatus.status + ". Do not submit another send until it is reconciled.");
+            return;
+          }
+          sessionStorage.removeItem(emailPendingStorageKey);
+        }
         const isReply = messages.length > 0;
         const route = isReply ? "/reply" : "/send";
         if (selectedFile && (selectedFile.size === 0 || selectedFile.size > 3 * 1024 * 1024)) {
@@ -417,15 +438,18 @@ export default function App() {
         );
         if (sendResult.trackingPending) {
           deliveryTrackingPending = true;
+          sessionStorage.setItem(emailPendingStorageKey!, emailIdempotencyKey);
           setNotice("The provider accepted this email, but delivery tracking is pending. Do not send it again.");
         }
       }
       if (!deliveryTrackingPending) {
+        if (emailPendingStorageKey) sessionStorage.removeItem(emailPendingStorageKey);
         setNotice(selectedFile ? (isSocial ? "WhatsApp media submitted to provider." : "Email attachment submitted to provider.") : "Message submitted to provider.");
       }
       setTo(""); setSubject(""); setBody(""); setSelectedFile(null);
     } catch (e) {
-      if (emailIdempotencyKey && e instanceof ApiError && e.data.deliveryStatus === "UNKNOWN" && token) {
+      if (emailIdempotencyKey && emailPendingStorageKey && e instanceof ApiError && e.data.deliveryStatus === "UNKNOWN" && token) {
+        sessionStorage.setItem(emailPendingStorageKey, emailIdempotencyKey);
         try {
           const status = await api<{ status: string }>(
             "/api/v1/agents/" + agentId + "/email/accounts/" + accountId +
@@ -438,6 +462,9 @@ export default function App() {
           setError("Email delivery outcome is uncertain. Keep the same idempotency key and do not send a duplicate.");
         }
       } else {
+        if (emailPendingStorageKey && e instanceof ApiError && e.data.deliveryStatus === "FAILED") {
+          sessionStorage.removeItem(emailPendingStorageKey);
+        }
         setError(e instanceof Error ? e.message : "Could not send email");
       }
     } finally { setBusy(false); }
