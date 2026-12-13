@@ -152,7 +152,13 @@ export function createEmailOAuthRouter(prisma: PrismaClient, requireAuth: Reques
       const account = await prisma.$transaction(async (tx) => {
         const lockKey = payload.tenantId + ":" + payload.agentId + ":" + providerId;
         await tx.$queryRawUnsafe("SELECT pg_advisory_xact_lock(hashtext($1))", lockKey);
-        const currentAccount = existing ? await tx.channelAccount.findUnique({ where: { id: existing.id }, select: { status: true } }) : null;
+        const currentAccount = await tx.channelAccount.findUnique({
+          where: { provider_externalAccountId: { provider: providerEnum, externalAccountId } },
+          select: { id: true, tenantId: true, agentId: true, status: true },
+        });
+        if (currentAccount && (currentAccount.tenantId !== payload.tenantId || currentAccount.agentId !== payload.agentId)) {
+          throw new Error("This mailbox is already connected to another agent");
+        }
         if (!currentAccount || currentAccount.status === "DISCONNECTED") {
           const activeCount = await tx.channelAccount.count({
             where: {
@@ -166,9 +172,9 @@ export function createEmailOAuthRouter(prisma: PrismaClient, requireAuth: Reques
           const capacity = evaluateAccountCapacity({ providerId, currentCount: activeCount, requestedCount: 1, configuredMaximum: maximum });
           if (!capacity?.allowed) throw new ProviderAccountCapacityError();
         }
-        const saved = existing
+        const saved = currentAccount
           ? await tx.channelAccount.update({
-              where: { id: existing.id },
+              where: { id: currentAccount.id },
               data: {
                 status: "CONNECTED",
                 emailAddress,
