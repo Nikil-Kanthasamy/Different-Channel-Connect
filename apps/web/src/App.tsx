@@ -448,7 +448,10 @@ export default function App() {
       }
       setTo(""); setSubject(""); setBody(""); setSelectedFile(null);
     } catch (e) {
-      if (emailIdempotencyKey && emailPendingStorageKey && e instanceof ApiError && e.data.deliveryStatus === "UNKNOWN" && token) {
+      const ambiguousSend = e instanceof ApiError
+        ? e.data.deliveryStatus === "UNKNOWN" || e.status >= 500
+        : !(e instanceof Error) || e.name === "TypeError";
+      if (emailIdempotencyKey && emailPendingStorageKey && ambiguousSend && token) {
         sessionStorage.setItem(emailPendingStorageKey, emailIdempotencyKey);
         try {
           const status = await api<{ status: string }>(
@@ -456,10 +459,24 @@ export default function App() {
               "/deliveries?idempotencyKey=" + encodeURIComponent(emailIdempotencyKey),
             token,
           );
-          setNotice("Email delivery status: " + status.status + ". Do not resend this email while its outcome is uncertain.");
+          if (status.status === "SENT") {
+            sessionStorage.removeItem(emailPendingStorageKey);
+            setNotice("Email delivery confirmed as sent.");
+            setTo(""); setSubject(""); setBody(""); setSelectedFile(null);
+          } else if (status.status === "FAILED") {
+            sessionStorage.removeItem(emailPendingStorageKey);
+            setNotice("The provider rejected this email. You can correct the issue and retry.");
+          } else {
+            setNotice("Email delivery status: " + status.status + ". Do not resend this email while its outcome is uncertain.");
+          }
           setError("");
-        } catch {
-          setError("Email delivery outcome is uncertain. Keep the same idempotency key and do not send a duplicate.");
+        } catch (statusError) {
+          if (statusError instanceof ApiError && statusError.status === 404) {
+            sessionStorage.removeItem(emailPendingStorageKey);
+            setError("The send was not reserved by the API. You can retry.");
+          } else {
+            setError("Email delivery outcome is uncertain. Keep the same idempotency key and do not send a duplicate.");
+          }
         }
       } else {
         if (emailPendingStorageKey && e instanceof ApiError && e.data.deliveryStatus === "FAILED") {
