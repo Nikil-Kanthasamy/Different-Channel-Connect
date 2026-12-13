@@ -100,21 +100,26 @@ export async function downloadTelegramAttachment(
   if (!fileResponse.ok) throw new Error("Telegram attachment download failed");
   const declaredLength = Number(fileResponse.headers.get("content-length"));
   if (Number.isFinite(declaredLength) && declaredLength > TELEGRAM_MAX_FILE_BYTES) {
+    await fileResponse.body?.cancel();
     throw new Error("Telegram attachment exceeds the supported 20 MB limit");
   }
   if (!fileResponse.body) throw new Error("Telegram attachment response was empty");
   const reader = fileResponse.body.getReader();
   const chunks: Uint8Array[] = [];
   let totalBytes = 0;
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    totalBytes += value.byteLength;
-    if (totalBytes > TELEGRAM_MAX_FILE_BYTES) {
-      await reader.cancel();
-      throw new Error("Telegram attachment exceeds the supported 20 MB limit");
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      totalBytes += value.byteLength;
+      if (totalBytes > TELEGRAM_MAX_FILE_BYTES) {
+        await reader.cancel();
+        throw new Error("Telegram attachment exceeds the supported 20 MB limit");
+      }
+      chunks.push(value);
     }
-    chunks.push(value);
+  } finally {
+    reader.releaseLock();
   }
   const bytes = Buffer.concat(chunks.map((chunk) => Buffer.from(chunk)), totalBytes);
   if (bytes.byteLength === 0) throw new Error("Telegram returned an empty attachment");
