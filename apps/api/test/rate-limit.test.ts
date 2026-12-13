@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
+import { once } from "node:events";
+import express from "express";
+import { createServer } from "node:http";
 import { describe, it } from "node:test";
-import { configuredPositiveInteger, createApiRateLimit, createRedisApiRateLimit, createRedisAuthRateLimit, createRedisTenantApiRateLimit, createTenantApiRateLimit, FixedWindowRateLimiter } from "../src/security/rate-limit.js";
+import { configuredPositiveInteger, createApiRateLimit, createAuthRateLimit, createRedisApiRateLimit, createRedisAuthRateLimit, createRedisTenantApiRateLimit, createTenantApiRateLimit, FixedWindowRateLimiter } from "../src/security/rate-limit.js";
 
 describe("configuredPositiveInteger", () => {
   it("uses the fallback only when the setting is absent", () => {
@@ -285,5 +288,50 @@ describe("Redis-backed authentication rate limiting", () => {
     await middleware({ socket: { remoteAddress: "198.51.100.8" } } as never, response, (() => { nextCalled = true; }) as never);
     assert.equal(status, 503);
     assert.equal(nextCalled, false);
+  });
+});
+
+
+describe("authentication request parsing order", () => {
+  it("applies the auth IP quota before parsing login JSON", async () => {
+    const app = express();
+    const authRateLimit = createAuthRateLimit({ maxRequests: 1 });
+    app.use("/api/v1/auth/login", authRateLimit);
+    app.use(express.json({ limit: "1mb" }));
+    let loginCalls = 0;
+    app.post("/api/v1/auth/login", (_request, response) => {
+      loginCalls += 1;
+      response.status(200).json({ accepted: true });
+    });
+    app.use((error: unknown, _request: express.Request, response: express.Response, next: express.NextFunction) => {
+      if (response.headersSent) { next(error); return; }
+      const status = typeof error === "object" && error !== null && "status" in error && typeof error.status === "number"
+        ? error.status : 500;
+      response.status(status === 413 ? 413 : 500).json({ error: status === 413 ? "Request body is too large" : "Internal server error" });
+    });
+    const server = createServer(app);
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    try {
+      const address = server.address();
+      assert.ok(address && typeof address !== "string");
+      const url = `http://127.0.0.1:${address.port}/api/v1/auth/login`;
+      const first = await fetch(url, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ email: "owner@example.test", password: "not-a-real-password" }),
+      });
+      assert.equal(first.status, 200);
+      const second = await fetch(url, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ payload: "x".repeat(1024 * 1024 + 1) }),
+      });
+      assert.equal(second.status, 429);
+      assert.deepEqual(await second.json(), { error: "Too many authentication attempts. Please try again later." });
+      assert.equal(loginCalls, 1);
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    }
   });
 });
