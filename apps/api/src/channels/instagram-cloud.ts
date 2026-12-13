@@ -1,4 +1,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
+import { readProviderResponseBody } from "../email/http-response.js";
+
+const INSTAGRAM_RESPONSE_LIMIT = 1024 * 1024;
 
 export interface InstagramProfile {
   id: string;
@@ -19,7 +22,7 @@ function graphVersion(value: string): string {
 }
 
 async function readJson<T>(response: Response): Promise<T & { error?: { message?: string; code?: number; error_subcode?: number } }> {
-  const body = await response.text();
+  const body = await readProviderResponseBody(response, INSTAGRAM_RESPONSE_LIMIT);
   let data: T & { error?: { message?: string; code?: number; error_subcode?: number } };
   try { data = (body ? JSON.parse(body) : {}) as T & { error?: { message?: string; code?: number; error_subcode?: number } }; }
   catch { throw new Error("Instagram returned an invalid JSON response"); }
