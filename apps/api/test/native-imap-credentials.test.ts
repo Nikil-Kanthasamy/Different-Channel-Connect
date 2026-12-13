@@ -20,7 +20,9 @@ describe("native IMAP/SMTP encrypted credential resolver", () => {
       const prisma = {
         channelAccount: {
           findUnique: async () => ({
+            id: "account-1",
             provider: "IMAP_SMTP",
+            status: "CONNECTED",
             credential: { secretCipher },
           }),
         },
