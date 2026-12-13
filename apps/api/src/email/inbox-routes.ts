@@ -245,13 +245,13 @@ export function createEmailInboxRouter(prisma: PrismaClient, requireAuth: Reques
 
   const base = "/agents/:agentId/email/accounts/:accountId";
 
-  router.get(base + "/deliveries/:idempotencyKey", requireAuth, async (request, response) => {
+  router.get(base + "/deliveries", requireAuth, async (request, response) => {
     const auth = request.auth;
     if (!auth) {
       response.status(401).json({ error: "Authentication required" });
       return;
     }
-    const idempotencyKey = String(request.params.idempotencyKey);
+    const idempotencyKey = typeof request.query.idempotencyKey === "string" ? request.query.idempotencyKey : "";
     if (idempotencyKey.length < 8 || idempotencyKey.length > 128) {
       response.status(400).json({ error: "Invalid idempotency key" });
       return;
