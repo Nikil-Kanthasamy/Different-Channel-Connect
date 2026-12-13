@@ -698,10 +698,13 @@ function AttachmentPreview({ attachment, token, agentId, accountId, messageId, i
   useEffect(() => {
     let live = true;
     let objectUrl = "";
+    const controller = new AbortController();
+    setSource("");
+    setFailed(false);
     // Do not automatically contact arbitrary provider-supplied HTTPS URLs while rendering
     // an inbox message. External attachments are exposed as an explicit user-click link below.
     const download = attachment.url && !/^https:\/\//i.test(attachment.url)
-      ? fetch(API + attachment.url, { headers: { Authorization: "Bearer " + token } }).then(async (response) => {
+      ? fetch(API + attachment.url, { headers: { Authorization: "Bearer " + token }, signal: controller.signal }).then(async (response) => {
           if (!response.ok) throw new Error("Attachment could not be loaded");
           return response.blob();
         })
@@ -709,7 +712,7 @@ function AttachmentPreview({ attachment, token, agentId, accountId, messageId, i
         ? fetch(
             API + "/api/v1/agents/" + agentId + "/email/accounts/" + accountId +
               "/messages/" + encodeURIComponent(messageId) + "/attachments/" + encodeURIComponent(attachment.providerFileId),
-            { headers: { Authorization: "Bearer " + token } },
+            { headers: { Authorization: "Bearer " + token }, signal: controller.signal },
           ).then(async (response) => {
             if (!response.ok) throw new Error("Attachment could not be loaded");
             const result = await response.json() as { contentBase64: string };
@@ -718,7 +721,10 @@ function AttachmentPreview({ attachment, token, agentId, accountId, messageId, i
             return new Blob([bytes], { type: attachment.mimeType || "application/octet-stream" });
           })
         : undefined;
-    if (!download) return () => undefined;
+    if (!download) return () => {
+      live = false;
+      controller.abort();
+    };
     download.then((blob) => {
       if (!live) return;
       objectUrl = URL.createObjectURL(blob);
@@ -726,6 +732,7 @@ function AttachmentPreview({ attachment, token, agentId, accountId, messageId, i
     }).catch(() => live && setFailed(true));
     return () => {
       live = false;
+      controller.abort();
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
   }, [attachment.url, attachment.providerFileId, attachment.mimeType, token, agentId, accountId, messageId, isEmail]);
