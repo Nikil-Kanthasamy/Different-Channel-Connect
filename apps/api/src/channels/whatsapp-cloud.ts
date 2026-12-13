@@ -1,4 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
+import { readProviderErrorDetail } from "../email/http-response.js";
 
 export interface WhatsAppTextSendInput {
   phoneNumberId: string;
@@ -50,6 +51,7 @@ export interface WhatsAppMediaUploadResult {
 }
 
 const WHATSAPP_UPLOAD_LIMIT = 20 * 1024 * 1024;
+const WHATSAPP_RESPONSE_LIMIT = 16 * 1024;
 
 function validateUploadMime(type: string): string {
   const mime = type.split(";")[0]?.trim().toLowerCase() ?? "";
@@ -88,8 +90,9 @@ export async function uploadWhatsAppMedia(
     "https://graph.facebook.com/" + version + "/" + encodeURIComponent(input.phoneNumberId) + "/media",
     { method: "POST", headers: { Authorization: "Bearer " + input.accessToken }, body: form, redirect: "error", signal: AbortSignal.timeout(30_000) },
   );
-  const body = await response.text();
-  const data = body ? JSON.parse(body) as { id?: string; error?: { message?: string } } : {};
+  const body = await readProviderErrorDetail(response, WHATSAPP_RESPONSE_LIMIT);
+  let data: { id?: string; error?: { message?: string } } = {};
+  try { if (body) data = JSON.parse(body) as typeof data; } catch { /* Keep the bounded raw detail for the error below. */ }
   if (!response.ok || !data.id) {
     throw new Error("WhatsApp media upload " + response.status + ": " + (data.error?.message ?? body.slice(0, 400)));
   }
@@ -138,8 +141,9 @@ export async function sendWhatsAppMedia(
       }),
     },
   );
-  const body = await response.text();
-  const data = body ? JSON.parse(body) as { messages?: Array<{ id?: string }>; error?: { message?: string } } : {};
+  const body = await readProviderErrorDetail(response, WHATSAPP_RESPONSE_LIMIT);
+  let data: { messages?: Array<{ id?: string }>; error?: { message?: string } } = {};
+  try { if (body) data = JSON.parse(body) as typeof data; } catch { /* Keep the bounded raw detail for the error below. */ }
   if (!response.ok) throw new Error(`WhatsApp Cloud API ${response.status}: ${data.error?.message ?? body.slice(0, 400)}`);
   const messageId = data.messages?.[0]?.id;
   if (!messageId) throw new Error("WhatsApp Cloud API response did not include a message ID");
@@ -185,11 +189,9 @@ export async function sendWhatsAppText(
       }),
     },
   );
-  const body = await response.text();
-  const data = body ? JSON.parse(body) as {
-    messages?: Array<{ id?: string }>;
-    error?: { message?: string; code?: number };
-  } : {};
+  const body = await readProviderErrorDetail(response, WHATSAPP_RESPONSE_LIMIT);
+  let data: { messages?: Array<{ id?: string }>; error?: { message?: string; code?: number } } = {};
+  try { if (body) data = JSON.parse(body) as typeof data; } catch { /* Keep the bounded raw detail for the error below. */ }
   if (!response.ok) {
     throw new Error(`WhatsApp Cloud API ${response.status}: ${data.error?.message ?? body.slice(0, 400)}`);
   }
