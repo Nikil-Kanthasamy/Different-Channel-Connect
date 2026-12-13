@@ -18,14 +18,25 @@ async function fileToBase64(file: File): Promise<string> {
   return btoa(binary);
 }
 
+class ApiError extends Error {
+  constructor(message: string, readonly status: number, readonly data: Record<string, unknown>) {
+    super(message);
+    this.name = "ApiError";
+  }
+}
+
 async function api<T>(path: string, token?: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
   if (init.body) headers.set("Content-Type", "application/json");
   if (token) headers.set("Authorization", "Bearer " + token);
   const response = await fetch(API + path, { ...init, headers });
   if (response.status === 204) return undefined as T;
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.error ?? "Request failed (" + response.status + ")");
+  const data = await response.json().catch(() => ({})) as Record<string, unknown>;
+  if (!response.ok) throw new ApiError(
+    typeof data.error === "string" ? data.error : "Request failed (" + response.status + ")",
+    response.status,
+    data,
+  );
   return data as T;
 }
 
@@ -332,6 +343,7 @@ export default function App() {
   }
 
   async function send(event: FormEvent) {
+    let emailIdempotencyKey: string | undefined;
     event.preventDefault(); setBusy(true); setError("");
     try {
       const provider = accounts.find((a) => a.id === accountId)?.provider ?? "";
@@ -387,19 +399,43 @@ export default function App() {
           mimeType: selectedFile.type || "application/octet-stream",
           contentBase64: await fileToBase64(selectedFile),
         }] : undefined;
+        emailIdempotencyKey = crypto.randomUUID();
         const payload = {
           to: to.split(",").map((address) => ({ address: address.trim() })).filter((x) => x.address),
-          subject, textBody: body, threadId, idempotencyKey: crypto.randomUUID(),
+          subject, textBody: body, threadId, idempotencyKey: emailIdempotencyKey,
           ...(attachments ? { attachments } : {}),
           ...(isReply ? { inReplyTo: messages[messages.length - 1]!.externalMessageId } : {}),
         };
-        await api("/api/v1/agents/" + agentId + "/email/accounts/" + accountId + route, token, {
-          method: "POST", body: JSON.stringify(payload),
-        });
+        const sendResult = await api<{ trackingPending?: boolean }>(
+          "/api/v1/agents/" + agentId + "/email/accounts/" + accountId + route,
+          token,
+          { method: "POST", body: JSON.stringify(payload) },
+        );
+        if (sendResult.trackingPending) {
+          setNotice("The provider accepted this email, but delivery tracking is pending. Do not send it again.");
+        }
       }
-      setNotice(selectedFile ? (isSocial ? "WhatsApp media submitted to provider." : "Email attachment submitted to provider.") : "Message submitted to provider."); setTo(""); setSubject(""); setBody(""); setSelectedFile(null);
-    } catch (e) { setError(e instanceof Error ? e.message : "Could not send email"); }
-    finally { setBusy(false); }
+      if (!notice || !notice.includes("delivery tracking is pending")) {
+        setNotice(selectedFile ? (isSocial ? "WhatsApp media submitted to provider." : "Email attachment submitted to provider.") : "Message submitted to provider.");
+      }
+      setTo(""); setSubject(""); setBody(""); setSelectedFile(null);
+    } catch (e) {
+      if (emailIdempotencyKey && e instanceof ApiError && e.data.deliveryStatus === "UNKNOWN" && token) {
+        try {
+          const status = await api<{ status: string }>(
+            "/api/v1/agents/" + agentId + "/email/accounts/" + accountId +
+              "/deliveries?idempotencyKey=" + encodeURIComponent(emailIdempotencyKey),
+            token,
+          );
+          setNotice("Email delivery status: " + status.status + ". Do not resend this email while its outcome is uncertain.");
+          setError("");
+        } catch {
+          setError("Email delivery outcome is uncertain. Keep the same idempotency key and do not send a duplicate.");
+        }
+      } else {
+        setError(e instanceof Error ? e.message : "Could not send email");
+      }
+    } finally { setBusy(false); }
   }
 
   async function disconnectAccount(account: Account) {
