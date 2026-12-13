@@ -1,3 +1,10 @@
+import { readProviderResponseBody, readProviderResponseJson } from "../email/http-response.js";
+
+const LINKEDIN_ERROR_LIMIT = 16 * 1024;
+const LINKEDIN_OAUTH_RESPONSE_LIMIT = 64 * 1024;
+const LINKEDIN_PROFILE_RESPONSE_LIMIT = 256 * 1024;
+const LINKEDIN_IMAGE_RESPONSE_LIMIT = 256 * 1024;
+
 export class LinkedInApiError extends Error {
   constructor(public readonly status: number, message: string) {
     super(message);
@@ -68,7 +75,7 @@ export async function exchangeLinkedInCode(input: {
     redirect: "error",
     signal: AbortSignal.timeout(15_000),
   });
-  const data = await response.json() as LinkedInTokenResponse & { error?: string; error_description?: string };
+  const data = await readProviderResponseJson<LinkedInTokenResponse & { error?: string; error_description?: string }>(response, LINKEDIN_OAUTH_RESPONSE_LIMIT);
   if (!response.ok) throw new Error("LinkedIn token exchange failed: " + (data.error_description ?? data.error ?? response.status));
   if (!data.access_token) throw new Error("LinkedIn did not return an access token");
   return data;
@@ -108,7 +115,7 @@ function apiVersion(value: string): string {
 }
 
 async function responseError(response: Response): Promise<string> {
-  const body = await response.text();
+  const body = await readProviderResponseBody(response, LINKEDIN_ERROR_LIMIT);
   try {
     const parsed = JSON.parse(body) as { message?: string; error_description?: string };
     return parsed.message ?? parsed.error_description ?? body.slice(0, 300);
@@ -126,7 +133,7 @@ export async function getLinkedInProfile(accessToken: string, fetcher: typeof fe
     signal: AbortSignal.timeout(30_000),
   });
   if (!response.ok) throw new Error("LinkedIn profile lookup failed (" + response.status + "): " + await responseError(response));
-  const profile = await response.json() as { sub?: string; name?: string; email?: string };
+  const profile = await readProviderResponseJson<{ sub?: string; name?: string; email?: string }>(response, LINKEDIN_PROFILE_RESPONSE_LIMIT);
   if (!profile.sub || !/^[A-Za-z0-9_-]{3,200}$/.test(profile.sub)) throw new Error("LinkedIn profile response did not include a valid member ID");
   return { id: profile.sub, name: profile.name, email: profile.email };
 }
@@ -162,7 +169,7 @@ export async function uploadLinkedInOrganizationImage(input: {
     body: JSON.stringify({ initializeUploadRequest: { owner: "urn:li:organization:" + input.organizationId } }),
   });
   if (!initialized.ok) throw new LinkedInApiError(initialized.status, "LinkedIn image initialization failed (" + initialized.status + "): " + await responseError(initialized));
-  const payload = await initialized.json() as { value?: { uploadUrl?: string; image?: string } };
+  const payload = await readProviderResponseJson<{ value?: { uploadUrl?: string; image?: string } }>(initialized, LINKEDIN_IMAGE_RESPONSE_LIMIT);
   const uploadUrl = payload.value?.uploadUrl;
   const imageUrn = payload.value?.image;
   if (!uploadUrl || !imageUrn || !/^urn:li:image:[A-Za-z0-9_-]+$/.test(imageUrn)) {
@@ -203,7 +210,7 @@ export async function uploadLinkedInOrganizationImage(input: {
     if (!statusResponse.ok) {
       throw new LinkedInApiError(statusResponse.status, "LinkedIn image status lookup failed (" + statusResponse.status + "): " + await responseError(statusResponse));
     }
-    const statusPayload = await statusResponse.json() as { status?: string };
+    const statusPayload = await readProviderResponseJson<{ status?: string }>(statusResponse, LINKEDIN_IMAGE_RESPONSE_LIMIT);
     if (statusPayload.status === "AVAILABLE") return { imageUrn };
     if (statusPayload.status === "PROCESSING_FAILED") {
       throw new Error("LinkedIn could not process the uploaded image");
