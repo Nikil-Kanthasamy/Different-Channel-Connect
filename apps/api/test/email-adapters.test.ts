@@ -228,6 +228,21 @@ describe("GmailAdapter", () => {
     assert.equal(result.byteSize, expected.byteLength);
   });
 
+  it("cancels Gmail attachment responses rejected by declared Content-Length", async () => {
+    let cancelled = false;
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) { controller.enqueue(new Uint8Array([1])); },
+      cancel() { cancelled = true; },
+    });
+    const adapter = new GmailAdapter(async () => "test-token", async () =>
+      new Response(body, { status: 200, headers: { "content-length": String(14 * 1024 * 1024 + 1) } }));
+    await assert.rejects(
+      adapter.getAttachment({ account, messageId: "message-1", attachmentId: "declared-large" }),
+      /10 MiB retrieval limit/,
+    );
+    assert.equal(cancelled, true);
+  });
+
   it("bounds Gmail attachment error response bodies", async () => {
     const adapter = new GmailAdapter(async () => "test-token", async () =>
       new Response("x".repeat(4096), { status: 502 }));
@@ -737,6 +752,25 @@ describe("MicrosoftGraphAdapter", () => {
     });
     assert.equal(Buffer.from(result.contentBase64, "base64").toString(), "outlook attachment");
     assert.equal(result.byteSize, expected.byteLength);
+  });
+
+  it("cancels Outlook attachment responses rejected by declared Content-Length", async () => {
+    let cancelled = false;
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) { controller.enqueue(new Uint8Array([1])); },
+      cancel() { cancelled = true; },
+    });
+    const adapter = new MicrosoftGraphAdapter(async () => "test-token", async () =>
+      new Response(body, { status: 200, headers: { "content-length": String(10 * 1024 * 1024 + 1) } }));
+    await assert.rejects(
+      adapter.getAttachment({
+        account: { ...account, provider: "outlook" },
+        messageId: "message-1",
+        attachmentId: "declared-large",
+      }),
+      /10 MiB retrieval limit/,
+    );
+    assert.equal(cancelled, true);
   });
 
   it("bounds Outlook attachment error response bodies", async () => {
