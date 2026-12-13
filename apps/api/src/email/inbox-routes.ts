@@ -365,7 +365,6 @@ export function createEmailInboxRouter(prisma: PrismaClient, requireAuth: Reques
       // same idempotency key remains blocked until delivery state is reconciled.
       console.error("Provider accepted email but outbound delivery state could not be persisted", {
         accountId: mailbox.account.id,
-        deliveryId: prior?.id,
         error,
       });
       response.status(202).json({ sent: true, ...result, trackingPending: true });
