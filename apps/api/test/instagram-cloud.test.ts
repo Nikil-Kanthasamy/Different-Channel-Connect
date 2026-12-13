@@ -254,4 +254,13 @@ describe("Instagram long-lived token refresh", () => {
       new Response(JSON.stringify({ expires_in: 3600 })),
     ), /valid access token/);
   });
+  it("cancels provider response streams that exceed 1024 * 1024 bytes", async () => {
+    let cancelled = false;
+    const oversized = new ReadableStream<Uint8Array>({
+      start(controller) { controller.enqueue(new TextEncoder().encode("x".repeat(1024 * 1024+1))); },
+      cancel() { cancelled = true; },
+    });
+    await assert.rejects(() => getInstagramProfile("token", "v23.0", async () => new Response(oversized)), /size limit/);
+    assert.equal(cancelled, true);
+  });
 });
