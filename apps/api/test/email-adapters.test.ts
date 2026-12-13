@@ -5,7 +5,7 @@ import { GmailAdapter } from "../src/email/google-adapter.js";
 import { MicrosoftGraphAdapter } from "../src/email/microsoft-adapter.js";
 import { createEmailAdapterRegistry } from "../src/email/registry.js";
 import { findMissingImapMessageIds } from "../src/email/native-imap-smtp-adapter.js";
-import { readProviderErrorDetail } from "../src/email/http-response.js";
+import { readProviderErrorDetail, readProviderResponseJson } from "../src/email/http-response.js";
 
 const account: ConnectedAccount = {
   provider: "gmail",
@@ -822,4 +822,16 @@ describe("MicrosoftGraphAdapter", () => {
     }]);
   });
 
+});
+
+describe("bounded provider JSON responses", () => {
+  it("cancels oversized JSON response streams before parsing", async () => {
+    let cancelled = false;
+    const response = new Response(new ReadableStream<Uint8Array>({
+      start(controller) { controller.enqueue(new TextEncoder().encode("x".repeat(1024 + 1))); },
+      cancel() { cancelled = true; },
+    }));
+    await assert.rejects(() => readProviderResponseJson(response, 1024), /size limit/);
+    assert.equal(cancelled, true);
+  });
 });
