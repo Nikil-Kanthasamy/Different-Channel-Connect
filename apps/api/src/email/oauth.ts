@@ -4,6 +4,7 @@ import {
   randomBytes,
   timingSafeEqual,
 } from "node:crypto";
+import { readProviderResponseJson } from "./http-response.js";
 import {
   getGoogleOAuthConfig,
   getMicrosoftOAuthConfig,
@@ -158,7 +159,7 @@ async function exchangeCode(input: {
     redirect: "error",
     signal: AbortSignal.timeout(15_000),
   });
-  const data = await response.json() as OAuthTokenResponse & { error?: string; error_description?: string };
+  const data = await readProviderResponseJson<OAuthTokenResponse & { error?: string; error_description?: string }>(response, 64 * 1024);
   if (!response.ok) throw new Error("OAuth token exchange failed: " + (data.error_description ?? data.error ?? response.status));
   if (!data.access_token) throw new Error("OAuth provider returned no access token");
   return data;
@@ -206,5 +207,5 @@ export async function fetchEmailOAuthProfile(
     signal: AbortSignal.timeout(15_000),
   });
   if (!response.ok) throw new Error("Could not retrieve mailbox profile");
-  return await response.json() as Record<string, unknown>;
+  return await readProviderResponseJson<Record<string, unknown>>(response, 256 * 1024);
 }
