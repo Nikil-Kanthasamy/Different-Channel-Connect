@@ -5,7 +5,7 @@ import type { ConnectedAccount } from "../channels/adapter.js";
 import type { ProviderId } from "../channels/catalog.js";
 import { getProvider } from "../channels/catalog.js";
 import { createEmailAdapterRegistry } from "./registry.js";
-import { resolveEmailAccessToken, resolveNativeImapSmtpCredentials } from "./token-resolver.js";
+import { markEmailReconnectRequired, resolveEmailAccessToken, resolveNativeImapSmtpCredentials } from "./token-resolver.js";
 import type { EmailComposeInput, EmailProviderAdapter } from "./types.js";
 
 const addressSchema = z.object({
@@ -340,6 +340,14 @@ export function createEmailInboxRouter(prisma: PrismaClient, requireAuth: Reques
       });
       response.status(202).json({ sent: true, ...result });
     } catch (error) {
+      if (/^(?:Gmail API|Microsoft Graph) 401:/.test(error instanceof Error ? error.message : "")) {
+        await markEmailReconnectRequired(prisma, {
+          id: mailbox.account.id,
+          tenantId: mailbox.account.tenantId,
+          agentId: mailbox.account.agentId,
+          provider: mailbox.account.provider as "GMAIL" | "OUTLOOK",
+        }).catch(() => false);
+      }
       await prisma.outboundDelivery.update({
         where,
         data: { status: "FAILED", errorCode: "PROVIDER_SEND_FAILED" },
