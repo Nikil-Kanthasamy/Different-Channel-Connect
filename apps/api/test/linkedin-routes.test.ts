@@ -219,3 +219,52 @@ describe("LinkedIn reconnect-required state transitions", () => {
     });
   });
 });
+
+
+describe("LinkedIn organization media request size boundary", () => {
+  it("rejects JSON above the scoped 12 MiB parser limit before account lookup", async () => {
+    let accountLookups = 0;
+    const prisma = {
+      channelAccount: {
+        findFirst: async () => { accountLookups += 1; return null; },
+      },
+    } as unknown as PrismaClient;
+    const auth: RequestHandler = (request, _response, next) => {
+      Object.assign(request, { auth: authContext });
+      next();
+    };
+    const app = express();
+    app.use(
+      "/api/v1/agents/:agentId/channels/:accountId/linkedin/organizations/:organizationId/media",
+      express.json({ limit: "12mb" }),
+    );
+    app.use("/api/v1", createLinkedInRouter(prisma, auth));
+    app.use((error: unknown, _request: express.Request, response: express.Response, next: express.NextFunction) => {
+      if (response.headersSent) { next(error); return; }
+      const status = typeof error === "object" && error !== null && "status" in error &&
+        typeof error.status === "number" ? error.status : 500;
+      response.status(status === 413 ? 413 : 500).json({
+        error: status === 413 ? "Request body is too large" : "Internal server error",
+      });
+    });
+    const server: Server = createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const address = server.address();
+      assert.ok(address && typeof address !== "string");
+      const response = await fetch(
+        `http://127.0.0.1:${address.port}/api/v1/agents/agent-a/channels/account-a/linkedin/organizations/123/media`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ imageBase64: "A".repeat(12 * 1024 * 1024 + 1), mimeType: "image/png" }),
+        },
+      );
+      assert.equal(response.status, 413);
+      assert.deepEqual(await response.json(), { error: "Request body is too large" });
+      assert.equal(accountLookups, 0);
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    }
+  });
+});
