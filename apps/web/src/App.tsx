@@ -31,7 +31,10 @@ async function api<T>(path: string, token?: string, init: RequestInit = {}): Pro
   if (token) headers.set("Authorization", "Bearer " + token);
   const response = await fetch(API + path, { ...init, headers });
   if (response.status === 204) return undefined as T;
-  const data = await response.json().catch(() => ({})) as Record<string, unknown>;
+  const parsed = await response.json().catch(() => ({})) as unknown;
+  const data = parsed && typeof parsed === "object" && !Array.isArray(parsed)
+    ? parsed as Record<string, unknown>
+    : {};
   if (!response.ok) throw new ApiError(
     typeof data.error === "string" ? data.error : "Request failed (" + response.status + ")",
     response.status,
