@@ -143,3 +143,21 @@ describe("Instagram webhook HTTP boundary", () => {
   });
 
 });
+
+describe("Instagram webhook request size boundary", () => {
+  it("rejects a payload larger than the raw-body limit before signature verification or account lookup", async () => {
+    let accountLookups = 0;
+    const prisma = {
+      channelAccount: { findFirst: async () => { accountLookups += 1; return null; } },
+    } as unknown as PrismaClient;
+    await withServer(prisma, async (baseUrl) => {
+      const response = await fetch(baseUrl + "/api/v1/webhooks/instagram", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-hub-signature-256": "sha256=" + "0".repeat(64) },
+        body: "x".repeat(2 * 1024 * 1024 + 1),
+      });
+      assert.equal(response.status, 413);
+      assert.equal(accountLookups, 0);
+    });
+  });
+});
