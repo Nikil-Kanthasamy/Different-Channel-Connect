@@ -138,6 +138,42 @@ describe("WhatsApp media handling", () => {
     }
   });
 
+  it("cancels a WhatsApp media response rejected by declared content length", async () => {
+    process.env.WHATSAPP_GRAPH_API_VERSION = "v99.0";
+    const directory = await mkdtemp(path.join(os.tmpdir(), "whatsapp-preflight-bound-"));
+    let cancelled = false;
+    const oversized = new ReadableStream<Uint8Array>({
+      start(controller) { controller.enqueue(new Uint8Array([1])); },
+      cancel() { cancelled = true; },
+    });
+    try {
+      await assert.rejects(() => downloadWhatsAppAttachment("token", { mediaId: "media-1", fileName: "large.bin" }, {
+        directory,
+        fetcher: async (input) => String(input).includes("/media-1")
+          ? new Response(JSON.stringify({ url: "https://lookaside.fbsbx.com/file" }))
+          : new Response(oversized, { headers: { "content-length": String(WHATSAPP_MAX_MEDIA_BYTES + 1) } }),
+      }), /exceeds the supported 20 MB limit/);
+      assert.equal(cancelled, true);
+    } finally { await rm(directory, { recursive: true, force: true }); }
+  });
+
+  it("releases the WhatsApp media reader lock when a streamed read fails", async () => {
+    process.env.WHATSAPP_GRAPH_API_VERSION = "v99.0";
+    const directory = await mkdtemp(path.join(os.tmpdir(), "whatsapp-reader-release-"));
+    const failedBody = new ReadableStream<Uint8Array>({
+      start(controller) { controller.error(new Error("stream failure")); },
+    });
+    try {
+      await assert.rejects(() => downloadWhatsAppAttachment("token", { mediaId: "media-1", fileName: "file.bin" }, {
+        directory,
+        fetcher: async (input) => String(input).includes("/media-1")
+          ? new Response(JSON.stringify({ url: "https://lookaside.fbsbx.com/file" }))
+          : new Response(failedBody),
+      }), /stream failure/);
+      assert.equal(failedBody.locked, false);
+    } finally { await rm(directory, { recursive: true, force: true }); }
+  });
+
   it("rejects an empty media object instead of persisting a zero-byte attachment", async () => {
     process.env.WHATSAPP_GRAPH_API_VERSION = "v99.0";
     const directory = await mkdtemp(path.join(os.tmpdir(), "whatsapp-empty-media-"));
