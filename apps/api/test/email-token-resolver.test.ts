@@ -178,4 +178,29 @@ describe("email OAuth access-token refresh", () => {
       else process.env.GOOGLE_CLIENT_SECRET = previous.googleClientSecret;
     }
   });
+
+  it("serializes reconnect-required status with disconnect and only updates a still-connected mailbox", async () => {
+    const calls: unknown[] = [];
+    let status = "CONNECTED";
+    const prisma = {
+      $transaction: async (work: (tx: unknown) => Promise<boolean>) => work({
+        $queryRawUnsafe: async (_query: string, key: string) => { calls.push(["lock", key]); },
+        channelAccount: {
+          updateMany: async (args: { where: { status: string }; data: { status: string } }) => {
+            calls.push(["updateMany", args]);
+            if (status !== args.where.status) return { count: 0 };
+            status = args.data.status;
+            return { count: 1 };
+          },
+        },
+      }),
+    } as unknown as PrismaClient;
+    const account = { id: "mailbox-1", tenantId: "tenant-1", agentId: "agent-1", provider: "GMAIL" as const };
+    assert.equal(await markEmailReconnectRequired(prisma, account), true);
+    assert.deepEqual(calls[0], ["lock", "tenant-1:agent-1:gmail"]);
+    assert.equal(status, "RECONNECT_REQUIRED");
+    status = "DISCONNECTED";
+    assert.equal(await markEmailReconnectRequired(prisma, account), false);
+    assert.equal(status, "DISCONNECTED");
+  });
 });
