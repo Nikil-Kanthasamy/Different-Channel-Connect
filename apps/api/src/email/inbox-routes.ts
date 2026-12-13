@@ -244,6 +244,59 @@ export function createEmailInboxRouter(prisma: PrismaClient, requireAuth: Reques
   });
 
   const base = "/agents/:agentId/email/accounts/:accountId";
+
+  router.get(base + "/deliveries/:idempotencyKey", requireAuth, async (request, response) => {
+    const auth = request.auth;
+    if (!auth) {
+      response.status(401).json({ error: "Authentication required" });
+      return;
+    }
+    const idempotencyKey = String(request.params.idempotencyKey);
+    if (idempotencyKey.length < 8 || idempotencyKey.length > 128) {
+      response.status(400).json({ error: "Invalid idempotency key" });
+      return;
+    }
+    const account = await prisma.channelAccount.findFirst({
+      where: {
+        id: String(request.params.accountId),
+        agentId: String(request.params.agentId),
+        tenantId: auth.tenantId,
+        provider: { in: ["GMAIL", "OUTLOOK", "IMAP_SMTP"] },
+      },
+      select: { id: true },
+    });
+    if (!account) {
+      response.status(404).json({ error: "Email account not found" });
+      return;
+    }
+    const delivery = await prisma.outboundDelivery.findUnique({
+      where: {
+        channelAccountId_idempotencyKey: {
+          channelAccountId: account.id,
+          idempotencyKey,
+        },
+      },
+      select: {
+        status: true,
+        externalMessageId: true,
+        errorCode: true,
+        createdAt: true,
+        updatedAt: true,
+      },
+    });
+    if (!delivery) {
+      response.status(404).json({ error: "Email delivery not found" });
+      return;
+    }
+    response.setHeader("Cache-Control", "private, no-store");
+    response.json({
+      status: delivery.status,
+      externalMessageId: delivery.externalMessageId ?? undefined,
+      errorCode: delivery.errorCode ?? undefined,
+      createdAt: delivery.createdAt,
+      updatedAt: delivery.updatedAt,
+    });
+  });
   router.get(base + "/folders", requireAuth, async (request, response) => {
     const mailbox = await loadMailbox(request, response);
     if (!mailbox) return;
