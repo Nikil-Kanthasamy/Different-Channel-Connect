@@ -291,11 +291,21 @@ export class GmailAdapter implements EmailProviderAdapter {
     if ((result.size ?? 0) > maxBytes || encoded.length > Math.ceil(maxBytes / 3) * 4 + 4) {
       throw new Error("Gmail attachment exceeds the 10 MiB retrieval limit");
     }
-    const standardBase64 = encoded.replace(/-/g, "+").replace(/_/g, "/").replace(/=+$/, "");
+    // Buffer.from(base64) is deliberately permissive; reject malformed provider payloads
+    // instead of silently returning truncated or partially decoded attachment contents.
+    if (!/^[A-Za-z0-9_-]*={0,2}$/.test(encoded) || (encoded.includes("=") && encoded.length % 4 !== 0)) {
+      throw new Error("Gmail returned malformed attachment data");
+    }
+    const unpadded = encoded.replace(/=+$/, "");
+    if (unpadded.length % 4 === 1) throw new Error("Gmail returned malformed attachment data");
+    const standardBase64 = unpadded.replace(/-/g, "+").replace(/_/g, "/");
     const contentBase64 = standardBase64 + "=".repeat((4 - standardBase64.length % 4) % 4);
     const byteSize = Buffer.from(contentBase64, "base64").byteLength;
     if (byteSize > maxBytes) {
       throw new Error("Gmail attachment exceeds the 10 MiB retrieval limit");
+    }
+    if (result.size !== undefined && (!Number.isSafeInteger(result.size) || result.size !== byteSize)) {
+      throw new Error("Gmail attachment size did not match its decoded content");
     }
     return { contentBase64, byteSize };
   }
