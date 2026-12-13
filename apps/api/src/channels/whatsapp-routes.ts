@@ -2,6 +2,7 @@ import { Router, type RequestHandler } from "express";
 import { Prisma, PrismaClient, Provider } from "@prisma/client";
 import { z } from "zod";
 import { configuredProviderAccountMaximum, evaluateAccountCapacity, ProviderAccountCapacityError } from "./capacity.js";
+import { readProviderErrorDetail } from "../email/http-response.js";
 import { decodeActiveEncryptionKey, encryptSecret } from "../security/token-crypto.js";
 
 function sealAccessToken(token: string): Uint8Array<ArrayBuffer> {
@@ -69,7 +70,7 @@ export function createWhatsAppRouter(
         redirect: "error",
         signal: AbortSignal.timeout(15_000),
       });
-      const body = await providerResponse.text();
+      const body = await readProviderErrorDetail(providerResponse, 16 * 1024);
       const data = body ? JSON.parse(body) as { id?: string; display_phone_number?: string; verified_name?: string; error?: { message?: string } } : {};
       if (!providerResponse.ok || data.id !== phoneNumberId) {
         response.status(400).json({ error: "Meta could not verify this WhatsApp phone number and access token." });
