@@ -37,7 +37,7 @@ export async function unipileRequest<T>(
       ...init.headers,
     },
   });
-  const text = await readProviderResponseBody(response, UNIPILE_RESPONSE_LIMIT);
+  const text = await readProviderResponseBody(response, response.ok ? UNIPILE_RESPONSE_LIMIT : 16 * 1024);
   const data = text ? JSON.parse(text) as unknown : undefined;
   if (!response.ok) {
     const detail = typeof data === "object" && data !== null && "message" in data
