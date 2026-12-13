@@ -60,7 +60,7 @@ export async function downloadWhatsAppAttachment(
     redirect: "error",
     signal: AbortSignal.timeout(30_000),
   });
-  const metadata = await metadataResponse.json() as { url?: string; mime_type?: string; file_size?: number; error?: { message?: string } };
+  const metadata = await readProviderResponseJson<{ url?: string; mime_type?: string; file_size?: number; error?: { message?: string } }>(metadataResponse, 64 * 1024);
   if (!metadataResponse.ok || !metadata.url) {
     throw new Error("WhatsApp media metadata request failed: " + (metadata.error?.message ?? metadataResponse.status));
   }
