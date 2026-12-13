@@ -151,6 +151,12 @@ export class UnipileEmailAdapter implements EmailProviderAdapter {
       const detail = await readProviderErrorDetail(response);
       throw new Error("Unipile API " + response.status + ": " + detail);
     }
+    const maxResponseBytes = 10 * 1024 * 1024;
+    const declaredLength = Number(response.headers.get("content-length"));
+    if (Number.isFinite(declaredLength) && declaredLength > maxResponseBytes) {
+      await response.body?.cancel();
+      throw new Error("Unipile attachment exceeds the 10 MiB retrieval limit");
+    }
     if (!response.body) throw new Error("Unipile returned an empty attachment response");
     const reader = response.body.getReader();
     const chunks: Uint8Array[] = [];
@@ -160,7 +166,7 @@ export class UnipileEmailAdapter implements EmailProviderAdapter {
         const { done, value } = await reader.read();
         if (done) break;
         byteSize += value.byteLength;
-        if (byteSize > 10 * 1024 * 1024) {
+        if (byteSize > maxResponseBytes) {
           await reader.cancel();
           throw new Error("Unipile attachment exceeds the 10 MiB retrieval limit");
         }
