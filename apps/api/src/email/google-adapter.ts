@@ -266,6 +266,12 @@ export class GmailAdapter implements EmailProviderAdapter {
       const detail = await readProviderErrorDetail(response);
       throw new Error("Gmail API " + response.status + ": " + detail);
     }
+    const maxResponseBytes = 14 * 1024 * 1024;
+    const declaredLength = Number(response.headers.get("content-length"));
+    if (Number.isFinite(declaredLength) && declaredLength > maxResponseBytes) {
+      await response.body?.cancel();
+      throw new Error("Gmail attachment exceeds the 10 MiB retrieval limit");
+    }
     if (!response.body) throw new Error("Gmail returned an empty attachment response");
     const reader = response.body.getReader();
     const chunks: Uint8Array[] = [];
@@ -275,7 +281,7 @@ export class GmailAdapter implements EmailProviderAdapter {
         const { done, value } = await reader.read();
         if (done) break;
         responseBytes += value.byteLength;
-        if (responseBytes > 14 * 1024 * 1024) {
+        if (responseBytes > maxResponseBytes) {
           await reader.cancel();
           throw new Error("Gmail attachment exceeds the 10 MiB retrieval limit");
         }
