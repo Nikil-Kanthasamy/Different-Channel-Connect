@@ -108,6 +108,37 @@ describe("email OAuth helpers", () => {
     }
   });
 
+  it("cancels oversized OAuth token and mailbox profile response streams", async () => {
+    const oversizedResponse = (limit: number, onCancel: () => void) => new Response(
+      new ReadableStream<Uint8Array>({
+        start(controller) { controller.enqueue(new Uint8Array(limit + 1)); },
+        cancel() { onCancel(); },
+      }),
+      { status: 200 },
+    );
+
+    let tokenCancelled = false;
+    await assert.rejects(exchangeGoogleCode({
+      code: "authorization-code",
+      codeVerifier: "pkce-verifier",
+      env: {
+        GOOGLE_CLIENT_ID: "client",
+        GOOGLE_CLIENT_SECRET: "secret",
+        GOOGLE_REDIRECT_URI: "https://example.com/callback",
+      },
+      fetcher: async () => oversizedResponse(64 * 1024, () => { tokenCancelled = true; }),
+    }), /size limit/);
+    assert.equal(tokenCancelled, true);
+
+    let profileCancelled = false;
+    await assert.rejects(fetchEmailOAuthProfile(
+      "gmail",
+      "access-token",
+      async () => oversizedResponse(256 * 1024, () => { profileCancelled = true; }),
+    ), /size limit/);
+    assert.equal(profileCancelled, true);
+  });
+
   it("builds Microsoft authorization URL with mail scopes", () => {
     const url = new URL(buildMicrosoftAuthorizationUrl({
       state: "signed-state",
