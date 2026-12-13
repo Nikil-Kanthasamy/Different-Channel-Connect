@@ -3,7 +3,7 @@ import { once } from "node:events";
 import express, { type RequestHandler } from "express";
 import type { PrismaClient } from "@prisma/client";
 import { describe, it } from "node:test";
-import { createEmailInboxRouter, emailAttachmentErrorResponse, emailProviderErrorResponse } from "../src/email/inbox-routes.js";
+import { createEmailInboxRouter, emailAttachmentErrorResponse, emailProviderErrorResponse, isDefinitiveEmailSendRejection } from "../src/email/inbox-routes.js";
 
 async function postSend(body: unknown) {
   const prisma = {
@@ -106,6 +106,22 @@ describe("email provider error handling", () => {
     assert.deepEqual(emailProviderErrorResponse("archive"), {
       status: 502, error: "Could not archive email conversations",
     });
+  });
+});
+
+describe("email send failure certainty", () => {
+  it("marks explicit provider rejections as safely retryable failures", () => {
+    assert.equal(isDefinitiveEmailSendRejection(new Error("Gmail API 400: invalid request")), true);
+    assert.equal(isDefinitiveEmailSendRejection(new Error("Microsoft Graph 429: throttled")), true);
+    assert.equal(isDefinitiveEmailSendRejection(Object.assign(new Error("SMTP rejected"), { responseCode: 550 })), true);
+    assert.equal(isDefinitiveEmailSendRejection(Object.assign(new Error("SMTP authentication failed"), { code: "EAUTH" })), true);
+  });
+
+  it("keeps idempotency reserved when provider acceptance is uncertain", () => {
+    assert.equal(isDefinitiveEmailSendRejection(new Error("Gmail API 408: request timeout")), false);
+    assert.equal(isDefinitiveEmailSendRejection(new Error("Microsoft Graph 500: server error")), false);
+    assert.equal(isDefinitiveEmailSendRejection(Object.assign(new Error("socket reset"), { code: "ECONNRESET" })), false);
+    assert.equal(isDefinitiveEmailSendRejection(new Error("request timed out")), false);
   });
 });
 
