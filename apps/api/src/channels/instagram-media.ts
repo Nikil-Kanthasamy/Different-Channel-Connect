@@ -72,20 +72,25 @@ export async function downloadInstagramAttachment(
   if (!response.ok || !response.body) throw new Error("Instagram media download failed");
   const declaredLength = Number(response.headers.get("content-length"));
   if (Number.isFinite(declaredLength) && declaredLength > INSTAGRAM_MAX_MEDIA_BYTES) {
+    await response.body.cancel().catch(() => undefined);
     throw new Error("Instagram attachment exceeds the supported 20 MB limit");
   }
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
   let totalBytes = 0;
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    totalBytes += value.byteLength;
-    if (totalBytes > INSTAGRAM_MAX_MEDIA_BYTES) {
-      await reader.cancel();
-      throw new Error("Instagram attachment exceeds the supported 20 MB limit");
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      totalBytes += value.byteLength;
+      if (totalBytes > INSTAGRAM_MAX_MEDIA_BYTES) {
+        await reader.cancel();
+        throw new Error("Instagram attachment exceeds the supported 20 MB limit");
+      }
+      chunks.push(value);
     }
-    chunks.push(value);
+  } finally {
+    reader.releaseLock();
   }
   if (totalBytes === 0) throw new Error("Instagram returned an empty attachment");
   const mimeType = (response.headers.get("content-type") || "application/octet-stream").split(";")[0]!.trim().toLowerCase();
