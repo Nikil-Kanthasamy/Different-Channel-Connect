@@ -395,7 +395,7 @@ export default function App() {
         });
       } else {
         emailPendingStorageKey = "dcc_pending_email:" + agentId + ":" + accountId;
-        const existingPendingKey = sessionStorage.getItem(emailPendingStorageKey);
+        const existingPendingKey = localStorage.getItem(emailPendingStorageKey);
         if (existingPendingKey) {
           const pendingStatus = await api<{ status: string }>(
             "/api/v1/agents/" + agentId + "/email/accounts/" + accountId +
@@ -403,7 +403,7 @@ export default function App() {
             token,
           );
           if (pendingStatus.status === "SENT") {
-            sessionStorage.removeItem(emailPendingStorageKey);
+            localStorage.removeItem(emailPendingStorageKey);
             setNotice("This email was already accepted by the provider.");
             setTo(""); setSubject(""); setBody(""); setSelectedFile(null);
             return;
@@ -412,7 +412,7 @@ export default function App() {
             setNotice("Email delivery status is " + pendingStatus.status + ". Do not submit another send until it is reconciled.");
             return;
           }
-          sessionStorage.removeItem(emailPendingStorageKey);
+          localStorage.removeItem(emailPendingStorageKey);
         }
         const isReply = messages.length > 0;
         const route = isReply ? "/reply" : "/send";
@@ -438,12 +438,12 @@ export default function App() {
         );
         if (sendResult.trackingPending) {
           deliveryTrackingPending = true;
-          sessionStorage.setItem(emailPendingStorageKey!, emailIdempotencyKey);
+          localStorage.setItem(emailPendingStorageKey!, emailIdempotencyKey);
           setNotice("The provider accepted this email, but delivery tracking is pending. Do not send it again.");
         }
       }
       if (!deliveryTrackingPending) {
-        if (emailPendingStorageKey) sessionStorage.removeItem(emailPendingStorageKey);
+        if (emailPendingStorageKey) localStorage.removeItem(emailPendingStorageKey);
         setNotice(selectedFile ? (isSocial ? "WhatsApp media submitted to provider." : "Email attachment submitted to provider.") : "Message submitted to provider.");
       }
       setTo(""); setSubject(""); setBody(""); setSelectedFile(null);
@@ -452,7 +452,7 @@ export default function App() {
         ? e.data.deliveryStatus === "UNKNOWN" || e.status >= 500
         : !(e instanceof Error) || e.name === "TypeError";
       if (emailIdempotencyKey && emailPendingStorageKey && ambiguousSend && token) {
-        sessionStorage.setItem(emailPendingStorageKey, emailIdempotencyKey);
+        localStorage.setItem(emailPendingStorageKey, emailIdempotencyKey);
         try {
           const status = await api<{ status: string }>(
             "/api/v1/agents/" + agentId + "/email/accounts/" + accountId +
@@ -460,11 +460,11 @@ export default function App() {
             token,
           );
           if (status.status === "SENT") {
-            sessionStorage.removeItem(emailPendingStorageKey);
+            localStorage.removeItem(emailPendingStorageKey);
             setNotice("Email delivery confirmed as sent.");
             setTo(""); setSubject(""); setBody(""); setSelectedFile(null);
           } else if (status.status === "FAILED") {
-            sessionStorage.removeItem(emailPendingStorageKey);
+            localStorage.removeItem(emailPendingStorageKey);
             setNotice("The provider rejected this email. You can correct the issue and retry.");
           } else {
             setNotice("Email delivery status: " + status.status + ". Do not resend this email while its outcome is uncertain.");
@@ -472,7 +472,7 @@ export default function App() {
           setError("");
         } catch (statusError) {
           if (statusError instanceof ApiError && statusError.status === 404) {
-            sessionStorage.removeItem(emailPendingStorageKey);
+            localStorage.removeItem(emailPendingStorageKey);
             setError("The send was not reserved by the API. You can retry.");
           } else {
             setError("Email delivery outcome is uncertain. Keep the same idempotency key and do not send a duplicate.");
@@ -480,7 +480,7 @@ export default function App() {
         }
       } else {
         if (emailPendingStorageKey && e instanceof ApiError && e.data.deliveryStatus === "FAILED") {
-          sessionStorage.removeItem(emailPendingStorageKey);
+          localStorage.removeItem(emailPendingStorageKey);
         }
         setError(e instanceof Error ? e.message : "Could not send email");
       }
