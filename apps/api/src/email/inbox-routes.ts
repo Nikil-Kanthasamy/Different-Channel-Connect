@@ -332,13 +332,9 @@ export function createEmailInboxRouter(prisma: PrismaClient, requireAuth: Reques
       return;
     }
 
+    let result: { externalMessageId: string; threadId?: string };
     try {
-      const result = await action(input, mailbox.adapter);
-      await prisma.outboundDelivery.update({
-        where,
-        data: { status: "SENT", externalMessageId: result.externalMessageId },
-      });
-      response.status(202).json({ sent: true, ...result });
+      result = await action(input, mailbox.adapter);
     } catch (error) {
       if (/^(?:Gmail API|Microsoft Graph) 401:/.test(error instanceof Error ? error.message : "")) {
         await markEmailReconnectRequired(prisma, {
@@ -354,6 +350,25 @@ export function createEmailInboxRouter(prisma: PrismaClient, requireAuth: Reques
       }).catch(() => undefined);
       const safeError = emailProviderErrorResponse("send");
       response.status(safeError.status).json({ error: safeError.error });
+      return;
+    }
+
+    try {
+      await prisma.outboundDelivery.update({
+        where,
+        data: { status: "SENT", externalMessageId: result.externalMessageId },
+      });
+      response.status(202).json({ sent: true, ...result });
+    } catch (error) {
+      // The provider has already accepted the message. Never mark this delivery
+      // FAILED: a client retry could send a duplicate. Leave PROCESSING so the
+      // same idempotency key remains blocked until delivery state is reconciled.
+      console.error("Provider accepted email but outbound delivery state could not be persisted", {
+        accountId: mailbox.account.id,
+        deliveryId: prior?.id,
+        error,
+      });
+      response.status(202).json({ sent: true, ...result, trackingPending: true });
     }
   }
 
