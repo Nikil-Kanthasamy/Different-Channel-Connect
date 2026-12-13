@@ -1,4 +1,5 @@
 import type { ConnectedAccount } from "../channels/adapter.js";
+import { readProviderErrorDetail } from "./http-response.js";
 import type {
   EmailAddress,
   EmailComposeInput,
@@ -129,7 +130,7 @@ export class MicrosoftGraphAdapter implements EmailProviderAdapter {
       },
     });
     if (!response.ok) {
-      const detail = await response.text();
+      const detail = await readProviderErrorDetail(response);
       throw new Error("Microsoft Graph " + response.status + ": " + detail.slice(0, 500));
     }
     if (response.status === 204 || response.status === 202) return undefined as T;
