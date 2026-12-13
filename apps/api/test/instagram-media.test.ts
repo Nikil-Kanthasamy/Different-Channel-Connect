@@ -167,8 +167,9 @@ describe("Instagram attachment storage", () => {
     }
   });
 
-  it("enforces the media size limit while streaming, even without a content-length header", async () => {
+  it("cancels oversized media streams when the streamed body exceeds the limit", async () => {
     const directory = await mkdtemp(path.join(os.tmpdir(), "instagram-media-limit-"));
+    let cancelled = false;
     try {
       await assert.rejects(() => downloadInstagramAttachment({
         url: "https://lookaside.fbsbx.com/large.bin", type: "file",
@@ -178,10 +179,35 @@ describe("Instagram attachment storage", () => {
           start(controller) {
             controller.enqueue(new Uint8Array(INSTAGRAM_MAX_MEDIA_BYTES));
             controller.enqueue(new Uint8Array(1));
-            controller.close();
           },
+          cancel() { cancelled = true; },
         }), { headers: { "content-type": "application/octet-stream" } }),
       }), /20 MB limit/);
+      assert.equal(cancelled, true, "oversized streamed downloads must be cancelled");
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("cancels media bodies rejected by the declared content length", async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), "instagram-media-declared-limit-"));
+    let cancelled = false;
+    try {
+      await assert.rejects(() => downloadInstagramAttachment({
+        url: "https://lookaside.fbsbx.com/declared-large.bin", type: "file",
+      }, {
+        directory,
+        fetcher: async () => new Response(new ReadableStream<Uint8Array>({
+          start(controller) { controller.enqueue(new Uint8Array(1)); },
+          cancel() { cancelled = true; },
+        }), {
+          headers: {
+            "content-type": "application/octet-stream",
+            "content-length": String(INSTAGRAM_MAX_MEDIA_BYTES + 1),
+          },
+        }),
+      }), /20 MB limit/);
+      assert.equal(cancelled, true, "preflight-rejected downloads must be cancelled");
     } finally {
       await rm(directory, { recursive: true, force: true });
     }
