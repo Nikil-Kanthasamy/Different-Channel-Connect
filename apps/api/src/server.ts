@@ -60,6 +60,7 @@ const webhookRateLimit = redis
   ? createRedisApiRateLimit(redis, { maxRequests: 300, keyPrefix: "dcc:rate-limit:webhook:" })
   : createApiRateLimit({ maxRequests: 300 });
 const authRateLimit = redis ? createRedisAuthRateLimit(redis) : createAuthRateLimit();
+const apiRateLimit = redis ? createRedisApiRateLimit(redis) : createApiRateLimit();
 
 app.use(helmet());
 app.use(cors({ origin: parseAllowedOrigins(process.env.WEB_ORIGIN) }));
@@ -83,16 +84,15 @@ app.post("/api/v1/channels/webhook/unipile", express.raw({ type: "application/js
 app.use("/api/v1", createWhatsAppWebhookRouter(prisma));
 app.use("/api/v1", createInstagramWebhookRouter(prisma));
 app.use("/api/v1", createTelegramWebhookRouter(prisma));
+// Keep health probes independent of the API quota; all other API traffic is limited before body parsing.
+app.use(createHealthRouter(prisma));
+app.use("/api/v1", apiRateLimit);
 // Email compose requests may include bounded base64 attachments; keep the larger parser scoped to mailbox routes.
 app.use("/api/v1/agents/:agentId/email/accounts/:accountId", express.json({ limit: "16mb" }));
 app.use("/api/v1/agents/:agentId/channels/:accountId/linkedin/organizations/:organizationId/media", express.json({ limit: "12mb" }));
 app.use(express.json({ limit: "1mb" }));
 
-app.use(createHealthRouter(prisma));
-
-const apiRateLimit = redis ? createRedisApiRateLimit(redis) : createApiRateLimit();
-// Public provider catalog/readiness and auth routes are source-IP limited too; signed webhooks above keep their own verification/recovery path.
-app.use("/api/v1", apiRateLimit);
+// Public provider catalog/readiness and authenticated API routes are source-IP limited before parsing; provider webhooks use their dedicated early limiter.
 
 app.get("/api/v1/providers", (_request, response) => {
   const configuredMaximum = configuredProviderAccountMaximum();
