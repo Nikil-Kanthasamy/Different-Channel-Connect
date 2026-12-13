@@ -274,5 +274,13 @@ describe("LinkedIn organization publishing and media", () => {
     }, fetcher), /image URN is invalid/);
     assert.equal(calls, 0);
   });
+  it("cancels provider response streams that exceed 256 * 1024 bytes", async () => {
+    let cancelled = false;
+    const oversized = new ReadableStream<Uint8Array>({
+      start(controller) { controller.enqueue(new TextEncoder().encode("x".repeat(256 * 1024+1))); },
+      cancel() { cancelled = true; },
+    });
+    await assert.rejects(() => getLinkedInProfile("token", async () => new Response(oversized)), /size limit/);
+    assert.equal(cancelled, true);
+  });
 });
-
