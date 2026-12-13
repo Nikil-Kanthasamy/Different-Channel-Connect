@@ -53,3 +53,41 @@ The authenticated per-tenant API quota is configured with `TENANT_API_RATE_LIMIT
 ## WhatsApp delivery-status ordering
 
 WhatsApp status webhooks are durably recorded as provider events before their status is applied. The event timestamp is persisted on both the matching message and outbound-delivery row. Updates use a database-side conditional write: older timestamps are rejected, and equal timestamps are accepted only for known forward transitions (`sent` to `delivered`/`read`/`failed`, `delivered` to `read`). Because provider timestamps have second-level precision, conflicting terminal outcomes at the same timestamp (`failed` versus `delivered`/`read`) retain whichever state commits first. This prevents equal-time stale callbacks from regressing a known status, including when callbacks race across API instances. If a status receipt arrives before the send handler has created its local message, the send handler reconciles the durable receipt and persists the same provider timestamp on both the message and delivery row; this prevents a later stale callback from treating the reconciled message as if it had no status timestamp. Migration `0006_message_status_ordering` adds the message timestamp and backfills valid ISO timestamps previously stored in message metadata. Keep provider-event receipts and the message/delivery timestamp columns when upgrading; do not manually clear these ordering fields while pending callbacks may still be replayed.
+
+
+## Ambiguous email delivery reconciliation
+
+Email delivery rows can remain in `PROCESSING` when the provider outcome is uncertain (for example, a connection reset after the provider accepted the request) or when the provider accepted the message but the API could not persist `SENT`. The API intentionally blocks another submission with the same idempotency key. Do not automatically mark old `PROCESSING` rows as `FAILED` based only on age.
+
+Find candidates for operator review:
+
+```sql
+SELECT id, "tenantId", "agentId", "channelAccountId", "idempotencyKey",
+       "externalMessageId", "createdAt", "updatedAt"
+FROM "OutboundDelivery"
+WHERE status = 'PROCESSING'
+ORDER BY "updatedAt" ASC;
+```
+
+For each row, inspect the provider mailbox's Sent Items and provider activity around the attempt time, using the account, recipient, subject, and message details available to the authorized operator. Then reconcile only after the provider outcome is known. Use the row ID and current status as a compare-and-set guard:
+
+```sql
+-- Provider confirms acceptance. Supply the provider message ID if available.
+UPDATE "OutboundDelivery"
+SET status = 'SENT',
+    "externalMessageId" = :provider_message_id,
+    "errorCode" = NULL,
+    "statusUpdatedAt" = NOW(),
+    "updatedAt" = NOW()
+WHERE id = :delivery_id AND status = 'PROCESSING';
+
+-- Use only when the provider confirms the message was not accepted.
+UPDATE "OutboundDelivery"
+SET status = 'FAILED',
+    "errorCode" = 'MANUAL_RECONCILIATION_NOT_ACCEPTED',
+    "statusUpdatedAt" = NOW(),
+    "updatedAt" = NOW()
+WHERE id = :delivery_id AND status = 'PROCESSING';
+```
+
+Check that exactly one row was updated. If zero rows were updated, reload the row and resolve the new state instead of overwriting it. Never release an uncertain idempotency reservation until the provider outcome has been independently checked; a false `FAILED` transition can permit a duplicate email.
