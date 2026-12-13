@@ -81,6 +81,7 @@ export class S3CompatibleMediaStorage implements MediaStorage {
       signal: AbortSignal.timeout(this.requestTimeoutMs),
     });
     if (!response.ok && !(method === "DELETE" && response.status === 404)) {
+      await response.body?.cancel();
       throw new Error("Object storage " + method + " failed with HTTP " + response.status);
     }
     return response;
