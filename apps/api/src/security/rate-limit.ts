@@ -84,8 +84,8 @@ export function createAuthRateLimit(options?: { windowMs?: number; maxRequests?:
     options?.maxRequests ?? 10,
   );
   return (request, response, next) => {
-    // Deliberately use the socket address, not an untrusted X-Forwarded-For header.
-    const key = request.socket.remoteAddress ?? "unknown";
+    // request.ip honors forwarded headers only when Express trusts the configured proxy peer.
+    const key = request.ip || request.socket.remoteAddress || "unknown";
     const decision = limiter.consume(key);
     response.setHeader("RateLimit-Limit", String(options?.maxRequests ?? 10));
     response.setHeader("RateLimit-Remaining", String(decision.remaining));
@@ -107,7 +107,7 @@ export function createApiRateLimit(options?: { windowMs?: number; maxRequests?: 
   const maxRequests = options?.maxRequests ?? 300;
   const limiter = new FixedWindowRateLimiter(windowMs, maxRequests);
   return (request, response, next) => {
-    const key = request.socket.remoteAddress ?? "unknown";
+    const key = request.ip || request.socket.remoteAddress || "unknown";
     const decision = limiter.consume(key);
     response.setHeader("RateLimit-Limit", String(maxRequests));
     response.setHeader("RateLimit-Remaining", String(decision.remaining));
@@ -139,7 +139,7 @@ export function createRedisApiRateLimit(
   if (!Number.isSafeInteger(windowMs) || windowMs < 1) throw new Error("windowMs must be a positive integer");
   if (!Number.isSafeInteger(maxRequests) || maxRequests < 1) throw new Error("maxRequests must be a positive integer");
   return async (request, response, next) => {
-    const address = request.socket.remoteAddress ?? "unknown";
+    const address = request.ip || request.socket.remoteAddress || "unknown";
     try {
       const result = await redis.eval(REDIS_FIXED_WINDOW_SCRIPT, 1, prefix + address, windowMs);
       if (!Array.isArray(result) || result.length < 2) throw new Error("Unexpected Redis rate-limit response");
@@ -230,7 +230,7 @@ export function createRedisAuthRateLimit(
   if (!Number.isSafeInteger(maxRequests) || maxRequests < 1) throw new Error("maxRequests must be a positive integer");
 
   return async (request, response, next) => {
-    const address = request.socket.remoteAddress ?? "unknown";
+    const address = request.ip || request.socket.remoteAddress || "unknown";
     try {
       const result = await redis.eval(REDIS_FIXED_WINDOW_SCRIPT, 1, prefix + address, windowMs);
       if (!Array.isArray(result) || result.length < 2) throw new Error("Unexpected Redis rate-limit response");
