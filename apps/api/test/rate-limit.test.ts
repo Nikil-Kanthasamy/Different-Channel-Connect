@@ -382,3 +382,49 @@ describe("general API request parsing order", () => {
     }
   });
 });
+
+describe("trusted reverse-proxy rate-limit identity", () => {
+  it("uses forwarded client IPs only when the socket peer is explicitly trusted", async () => {
+    const app = express();
+    app.set("trust proxy", ["127.0.0.1"]);
+    app.use("/api/v1", createApiRateLimit({ maxRequests: 1 }));
+    app.get("/api/v1/resource", (_request, response) => response.status(204).end());
+    const server = createServer(app);
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    try {
+      const address = server.address();
+      assert.ok(address && typeof address !== "string");
+      const url = `http://127.0.0.1:${address.port}/api/v1/resource`;
+      const send = (forwardedFor: string) => fetch(url, {
+        headers: { "x-forwarded-for": forwardedFor },
+      });
+      assert.equal((await send("198.51.100.10")).status, 204);
+      assert.equal((await send("198.51.100.11")).status, 204);
+      assert.equal((await send("198.51.100.10")).status, 429);
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    }
+  });
+
+  it("keeps untrusted forwarded-for values on the socket peer quota", async () => {
+    const app = express();
+    app.use("/api/v1", createApiRateLimit({ maxRequests: 1 }));
+    app.get("/api/v1/resource", (_request, response) => response.status(204).end());
+    const server = createServer(app);
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    try {
+      const address = server.address();
+      assert.ok(address && typeof address !== "string");
+      const url = `http://127.0.0.1:${address.port}/api/v1/resource`;
+      const send = (forwardedFor: string) => fetch(url, {
+        headers: { "x-forwarded-for": forwardedFor },
+      });
+      assert.equal((await send("198.51.100.10")).status, 204);
+      assert.equal((await send("198.51.100.11")).status, 429);
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    }
+  });
+});
