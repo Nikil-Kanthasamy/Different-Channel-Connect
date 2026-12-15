@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import express from "express";
+import express, { type RequestHandler } from "express";
 import { createServer } from "node:http";
 import { describe, it } from "node:test";
 import { configuredPositiveInteger, createApiRateLimit, createAuthRateLimit, createRedisApiRateLimit, createRedisAuthRateLimit, createRedisTenantApiRateLimit, createTenantApiRateLimit, FixedWindowRateLimiter } from "../src/security/rate-limit.js";
@@ -426,5 +426,48 @@ describe("trusted reverse-proxy rate-limit identity", () => {
     } finally {
       await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
     }
+  });
+});
+
+describe("trusted client IP propagation to all source-IP limiters", () => {
+  it("uses request.ip for local and Redis-backed API and authentication buckets", async () => {
+    const invoke = async (middleware: RequestHandler, ip: string) => {
+      let status = 200;
+      let nextCalled = false;
+      const response = {
+        setHeader() {},
+        status(value: number) { status = value; return response; },
+        json() { return response; },
+      } as never;
+      await middleware({
+        ip,
+        socket: { remoteAddress: "127.0.0.1" },
+      } as never, response, (() => { nextCalled = true; }) as never);
+      return { status, nextCalled };
+    };
+    const localAuth = createAuthRateLimit({ maxRequests: 1 });
+    assert.deepEqual(await invoke(localAuth, "198.51.100.30"), { status: 200, nextCalled: true });
+    assert.deepEqual(await invoke(localAuth, "198.51.100.31"), { status: 200, nextCalled: true });
+    assert.deepEqual(await invoke(localAuth, "198.51.100.30"), { status: 429, nextCalled: false });
+
+    const makeRedis = () => {
+      const counts = new Map<string, number>();
+      return {
+        async eval(_script: string, _keys: number, key: string, windowMs: number) {
+          const count = (counts.get(key) ?? 0) + 1;
+          counts.set(key, count);
+          return [count, windowMs];
+        },
+      };
+    };
+    const redisApi = createRedisApiRateLimit(makeRedis(), { maxRequests: 1 });
+    assert.deepEqual(await invoke(redisApi, "198.51.100.32"), { status: 200, nextCalled: true });
+    assert.deepEqual(await invoke(redisApi, "198.51.100.33"), { status: 200, nextCalled: true });
+    assert.deepEqual(await invoke(redisApi, "198.51.100.32"), { status: 429, nextCalled: false });
+
+    const redisAuth = createRedisAuthRateLimit(makeRedis(), { maxRequests: 1 });
+    assert.deepEqual(await invoke(redisAuth, "198.51.100.34"), { status: 200, nextCalled: true });
+    assert.deepEqual(await invoke(redisAuth, "198.51.100.35"), { status: 200, nextCalled: true });
+    assert.deepEqual(await invoke(redisAuth, "198.51.100.34"), { status: 429, nextCalled: false });
   });
 });
