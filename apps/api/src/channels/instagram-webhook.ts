@@ -197,7 +197,7 @@ export function createInstagramWebhookRouter(prisma: PrismaClient): Router {
             data: { processedAt: new Date(), processingError: null },
           });
           return true;
-        });
+        }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
         if (inserted) reactionsProcessed += 1;
         else duplicates += 1;
       } catch (error) {
