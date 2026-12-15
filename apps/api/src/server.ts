@@ -38,11 +38,13 @@ import { handleUnipileWebhook, unipileWebhookErrorResponse } from "./channels/un
 import { startUnipileWebhookRecoveryWorker } from "./channels/unipile-webhook-recovery.js";
 import { createSessionToken, hashPassword, sessionAuth, verifyPasswordOrDummy } from "./security/auth.js";
 import { configuredPositiveInteger, createApiRateLimit, createAuthRateLimit, createRedisApiRateLimit, createRedisAuthRateLimit, createRedisTenantApiRateLimit, createTenantApiRateLimit } from "./security/rate-limit.js";
-import { parseAllowedOrigins } from "./security/http-config.js";
+import { parseAllowedOrigins, parseTrustedProxyAddresses } from "./security/http-config.js";
 import { startSessionCleanupWorker } from "./security/session-cleanup-worker.js";
 import { isEncryptionKeyringConfigured } from "./security/token-crypto.js";
 
 const app = express();
+// Forwarded client addresses are trusted only from explicitly configured proxy IPs/CIDRs.
+app.set("trust proxy", parseTrustedProxyAddresses(process.env.TRUSTED_PROXY_IPS));
 const prisma = new PrismaClient();
 const port = Number(process.env.PORT ?? 4101);
 const credentialEncryptionConfigured = isEncryptionKeyringConfigured();
