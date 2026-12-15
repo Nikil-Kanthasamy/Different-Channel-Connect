@@ -23,7 +23,10 @@ const composeSchema = z.object({
     fileName: z.string().min(1).max(255).refine((value) => !/[\r\n\x00-\x1f\x7f]/.test(value), "Attachment filename contains invalid characters"),
     mimeType: z.string().regex(/^[a-z0-9!#\$&^_.+-]+\/[a-z0-9!#\$&^_.+-]+$/i).max(127),
     // Cap each attachment at 3 MiB decoded; larger Microsoft Graph files require an upload session.
-    contentBase64: z.string().min(4).max(4_194_304).regex(/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/),
+    contentBase64: z.string().min(4).max(4_194_304)
+      .regex(/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/)
+      // Buffer.from is permissive about non-zero unused pad bits; require one canonical encoding.
+      .refine((value) => Buffer.from(value, "base64").toString("base64") === value),
   })).max(10).optional(),
   threadId: z.string().max(512).optional(),
   idempotencyKey: z.string().min(8).max(128),
