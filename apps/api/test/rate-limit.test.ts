@@ -296,7 +296,7 @@ describe("authentication request parsing order", () => {
   it("applies the auth IP quota before parsing login JSON", async () => {
     const app = express();
     const authRateLimit = createAuthRateLimit({ maxRequests: 1 });
-    app.use("/api/v1/auth/login", authRateLimit);
+    app.post("/api/v1/auth/login", authRateLimit);
     app.use(express.json({ limit: "1mb" }));
     let loginCalls = 0;
     app.post("/api/v1/auth/login", (_request, response) => {
@@ -316,6 +316,9 @@ describe("authentication request parsing order", () => {
       const address = server.address();
       assert.ok(address && typeof address !== "string");
       const url = `http://127.0.0.1:${address.port}/api/v1/auth/login`;
+      // Unrelated methods must not consume the POST login attempt quota.
+      const readOnly = await fetch(url, { method: "GET" });
+      assert.equal(readOnly.status, 404);
       const first = await fetch(url, {
         method: "POST",
         headers: { "content-type": "application/json" },
