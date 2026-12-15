@@ -257,6 +257,19 @@ describe("email send attachment validation", () => {
     assert.equal(response.status, 400);
   });
 
+  it("rejects noncanonical base64 padding bits", async () => {
+    const response = await postSend({
+      ...baseMessage,
+      attachments: [{
+        fileName: "invoice.pdf",
+        mimeType: "application/pdf",
+        // Decodes to the same byte as AA==, but has non-zero unused pad bits.
+        contentBase64: "AB==",
+      }],
+    });
+    assert.equal(response.status, 400);
+  });
+
   it("rejects attachment payloads exceeding the per-file size limit", async () => {
     const response = await postSend({
       ...baseMessage,
