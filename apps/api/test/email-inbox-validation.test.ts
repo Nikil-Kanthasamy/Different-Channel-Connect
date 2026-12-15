@@ -299,7 +299,7 @@ describe("email compose request size boundary", () => {
       next();
     };
     const app = express();
-    app.use("/api/v1/agents/:agentId/email/accounts/:accountId", express.json({ limit: "14mb" }));
+    app.use("/api/v1/agents/:agentId/email/accounts/:accountId", express.json({ limit: "16mb" }));
     app.use("/api/v1", createEmailInboxRouter(prisma, auth));
     app.use((error: unknown, _request: express.Request, response: express.Response, next: express.NextFunction) => {
       if (response.headersSent) { next(error); return; }
