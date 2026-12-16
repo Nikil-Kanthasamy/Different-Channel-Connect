@@ -59,6 +59,8 @@ Do not expose this development branch publicly or connect production mailboxes u
 - [API reference](docs/API.md)
 - [Prisma data model](prisma/schema.prisma)
 - [Database migration and baseline procedure](docs/DATABASE_MIGRATIONS.md)
+- [Operations and monitoring](docs/OPERATIONS.md)
+- [PostgreSQL backup and restore rehearsal](docs/BACKUP_RESTORE.md)
 
 ## Security baseline
 Use HTTPS, least-privilege OAuth scopes, encrypted provider credentials, strict tenant/agent/account authorization enforced by composite tenant-agent foreign keys, webhook verification, idempotent sends, audit logging, shared Redis-backed API and authentication rate limits, key rotation, and retention/export/delete controls. Configure `REDIS_URL` for shared limits across API instances; without it, development falls back to a process-local limiter. When Redis is configured but unavailable, authentication requests fail closed with HTTP 503. Never commit real secrets.
