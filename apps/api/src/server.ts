@@ -375,26 +375,57 @@ const stopInstagramTokenRefresh = startInstagramTokenRefreshWorker(prisma, recov
 const stopInstagramMediaRetention = startInstagramMediaRetentionWorker(prisma, recoveryWorkerOptions);
 const stopSessionCleanup = startSessionCleanupWorker(prisma);
 
+const SHUTDOWN_GRACE_PERIOD_MS = 20_000;
 let shutdownPromise: Promise<void> | undefined;
 function shutdown(): Promise<void> {
   if (!shutdownPromise) {
     shutdownPromise = (async () => {
-      const serverClosed = new Promise<void>((resolve) => server.close(() => resolve()));
-      await Promise.all([
-        stopWebhookRecovery(),
-        stopWhatsAppWebhookRecovery(),
-        stopTelegramWebhookRecovery(),
-        stopEmailSync(),
-        stopInstagramTokenRefresh(),
-        stopInstagramMediaRetention(),
-        stopSessionCleanup(),
-      ]);
-      await serverClosed;
-      await prisma.$disconnect();
-      if (redis) await redis.quit().catch(() => redis.disconnect());
+      // Leave time for the platform's own termination deadline if a provider call
+      // or keep-alive connection prevents graceful shutdown from completing.
+      const shutdownDeadline = setTimeout(() => {
+        console.error("API graceful shutdown exceeded its 20-second deadline; closing connections and exiting");
+        server.closeAllConnections();
+        process.exit(1);
+      }, SHUTDOWN_GRACE_PERIOD_MS);
+      try {
+        const serverClosed = new Promise<void>((resolve) => server.close(() => resolve()));
+        const workerResults = await Promise.allSettled([
+          stopWebhookRecovery(),
+          stopWhatsAppWebhookRecovery(),
+          stopTelegramWebhookRecovery(),
+          stopEmailSync(),
+          stopInstagramTokenRefresh(),
+          stopInstagramMediaRetention(),
+          stopSessionCleanup(),
+        ]);
+        for (const result of workerResults) {
+          if (result.status === "rejected") {
+            console.error("Background worker failed to stop cleanly", result.reason);
+            process.exitCode = 1;
+          }
+        }
+        await serverClosed;
+        await prisma.$disconnect().catch((error) => {
+          console.error("Prisma failed to disconnect during shutdown", error);
+          process.exitCode = 1;
+        });
+        if (redis) {
+          await redis.quit().catch((error) => {
+            console.error("Redis failed to quit cleanly during shutdown", error);
+            redis.disconnect();
+            process.exitCode = 1;
+          });
+        }
+      } finally {
+        clearTimeout(shutdownDeadline);
+      }
     })();
   }
   return shutdownPromise;
 }
-process.on("SIGINT", () => void shutdown());
-process.on("SIGTERM", () => void shutdown());
+process.on("SIGINT", () => {
+  void shutdown().catch((error) => { console.error("API shutdown failed", error); process.exitCode = 1; });
+});
+process.on("SIGTERM", () => {
+  void shutdown().catch((error) => { console.error("API shutdown failed", error); process.exitCode = 1; });
+});
