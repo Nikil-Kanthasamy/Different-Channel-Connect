@@ -67,7 +67,7 @@ The API includes a first-party account registration endpoint:
 - Body: `phoneNumberId`, `accessToken`, and optional `businessAccountId` / `displayName`
 - The server verifies the phone-number ID against Meta Graph API before saving it.
 - The access token is encrypted with the existing AES-256-GCM credential storage; it is never returned in the response.
-- Configure `WHATSAPP_GRAPH_API_VERSION` to a currently supported Meta Graph API version and configure `TOKEN_ENCRYPTION_KEY` / `TOKEN_ENCRYPTION_KEY_ID`.
+- Configure `WHATSAPP_GRAPH_API_VERSION` to a currently supported Meta Graph API version, `WHATSAPP_WEBHOOK_VERIFY_TOKEN` for the subscription challenge, `META_APP_SECRET` for `X-Hub-Signature-256` verification, and `TOKEN_ENCRYPTION_KEY` / `TOKEN_ENCRYPTION_KEY_ID` for encrypted account credentials. Set `API_BASE_URL` to the public HTTPS API origin and register `https://YOUR_API_HOST/api/v1/webhooks/whatsapp` as the WhatsApp webhook callback in the Meta App Dashboard, using the same verify token and subscribing to the `messages` field. The `META_APP_SECRET` is shared with the native Instagram webhook integration.
 
 The connector primitives in `apps/api/src/channels/whatsapp-cloud.ts` send text messages directly through Meta's official Cloud API, verify Meta webhook signatures using the exact raw request body, validate webhook subscription challenges, and normalize inbound text events.
 
