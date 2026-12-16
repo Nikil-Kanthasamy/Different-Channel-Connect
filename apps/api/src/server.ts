@@ -41,6 +41,7 @@ import { configuredPositiveInteger, createApiRateLimit, createAuthRateLimit, cre
 import { parseAllowedOrigins, parseTrustedProxyAddresses } from "./security/http-config.js";
 import { startSessionCleanupWorker } from "./security/session-cleanup-worker.js";
 import { isEncryptionKeyringConfigured } from "./security/token-crypto.js";
+import { isWhatsAppProviderConfigured } from "./provider-readiness.js";
 
 const app = express();
 // Forwarded client addresses are trusted only from explicitly configured proxy IPs/CIDRs.
@@ -117,12 +118,7 @@ app.get("/api/v1/providers/readiness", (_request, response) => {
   const telegram = Boolean(credentialEncryptionConfigured && process.env.API_BASE_URL?.startsWith("https://"));
   const linkedin = Boolean(getLinkedInOAuthConfig() && (process.env.OAUTH_STATE_SECRET?.length ?? 0) >= 32 && process.env.LINKEDIN_API_VERSION && credentialEncryptionConfigured);
   const instagram = Boolean(process.env.INSTAGRAM_GRAPH_API_VERSION && process.env.META_APP_SECRET && process.env.INSTAGRAM_WEBHOOK_VERIFY_TOKEN && credentialEncryptionConfigured && process.env.API_BASE_URL?.startsWith("https://"));
-  const whatsapp = Boolean(
-    process.env.WHATSAPP_GRAPH_API_VERSION &&
-    process.env.META_APP_SECRET &&
-    process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN &&
-    credentialEncryptionConfigured
-  );
+  const whatsapp = isWhatsAppProviderConfigured(process.env, credentialEncryptionConfigured);
   response.json({
     providers: {
       whatsapp, instagram, linkedin, telegram,
