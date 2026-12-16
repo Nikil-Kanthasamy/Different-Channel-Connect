@@ -76,14 +76,19 @@ ORDER BY "updatedAt" ASC;
 For each row, inspect the provider mailbox's Sent Items and provider activity around the attempt time, using the account, recipient, subject, and message details available to the authorized operator. Then reconcile only after the provider outcome is known. Use the row ID and current status as a compare-and-set guard:
 
 ```sql
+-- Set these psql variables to the exact row and provider message ID being reconciled.
+-- The provider message ID is used only in the acceptance case.
+\\set delivery_id 'replace-with-delivery-id'
+\\set provider_message_id 'replace-with-provider-message-id'
+
 -- Provider confirms acceptance. Supply the provider message ID if available.
 UPDATE "OutboundDelivery"
 SET status = 'SENT',
-    "externalMessageId" = '<provider-message-id>',
+    "externalMessageId" = :'provider_message_id',
     "errorCode" = NULL,
     "statusUpdatedAt" = NOW(),
     "updatedAt" = NOW()
-WHERE id = '<delivery-id>' AND status = 'PROCESSING';
+WHERE id = :'delivery_id' AND status = 'PROCESSING';
 
 -- Use only when the provider confirms the message was not accepted.
 UPDATE "OutboundDelivery"
@@ -91,7 +96,7 @@ SET status = 'FAILED',
     "errorCode" = 'MANUAL_RECONCILIATION_NOT_ACCEPTED',
     "statusUpdatedAt" = NOW(),
     "updatedAt" = NOW()
-WHERE id = :delivery_id AND status = 'PROCESSING';
+WHERE id = :'delivery_id' AND status = 'PROCESSING';
 ```
 
 Check that exactly one row was updated. If zero rows were updated, reload the row and resolve the new state instead of overwriting it. Never release an uncertain idempotency reservation until the provider outcome has been independently checked; a false `FAILED` transition can permit a duplicate email.
