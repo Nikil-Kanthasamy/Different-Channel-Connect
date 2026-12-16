@@ -14,6 +14,12 @@ The API pins Zod 4.6.7 or later to remain beyond the patched boundary for the hi
 
 The API and web workspaces each have a committed npm lockfile (lockfileVersion 3). CI runs `npm ci` directly in both workspaces and fails if either lockfile is missing or out of sync with its package manifest; it does not generate replacement lockfiles during validation. When changing dependencies, regenerate the affected workspace lockfile with `npm install` and commit the manifest and lockfile together. This keeps local, CI, and deployment dependency resolution reproducible.
 
+## Media storage and API replica topology
+
+WhatsApp inbound media is stored on the local filesystem under `WHATSAPP_MEDIA_DIR` (default `./var/whatsapp-media`). Mount a persistent, private volume for a single API instance and ensure the runtime user can read and write it. A persistent volume attached to one replica is not shared storage: this branch does not yet implement an S3-compatible or other shared object-storage adapter for WhatsApp media. Do not run multi-replica WhatsApp media ingestion in production unless every replica is guaranteed to read and write the same durable filesystem with consistent mount semantics, or shared object storage support is added and verified. Redis-backed worker leases do not make local media files shared.
+
+Instagram supports its separate S3-compatible media adapter; that capability must not be assumed to apply to WhatsApp or Telegram. Before changing replica count or media storage topology, rehearse attachment upload, webhook ingestion, retrieval through a different API instance, retention/deletion, backup, and restore using non-production data.
+
 ## API shutdown behavior
 
 On `SIGINT` or `SIGTERM`, the API stops accepting new HTTP connections, asks each background worker to finish its current operation, waits for open HTTP connections to close, and then disconnects PostgreSQL and Redis. Graceful shutdown is bounded by a 20-second application deadline. If a provider operation, worker, or keep-alive connection prevents completion, the API closes remaining HTTP connections and exits with status 1 rather than hanging indefinitely. Configure the container or process supervisor termination grace period to at least 25 seconds so the application has time to complete its normal 20-second shutdown path. A forced exit can interrupt in-flight work; webhook receipts and outbound idempotency/recovery handling are intended to make interrupted work safe to retry or reconcile.
