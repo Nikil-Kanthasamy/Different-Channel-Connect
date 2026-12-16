@@ -19,7 +19,7 @@ Run from a secure shell. Set DATABASE_URL through your approved secret-injection
 ~~~sh
 set -eu
 umask 077
-: "\${DATABASE_URL:?Set DATABASE_URL through the approved secret manager}"
+: "${DATABASE_URL:?Set DATABASE_URL through the approved secret manager}"
 
 BACKUP_FILE="dcc-postgres-$(date -u +%Y%m%dT%H%M%SZ).dump"
 
@@ -44,8 +44,8 @@ Create a new, empty PostgreSQL 16+ database or isolated temporary instance using
 
 ~~~sh
 set -eu
-: "\${RESTORE_DATABASE_URL:?Set RESTORE_DATABASE_URL to an isolated empty restore database}"
-: "\${BACKUP_FILE:?Set BACKUP_FILE to the verified archive path}"
+: "${RESTORE_DATABASE_URL:?Set RESTORE_DATABASE_URL to an isolated empty restore database}"
+: "${BACKUP_FILE:?Set BACKUP_FILE to the verified archive path}"
 
 sha256sum --check "$BACKUP_FILE.sha256"
 pg_restore --list "$BACKUP_FILE" >/dev/null
