@@ -69,4 +69,10 @@ describe("Telegram Bot API client", () => {
     await assert.rejects(() => getTelegramBotProfile("123456:abcdefghijklmnopqrstuvwxyz", async () => new Response(oversized)), /size limit/);
     assert.equal(cancelled, true);
   });
+  it("uses Telegram's retry_after body field when a 429 has no header", async () => {
+    await assert.rejects(() => sendTelegramText({ token: "123456:abcdefghijklmnopqrstuvwxyz", chatId: "987654321", text: "hello" }, async () =>
+      new Response(JSON.stringify({ ok: false, error_code: 429, description: "Too Many Requests", parameters: { retry_after: 37 } }), { status: 429 })),
+    (error: unknown) => error instanceof Error && error.name === "ProviderRateLimitError" && "retryAfterMs" in error && error.retryAfterMs === 37_000);
+  });
+
 });
