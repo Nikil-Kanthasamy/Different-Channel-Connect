@@ -239,6 +239,11 @@ export function createInstagramRouter(
       }, fetcher);
       acceptedAt = result.acceptedAt;
     } catch (error) {
+      if (error instanceof ProviderRateLimitError) {
+        if (error.retryAfterMs !== undefined) response.setHeader("Retry-After", String(Math.max(0, Math.ceil(error.retryAfterMs / 1000))));
+        response.status(429).json({ error: "Instagram is rate limiting reactions. Please retry later." });
+        return;
+      }
       response.status(502).json({ error: "Instagram reaction could not be sent. Check the account permissions and try again." });
       return;
     }
