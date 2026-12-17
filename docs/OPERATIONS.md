@@ -109,7 +109,7 @@ Check that exactly one row was updated. If zero rows were updated, reload the ro
 
 ## Ambiguous social-message delivery reconciliation
 
-A social-message delivery can remain in PROCESSING when the provider has confirmed acceptance but a later local database write fails. The send route records the provider message ID before creating the local conversation/message; if persistence then fails, it keeps the reservation non-retryable and records LOCAL_PERSISTENCE_PENDING when the database remains writable. Reusing the same idempotency key is blocked to avoid sending a second copy. If the database is unavailable during error handling, the row may remain PROCESSING without the provider ID.
+A social-message delivery can remain in PROCESSING when the provider has confirmed acceptance but a later local database write fails, or when a timeout/connection reset/malformed response prevents the application from learning whether the provider accepted the request. The send route records the provider message ID before creating the local conversation/message; if persistence then fails, it keeps the reservation non-retryable and records LOCAL_PERSISTENCE_PENDING when the database remains writable. If the provider outcome is ambiguous before a message ID is received, it records PROVIDER_OUTCOME_UNKNOWN and keeps the reservation in PROCESSING. Reusing the same idempotency key is blocked to avoid sending a second copy. If the database is unavailable during error handling, the row may remain PROCESSING without an error code or provider ID.
 
 Find social-message candidates for operator review:
 
