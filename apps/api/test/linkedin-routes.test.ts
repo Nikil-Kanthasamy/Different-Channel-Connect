@@ -345,14 +345,14 @@ describe("LinkedIn post delivery idempotency", () => {
       },
     } as unknown as PrismaClient;
     assert.equal(await reserveLinkedInPost(prisma, account, "linkedin-key-0001"), "reserved");
-    assert.deepEqual(updateArgs, {
-      where: {
-        id: "delivery-a",
-        status: "FAILED",
-        OR: [{ retryAfterAt: null }, { retryAfterAt: { lte: (updateArgs as { where: { OR: Array<{ retryAfterAt: { lte: Date } }> } }).where.OR[1]!.retryAfterAt.lte } }],
-      },
-      data: { status: "PROCESSING", errorCode: null, externalMessageId: null, retryAfterAt: null },
-    });
+    const update = updateArgs as { where: { id: string; status: string; OR: Array<{ retryAfterAt: null | { lte: Date } }> }; data: Record<string, unknown> };
+    assert.equal(update.where.id, "delivery-a");
+    assert.equal(update.where.status, "FAILED");
+    assert.equal(update.where.OR.length, 2);
+    assert.deepEqual(update.where.OR[0], { retryAfterAt: null });
+    assert.ok(update.where.OR[1]?.retryAfterAt && "lte" in update.where.OR[1].retryAfterAt
+      && update.where.OR[1].retryAfterAt.lte instanceof Date);
+    assert.deepEqual(update.data, { status: "PROCESSING", errorCode: null, externalMessageId: null, retryAfterAt: null });
   });
 
   it("records the accepted LinkedIn post ID before non-critical audit logging", async () => {
