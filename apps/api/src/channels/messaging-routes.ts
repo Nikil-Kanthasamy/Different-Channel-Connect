@@ -3,6 +3,7 @@ import { Prisma, PrismaClient } from "@prisma/client";
 import { z } from "zod";
 import type { ConnectedAccount } from "./adapter.js";
 import type { ProviderId } from "./catalog.js";
+import { ProviderRateLimitError } from "../email/http-response.js";
 import { getProvider } from "./catalog.js";
 import {
   whatsappDeliveryStatusTimestampWhere,
@@ -155,14 +156,24 @@ export function createMessagingRouter(prisma: PrismaClient, requireAuth: Request
         }
         return;
       }
+      if (prior?.retryAfterAt && prior.retryAfterAt.getTime() > Date.now()) {
+        const retryAfterSeconds = Math.max(1, Math.ceil((prior.retryAfterAt.getTime() - Date.now()) / 1000));
+        response.setHeader("Retry-After", String(retryAfterSeconds));
+        response.status(429).json({ error: "The provider requested a delay before retrying this message" });
+        return;
+      }
       if (prior?.status === "PROCESSING") {
         response.status(409).json({ error: "This send request is already being processed" });
         return;
       }
       if (prior) {
         const changed = await prisma.outboundDelivery.updateMany({
-          where: { id: prior.id, status: "FAILED" },
-          data: { status: "PROCESSING", errorCode: null },
+          where: {
+            id: prior.id,
+            status: "FAILED",
+            OR: [{ retryAfterAt: null }, { retryAfterAt: { lte: new Date() } }],
+          },
+          data: { status: "PROCESSING", errorCode: null, retryAfterAt: null },
         });
         if (changed.count !== 1) {
           response.status(409).json({ error: "This send request is already being processed" });
@@ -339,6 +350,28 @@ export function createMessagingRouter(prisma: PrismaClient, requireAuth: Request
       });
       response.status(202).json({ sent: true, ...sent });
     } catch (error) {
+      if (!providerAccepted && error instanceof ProviderRateLimitError) {
+        const retryAfterAt = error.retryAfterMs === undefined
+          ? null
+          : new Date(Date.now() + error.retryAfterMs);
+        await prisma.outboundDelivery.updateMany({
+          where: {
+            channelAccountId: context.account.id,
+            idempotencyKey: key,
+            status: "PROCESSING",
+          },
+          data: {
+            status: "FAILED",
+            errorCode: "PROVIDER_RATE_LIMITED",
+            retryAfterAt,
+          },
+        }).catch(() => undefined);
+        if (error.retryAfterMs !== undefined) {
+          response.setHeader("Retry-After", String(Math.max(0, Math.ceil(error.retryAfterMs / 1000))));
+        }
+        response.status(429).json({ error: "The messaging provider is rate limiting requests" });
+        return;
+      }
       if (providerAccepted) {
         // The provider has accepted this message. Keep the reservation non-retryable
         // even if local persistence fails; retrying could send a second copy.
