@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { ProviderRateLimitError } from "./http-response.js";
 import { Router, type Request, type Response, type RequestHandler } from "express";
 import { Prisma, PrismaClient, Provider } from "@prisma/client";
 import { configuredProviderAccountMaximum, evaluateAccountCapacity, ProviderAccountCapacityError } from "../channels/capacity.js";
@@ -112,30 +113,64 @@ export function createEmailOAuthRouter(prisma: PrismaClient, requireAuth: Reques
           tenantId: payload.tenantId,
           agentId: payload.agentId,
           provider: providerEnum,
-          usedAt: null,
           expiresAt: { gt: new Date() },
+          OR: [
+            { usedAt: null },
+            { usedAt: { not: null }, accessTokenCipher: { not: null } },
+          ],
         },
       });
       if (!attempt) {
         response.status(400).json({ error: "OAuth attempt is invalid, expired, or already used" });
         return;
       }
-      const claimed = await prisma.oAuthAttempt.updateMany({
-        where: { id: attempt.id, usedAt: null, expiresAt: { gt: new Date() } },
-        data: { usedAt: new Date() },
-      });
-      if (claimed.count !== 1) {
-        response.status(409).json({ error: "OAuth callback has already been processed" });
-        return;
+      let tokens: { access_token: string; refresh_token?: string; expires_in?: number; scope?: string };
+      if (attempt.accessTokenCipher) {
+        tokens = {
+          access_token: unseal(attempt.accessTokenCipher),
+          ...(attempt.refreshTokenCipher ? { refresh_token: unseal(attempt.refreshTokenCipher) } : {}),
+          ...(attempt.tokenExpiresAt ? { expires_in: Math.max(0, Math.floor((attempt.tokenExpiresAt.getTime() - Date.now()) / 1000)) } : {}),
+          scope: (attempt.tokenScopes ?? []).join(" "),
+        };
+      } else {
+        const claimed = await prisma.oAuthAttempt.updateMany({
+          where: { id: attempt.id, usedAt: null, expiresAt: { gt: new Date() } },
+          data: { usedAt: new Date() },
+        });
+        if (claimed.count !== 1) {
+          response.status(409).json({ error: "OAuth callback has already been processed" });
+          return;
+        }
+        const verifier = unseal(attempt.codeVerifierCipher);
+        tokens = providerId === "gmail"
+          ? await exchangeGoogleCode({ code, codeVerifier: verifier })
+          : await exchangeMicrosoftCode({ code, codeVerifier: verifier });
+        await prisma.oAuthAttempt.updateMany({
+          where: { id: attempt.id, usedAt: { not: null }, accessTokenCipher: null },
+          data: {
+            accessTokenCipher: seal(tokens.access_token),
+            refreshTokenCipher: tokens.refresh_token ? seal(tokens.refresh_token) : null,
+            tokenExpiresAt: tokens.expires_in ? new Date(Date.now() + tokens.expires_in * 1000) : null,
+            tokenScopes: (tokens.scope ?? "").split(" ").filter(Boolean),
+          },
+        });
       }
-      const verifier = unseal(attempt.codeVerifierCipher);
-      const tokens = providerId === "gmail"
-        ? await exchangeGoogleCode({ code, codeVerifier: verifier })
-        : await exchangeMicrosoftCode({ code, codeVerifier: verifier });
 
-      const profile = await fetchEmailOAuthProfile(providerId, tokens.access_token) as {
+      let profile: {
         emailAddress?: string; id?: string; displayName?: string; mail?: string; userPrincipalName?: string;
       };
+      try {
+        profile = await fetchEmailOAuthProfile(providerId, tokens.access_token) as {
+          emailAddress?: string; id?: string; displayName?: string; mail?: string; userPrincipalName?: string;
+        };
+      } catch (error) {
+        if (error instanceof ProviderRateLimitError) {
+          if (error.retryAfterMs !== undefined) response.setHeader("Retry-After", String(Math.ceil(error.retryAfterMs / 1000)));
+          response.status(429).json({ error: "Mailbox profile lookup was rate limited. Retry this callback; saved tokens will be reused." });
+          return;
+        }
+        throw error;
+      }
       const externalAccountId = providerId === "gmail" ? profile.emailAddress : profile.id;
       const emailAddress = providerId === "gmail" ? profile.emailAddress : (profile.mail ?? profile.userPrincipalName);
       if (!externalAccountId || !emailAddress) throw new Error("Provider profile did not include a mailbox identity");
@@ -232,6 +267,11 @@ export function createEmailOAuthRouter(prisma: PrismaClient, requireAuth: Reques
       appUrl.searchParams.set("account", account.id);
       response.redirect(303, appUrl.toString());
     } catch (error) {
+      if (error instanceof ProviderRateLimitError) {
+        if (error.retryAfterMs !== undefined) response.setHeader("Retry-After", String(Math.ceil(error.retryAfterMs / 1000)));
+        response.status(429).json({ error: "OAuth token exchange was rate limited. Start a new connection attempt before retrying." });
+        return;
+      }
       if (error instanceof ProviderAccountCapacityError) {
         const appUrl = new URL("/", process.env.APP_BASE_URL || "http://localhost:5173");
         appUrl.searchParams.set("error", "Provider account capacity reached.");
