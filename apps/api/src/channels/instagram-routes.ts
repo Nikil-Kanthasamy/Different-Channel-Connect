@@ -4,6 +4,7 @@ import { z } from "zod";
 import { configuredProviderAccountMaximum, evaluateAccountCapacity, ProviderAccountCapacityError } from "./capacity.js";
 import { getInstagramProfile, refreshInstagramLongLivedToken, sendInstagramReaction } from "./instagram-cloud.js";
 import { decodeActiveEncryptionKey, decodeEncryptionKeyring, decryptSecret, encryptSecret } from "../security/token-crypto.js";
+import { ProviderRateLimitError } from "../email/http-response.js";
 
 function sealAccessToken(token: string): Uint8Array<ArrayBuffer> {
   const encrypted = encryptSecret(token, decodeActiveEncryptionKey(), process.env.TOKEN_ENCRYPTION_KEY_ID || "local-v1");
