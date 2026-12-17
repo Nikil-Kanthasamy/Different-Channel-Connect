@@ -251,14 +251,14 @@ describe("Telegram webhook recovery query isolation", () => {
         findMany: async (args: Record<string, unknown>) => { query = args; return []; },
       },
     } as never;
-    const result = await recoverUnprocessedTelegramWebhooks(prisma);
+    const result = await recoverUnprocessedTelegramWebhooks(prisma, { now: () => now });
     assert.deepEqual(result, { examined: 0, recovered: 0, failed: 0 });
     assert.deepEqual((query?.where as Record<string, unknown>)?.eventType, {
       in: ["message.received", "message.edited", "callback_query.received"],
     });
     assert.deepEqual(query?.orderBy, [{ receivedAt: "asc" }, { id: "asc" }]);
     assert.equal(query?.take, 25);
-    assert.equal(query?.skip, getTelegramWebhookRecoveryBatchOffset(new Date(), 250, 25, 30_000));
+    assert.equal(query?.skip, getTelegramWebhookRecoveryBatchOffset(now, 250, 25, 30_000));
     assert.deepEqual(
       [0, 1, 2, 3, 4, 5].map((tick) => getTelegramWebhookRecoveryBatchOffset(new Date(tick * 30_000), 250, 25, 30_000)),
       [0, 25, 50, 75, 100, 125],
