@@ -38,6 +38,12 @@ export function isOutlookDeltaCursorExpired(error: unknown): boolean {
   return /^Microsoft Graph 410:/.test(error instanceof Error ? error.message : String(error));
 }
 
+export function assertThreadPaginationComplete(nextCursor: string | undefined): void {
+  if (nextCursor !== undefined) {
+    throw new Error("Email provider exceeded the 10-page message pagination limit for a thread");
+  }
+}
+
 export function getEmailSyncRetryDelayMs(attempts: number): number {
   if (!Number.isSafeInteger(attempts) || attempts < 1) throw new Error("Retry attempts must be a positive safe integer");
   const boundedAttempts = Math.min(attempts, 10);
@@ -232,9 +238,7 @@ async function persistThreadPage(
       seenMessageCursors.add(page.nextCursor);
       messageCursor = page.nextCursor;
     }
-    if (messageCursor !== undefined) {
-      throw new Error("Email provider exceeded the 10-page message pagination limit for a thread");
-    }
+    assertThreadPaginationComplete(messageCursor);
   }
 }
 
