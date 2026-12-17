@@ -619,6 +619,18 @@ export function createLinkedInRouter(
       response.json({ postId: prior?.externalMessageId, organizationId, duplicate: true });
       return;
     }
+    if (reservation === "rate_limited") {
+      const prior = await prisma.outboundDelivery.findUnique({
+        where: { channelAccountId_idempotencyKey: { channelAccountId: account.id, idempotencyKey: parsed.data.idempotencyKey } },
+        select: { retryAfterAt: true },
+      });
+      const retryAfterSeconds = prior?.retryAfterAt
+        ? Math.max(1, Math.ceil((prior.retryAfterAt.getTime() - Date.now()) / 1000))
+        : 1;
+      response.setHeader("Retry-After", String(retryAfterSeconds));
+      response.status(429).json({ error: "LinkedIn requested a delay before retrying this post." });
+      return;
+    }
     if (reservation === "conflict") { response.status(409).json({ error: "This LinkedIn post request is already processing or has an unknown provider outcome; do not retry with this key." }); return; }
     if (reservation === "unavailable") { response.status(503).json({ error: "Could not reserve LinkedIn post delivery." }); return; }
     try {
