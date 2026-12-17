@@ -72,7 +72,11 @@ export function createWhatsAppRouter(
       });
       const body = await readProviderErrorDetail(providerResponse, 16 * 1024);
       if (providerResponse.status === 429) {
-        const detail = body ? (JSON.parse(body) as { error?: { message?: string } }).error?.message ?? body : "Rate limit exceeded";
+        let detail = body || "Rate limit exceeded";
+        if (body) {
+          try { detail = (JSON.parse(body) as { error?: { message?: string } }).error?.message ?? body; }
+          catch { /* Keep the bounded raw response as diagnostic detail. */ }
+        }
         throw new ProviderRateLimitError("WhatsApp", providerResponse.headers.get("retry-after"), detail);
       }
       const data = body ? JSON.parse(body) as { id?: string; display_phone_number?: string; verified_name?: string; error?: { message?: string } } : {};
