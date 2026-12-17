@@ -1,4 +1,4 @@
-import { readProviderResponseBody, readProviderResponseJson } from "../email/http-response.js";
+import { parseRetryAfterMs, readProviderResponseBody, readProviderResponseJson } from "../email/http-response.js";
 
 const LINKEDIN_ERROR_LIMIT = 16 * 1024;
 const LINKEDIN_OAUTH_RESPONSE_LIMIT = 64 * 1024;
@@ -6,9 +6,12 @@ const LINKEDIN_PROFILE_RESPONSE_LIMIT = 256 * 1024;
 const LINKEDIN_IMAGE_RESPONSE_LIMIT = 256 * 1024;
 
 export class LinkedInApiError extends Error {
-  constructor(public readonly status: number, message: string) {
+  readonly retryAfterMs?: number;
+
+  constructor(public readonly status: number, message: string, retryAfter: string | null = null) {
     super(message);
     this.name = "LinkedInApiError";
+    this.retryAfterMs = parseRetryAfterMs(retryAfter);
   }
 }
 
@@ -103,7 +106,7 @@ export async function refreshLinkedInToken(input: {
   });
   const data = await readProviderResponseJson<LinkedInTokenResponse & { error?: string; error_description?: string }>(response, LINKEDIN_OAUTH_RESPONSE_LIMIT);
   if (!response.ok) {
-    throw new LinkedInApiError(response.status, "LinkedIn token refresh failed: " + (data.error_description ?? data.error ?? response.status));
+    throw new LinkedInApiError(response.status, "LinkedIn token refresh failed: " + (data.error_description ?? data.error ?? response.status), response.headers.get("retry-after"));
   }
   if (!data.access_token) throw new Error("LinkedIn did not return a refreshed access token");
   return data;
@@ -168,7 +171,7 @@ export async function uploadLinkedInOrganizationImage(input: {
     signal: AbortSignal.timeout(30_000),
     body: JSON.stringify({ initializeUploadRequest: { owner: "urn:li:organization:" + input.organizationId } }),
   });
-  if (!initialized.ok) throw new LinkedInApiError(initialized.status, "LinkedIn image initialization failed (" + initialized.status + "): " + await responseError(initialized));
+  if (!initialized.ok) throw new LinkedInApiError(initialized.status, "LinkedIn image initialization failed (" + initialized.status + "): " + await responseError(initialized), initialized.headers.get("retry-after"));
   const payload = await readProviderResponseJson<{ value?: { uploadUrl?: string; image?: string } }>(initialized, LINKEDIN_IMAGE_RESPONSE_LIMIT);
   const uploadUrl = payload.value?.uploadUrl;
   const imageUrn = payload.value?.image;
@@ -190,7 +193,7 @@ export async function uploadLinkedInOrganizationImage(input: {
     redirect: "error",
     signal: AbortSignal.timeout(60_000),
   });
-  if (!uploaded.ok) throw new LinkedInApiError(uploaded.status, "LinkedIn image upload failed (" + uploaded.status + "): " + await responseError(uploaded));
+  if (!uploaded.ok) throw new LinkedInApiError(uploaded.status, "LinkedIn image upload failed (" + uploaded.status + "): " + await responseError(uploaded), uploaded.headers.get("retry-after"));
 
   // The Images API processes uploads asynchronously and cannot guarantee that the
   // asset is usable as soon as the byte-transfer request succeeds. Do not create a
@@ -208,7 +211,7 @@ export async function uploadLinkedInOrganizationImage(input: {
       signal: AbortSignal.timeout(15_000),
     });
     if (!statusResponse.ok) {
-      throw new LinkedInApiError(statusResponse.status, "LinkedIn image status lookup failed (" + statusResponse.status + "): " + await responseError(statusResponse));
+      throw new LinkedInApiError(statusResponse.status, "LinkedIn image status lookup failed (" + statusResponse.status + "): " + await responseError(statusResponse), statusResponse.headers.get("retry-after"));
     }
     const statusPayload = await readProviderResponseJson<{ status?: string }>(statusResponse, LINKEDIN_IMAGE_RESPONSE_LIMIT);
     if (statusPayload.status === "AVAILABLE") return { imageUrn };
@@ -257,7 +260,7 @@ export async function createLinkedInOrganizationPost(input: {
     signal: AbortSignal.timeout(30_000),
     body: JSON.stringify(body),
   });
-  if (!response.ok) throw new LinkedInApiError(response.status, "LinkedIn organization post failed (" + response.status + "): " + await responseError(response));
+  if (!response.ok) throw new LinkedInApiError(response.status, "LinkedIn organization post failed (" + response.status + "): " + await responseError(response), response.headers.get("retry-after"));
   const postId = response.headers.get("x-restli-id");
   if (!postId) throw new Error("LinkedIn accepted the organization post but did not return an x-restli-id");
   return { postId, acceptedAt: new Date() };
@@ -293,7 +296,7 @@ export async function createLinkedInMemberPost(input: {
       isReshareDisabledByAuthor: false,
     }),
   });
-  if (!response.ok) throw new LinkedInApiError(response.status, "LinkedIn post failed (" + response.status + "): " + await responseError(response));
+  if (!response.ok) throw new LinkedInApiError(response.status, "LinkedIn post failed (" + response.status + "): " + await responseError(response), response.headers.get("retry-after"));
   const postId = response.headers.get("x-restli-id");
   if (!postId) throw new Error("LinkedIn accepted the post but did not return an x-restli-id");
   return { postId, acceptedAt: new Date() };
