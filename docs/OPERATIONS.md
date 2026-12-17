@@ -106,3 +106,22 @@ WHERE id = :'delivery_id' AND status = 'PROCESSING';
 ```
 
 Check that exactly one row was updated. If zero rows were updated, reload the row and resolve the new state instead of overwriting it. Never release an uncertain idempotency reservation until the provider outcome has been independently checked; a false `FAILED` transition can permit a duplicate email.
+
+## Ambiguous social-message delivery reconciliation
+
+A social-message delivery can remain in PROCESSING when the provider has confirmed acceptance but a later local database write fails. The send route records the provider message ID before creating the local conversation/message; if persistence then fails, it keeps the reservation non-retryable and records LOCAL_PERSISTENCE_PENDING when the database remains writable. Reusing the same idempotency key is blocked to avoid sending a second copy. If the database is unavailable during error handling, the row may remain PROCESSING without the provider ID.
+
+Find social-message candidates for operator review:
+
+```sql
+SELECT d.id, d."tenantId", d."agentId", d."channelAccountId",
+       a.provider, d."idempotencyKey", d."externalMessageId",
+       d.status, d."errorCode", d."createdAt", d."updatedAt"
+FROM "OutboundDelivery" AS d
+JOIN "ChannelAccount" AS a ON a.id = d."channelAccountId"
+WHERE d.status = 'PROCESSING'
+  AND a.provider IN ('WHATSAPP', 'INSTAGRAM', 'LINKEDIN', 'TELEGRAM')
+ORDER BY d."updatedAt" ASC;
+```
+
+For each row, inspect the provider's message/activity history and the originating request context using the account, recipient, and attempt time. If the provider confirms acceptance, reconcile the local conversation/message from authoritative provider data and preserve any known delivery-status timestamps before resolving the reservation. If the provider confirms non-acceptance, only then may an operator release the reservation using a compare-and-set update guarded by the row ID and status = PROCESSING. If the provider outcome cannot be established, leave the reservation blocked and escalate; do not mark it FAILED merely because it is old. LOCAL_PERSISTENCE_PENDING is an accepted-send/local-write failure, not evidence that the provider rejected the message.
