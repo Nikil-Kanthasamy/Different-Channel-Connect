@@ -21,12 +21,10 @@ afterEach(() => {
   else process.env.APP_BASE_URL = originalAppBase;
 });
 
-const auth: RequestHandler = 
-  return (request, _response, next) => {
-    request.auth = { tenantId: "tenant-a", userId: "user-a", sessionId: "session-a", email: "a@example.test" };
-    next();
-  };
-}
+const auth: RequestHandler = (request, _response, next) => {
+  request.auth = { tenantId: "tenant-a", userId: "user-a", sessionId: "session-a", email: "a@example.test" };
+  next();
+};
 
 async function listen(app: express.Express): Promise<{ server: Server; url: string }> {
   const server: Server = createServer(app);
