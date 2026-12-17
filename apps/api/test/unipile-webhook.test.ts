@@ -200,6 +200,7 @@ describe("Unipile webhook recovery worker", () => {
     let queryArgs: Record<string, unknown> | undefined;
     const prisma = {
       providerEvent: {
+        count: async () => 250,
         findMany: async (args: Record<string, unknown>) => {
           queryArgs = args;
           return [{ id: "receipt_1", provider: "WHATSAPP", externalEventId: "evt_recovery_without_account", payload }];
@@ -226,6 +227,7 @@ describe("Unipile webhook recovery worker", () => {
         minimumAgeMs: 1_000,
       });
       assert.deepEqual(result, { examined: 1, recovered: 1, failed: 0 });
+      assert.equal(queryArgs?.skip, (Math.floor(new Date("2026-12-03T00:00:00.000Z").getTime() / 30_000) * 25) % 250);
       assert.equal(processedAt instanceof Date, true);
       assert.equal(queryArgs?.where && (queryArgs.where as Record<string, unknown>).processedAt, null);
       assert.deepEqual((queryArgs?.where as Record<string, unknown>)?.receivedAt, {
