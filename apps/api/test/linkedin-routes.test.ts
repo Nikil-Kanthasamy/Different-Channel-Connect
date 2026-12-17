@@ -3,7 +3,7 @@ import express, { type RequestHandler } from "express";
 import type { PrismaClient } from "@prisma/client";
 import { createServer, type Server } from "node:http";
 import { afterEach, describe, it } from "node:test";
-import { createLinkedInRouter, markLinkedInReconnectRequired } from "../src/channels/linkedin-routes.js";
+import { createLinkedInRouter, markLinkedInReconnectRequired, markLinkedInPostAccepted, markLinkedInPostOutcomeUnknown, reserveLinkedInPost } from "../src/channels/linkedin-routes.js";
 
 const originalAppBaseUrl = process.env.APP_BASE_URL;
 const originalEncryptionKey = process.env.TOKEN_ENCRYPTION_KEY;
@@ -266,5 +266,96 @@ describe("LinkedIn organization media request size boundary", () => {
     } finally {
       await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
     }
+  });
+});
+
+
+describe("LinkedIn post delivery idempotency", () => {
+  const account = { id: "account-a", tenantId: "tenant-a", agentId: "agent-a" };
+
+  it("reserves a new idempotency key before provider publication", async () => {
+    let createArgs: unknown;
+    const prisma = {
+      outboundDelivery: {
+        findUnique: async () => null,
+        create: async (args: unknown) => { createArgs = args; return {}; },
+      },
+    } as unknown as PrismaClient;
+    assert.equal(await reserveLinkedInPost(prisma, account, "linkedin-key-0001"), "reserved");
+    assert.deepEqual(createArgs, {
+      data: {
+        tenantId: "tenant-a", agentId: "agent-a", channelAccountId: "account-a",
+        idempotencyKey: "linkedin-key-0001", status: "PROCESSING",
+      },
+    });
+  });
+
+  it("replays a completed post without allowing another provider call", async () => {
+    const prisma = {
+      outboundDelivery: {
+        findUnique: async () => ({ id: "delivery-a", status: "SENT", externalMessageId: "urn:li:share:123" }),
+        create: async () => { assert.fail("completed idempotency key must not be recreated"); },
+        updateMany: async () => { assert.fail("completed idempotency key must not be reclaimed"); },
+      },
+    } as unknown as PrismaClient;
+    assert.equal(await reserveLinkedInPost(prisma, account, "linkedin-key-0001"), "sent");
+  });
+
+  it("blocks retries while a provider outcome is unresolved", async () => {
+    const prisma = {
+      outboundDelivery: {
+        findUnique: async () => ({ id: "delivery-a", status: "PROCESSING", externalMessageId: null }),
+        create: async () => { assert.fail("processing reservation must not be recreated"); },
+        updateMany: async () => { assert.fail("unknown outcome must not be reclaimed"); },
+      },
+    } as unknown as PrismaClient;
+    assert.equal(await reserveLinkedInPost(prisma, account, "linkedin-key-0001"), "conflict");
+  });
+
+  it("reclaims only a definitively failed reservation with compare-and-set", async () => {
+    let updateArgs: unknown;
+    const prisma = {
+      outboundDelivery: {
+        findUnique: async () => ({ id: "delivery-a", status: "FAILED", externalMessageId: null }),
+        updateMany: async (args: unknown) => { updateArgs = args; return { count: 1 }; },
+      },
+    } as unknown as PrismaClient;
+    assert.equal(await reserveLinkedInPost(prisma, account, "linkedin-key-0001"), "reserved");
+    assert.deepEqual(updateArgs, {
+      where: { id: "delivery-a", status: "FAILED" },
+      data: { status: "PROCESSING", errorCode: null, externalMessageId: null },
+    });
+  });
+
+  it("records the accepted LinkedIn post ID before non-critical audit logging", async () => {
+    let updateArgs: unknown;
+    const prisma = {
+      outboundDelivery: {
+        updateMany: async (args: unknown) => { updateArgs = args; return { count: 1 }; },
+      },
+    } as unknown as PrismaClient;
+    await markLinkedInPostAccepted(prisma, "account-a", "linkedin-key-0001", "urn:li:share:123");
+    assert.deepEqual(updateArgs, {
+      where: { channelAccountId: "account-a", idempotencyKey: "linkedin-key-0001", status: "PROCESSING" },
+      data: {
+        status: "SENT", externalMessageId: "urn:li:share:123",
+        errorCode: null, statusUpdatedAt: (updateArgs as { data: { statusUpdatedAt: Date } }).data.statusUpdatedAt,
+      },
+    });
+    assert.ok((updateArgs as { data: { statusUpdatedAt: Date } }).data.statusUpdatedAt instanceof Date);
+  });
+
+  it("keeps ambiguous provider outcomes non-retryable", async () => {
+    let updateArgs: unknown;
+    const prisma = {
+      outboundDelivery: {
+        updateMany: async (args: unknown) => { updateArgs = args; return { count: 1 }; },
+      },
+    } as unknown as PrismaClient;
+    await markLinkedInPostOutcomeUnknown(prisma, "account-a", "linkedin-key-0001");
+    assert.deepEqual(updateArgs, {
+      where: { channelAccountId: "account-a", idempotencyKey: "linkedin-key-0001", status: "PROCESSING" },
+      data: { errorCode: "PROVIDER_OUTCOME_UNKNOWN" },
+    });
   });
 });
