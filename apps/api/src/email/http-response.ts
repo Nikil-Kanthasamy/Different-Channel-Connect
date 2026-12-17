@@ -73,9 +73,10 @@ export function parseRetryAfterMs(value: string | null, now = Date.now()): numbe
   if (value === null || !Number.isFinite(now)) return undefined;
   const trimmed = value.trim();
   if (!trimmed) return undefined;
-  if (/^\d+(?:\.\d+)?$/.test(trimmed)) {
+  if (/^[+-]?\d+(?:\.\d+)?$/.test(trimmed)) {
+    if (!/^\d+(?:\.\d+)?$/.test(trimmed)) return undefined;
     const milliseconds = Number(trimmed) * 1000;
-    return Number.isFinite(milliseconds) && milliseconds >= 0 ? milliseconds : undefined;
+    return Number.isFinite(milliseconds) ? milliseconds : undefined;
   }
   const timestamp = Date.parse(trimmed);
   return Number.isFinite(timestamp) ? Math.max(0, timestamp - now) : undefined;
