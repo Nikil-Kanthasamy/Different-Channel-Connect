@@ -93,6 +93,9 @@ export async function uploadWhatsAppMedia(
   const body = await readProviderErrorDetail(response, WHATSAPP_RESPONSE_LIMIT);
   let data: { id?: string; error?: { message?: string } } = {};
   try { if (body) data = JSON.parse(body) as typeof data; } catch { /* Keep the bounded raw detail for the error below. */ }
+  if (response.status === 429) {
+    throw new ProviderRateLimitError("WhatsApp", response.headers.get("retry-after"), data.error?.message ?? body.slice(0, 400));
+  }
   if (!response.ok || !data.id) {
     throw new Error("WhatsApp media upload " + response.status + ": " + (data.error?.message ?? body.slice(0, 400)));
   }
