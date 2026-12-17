@@ -4,7 +4,7 @@ import {
   randomBytes,
   timingSafeEqual,
 } from "node:crypto";
-import { readProviderResponseJson } from "./http-response.js";
+import { ProviderRateLimitError, readProviderErrorDetail, readProviderResponseJson } from "./http-response.js";
 import {
   getGoogleOAuthConfig,
   getMicrosoftOAuthConfig,
@@ -159,6 +159,10 @@ async function exchangeCode(input: {
     redirect: "error",
     signal: AbortSignal.timeout(15_000),
   });
+  if (response.status === 429) {
+    const detail = await readProviderErrorDetail(response);
+    throw new ProviderRateLimitError("Email OAuth token exchange", response.headers.get("retry-after"), detail || "provider rate limit");
+  }
   const data = await readProviderResponseJson<OAuthTokenResponse & { error?: string; error_description?: string }>(response, 64 * 1024);
   if (!response.ok) throw new Error("OAuth token exchange failed: " + (data.error_description ?? data.error ?? response.status));
   if (!data.access_token) throw new Error("OAuth provider returned no access token");
@@ -206,6 +210,10 @@ export async function fetchEmailOAuthProfile(
     redirect: "error",
     signal: AbortSignal.timeout(15_000),
   });
+  if (response.status === 429) {
+    const detail = await readProviderErrorDetail(response);
+    throw new ProviderRateLimitError("Email OAuth profile", response.headers.get("retry-after"), detail || "provider rate limit");
+  }
   if (!response.ok) throw new Error("Could not retrieve mailbox profile");
   return await readProviderResponseJson<Record<string, unknown>>(response, 256 * 1024);
 }
