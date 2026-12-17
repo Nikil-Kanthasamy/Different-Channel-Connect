@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { ProviderRateLimitError } from "../src/email/http-response.js";
 import {
   buildGoogleAuthorizationUrl,
   buildMicrosoftAuthorizationUrl,
@@ -81,6 +82,36 @@ describe("email OAuth helpers", () => {
       assert.ok(requestInit?.signal instanceof AbortSignal);
       assert.equal(requestInit.signal.aborted, false);
     }
+  });
+
+  it("preserves Retry-After for OAuth token exchange and mailbox profile throttling", async () => {
+    const retryAfter = new Date(Date.now() + 30_000).toUTCString();
+    await assert.rejects(exchangeGoogleCode({
+      code: "authorization-code",
+      codeVerifier: "pkce-verifier",
+      env: {
+        GOOGLE_CLIENT_ID: "client",
+        GOOGLE_CLIENT_SECRET: "secret",
+        GOOGLE_REDIRECT_URI: "https://example.com/callback",
+      },
+      fetcher: async () => new Response(JSON.stringify({ error: "rate_limit" }), {
+        status: 429,
+        headers: { "Retry-After": retryAfter },
+      }),
+    }), (error: unknown) => {
+      assert.ok(error instanceof ProviderRateLimitError);
+      assert.ok((error.retryAfterMs ?? 0) > 0);
+      return true;
+    });
+
+    await assert.rejects(fetchEmailOAuthProfile("gmail", "access-token", async () => new Response(
+      JSON.stringify({ error: { message: "rate limited" } }),
+      { status: 429, headers: { "Retry-After": "17" } },
+    )), (error: unknown) => {
+      assert.ok(error instanceof ProviderRateLimitError);
+      assert.equal(error.retryAfterMs, 17_000);
+      return true;
+    });
   });
 
   it("bounds OAuth mailbox profile requests and rejects redirects", async () => {
