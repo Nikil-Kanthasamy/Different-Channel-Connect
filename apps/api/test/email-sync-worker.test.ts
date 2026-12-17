@@ -32,6 +32,17 @@ describe("email sync retry backoff", () => {
 });
 
 describe("provider Retry-After handling", () => {
+  it("bounds extreme Retry-After values so scheduled timestamps remain valid", () => {
+    const now = Date.parse("2026-12-17T00:00:00.000Z");
+    const maxDateMs = 8.64e15;
+    const boundedDelay = parseRetryAfterMs("999999999999999999999999", now);
+    assert.equal(boundedDelay, maxDateMs - now);
+    assert.ok(Number.isFinite(boundedDelay));
+    assert.ok(Number.isFinite(new Date(now + boundedDelay!).getTime()));
+    assert.equal(parseRetryAfterMs("9".repeat(400), now), undefined);
+    assert.equal(parseRetryAfterMs("120", maxDateMs + 1), undefined);
+  });
+
   it("parses delta-seconds and HTTP-date values without shortening the provider delay", () => {
     const now = Date.parse("2026-12-17T00:00:00.000Z");
     assert.equal(parseRetryAfterMs("120", now), 120_000);
