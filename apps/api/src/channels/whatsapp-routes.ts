@@ -2,7 +2,7 @@ import { Router, type RequestHandler } from "express";
 import { Prisma, PrismaClient, Provider } from "@prisma/client";
 import { z } from "zod";
 import { configuredProviderAccountMaximum, evaluateAccountCapacity, ProviderAccountCapacityError } from "./capacity.js";
-import { readProviderErrorDetail } from "../email/http-response.js";
+import { ProviderRateLimitError, readProviderErrorDetail } from "../email/http-response.js";
 import { decodeActiveEncryptionKey, encryptSecret } from "../security/token-crypto.js";
 
 function sealAccessToken(token: string): Uint8Array<ArrayBuffer> {
@@ -71,6 +71,10 @@ export function createWhatsAppRouter(
         signal: AbortSignal.timeout(15_000),
       });
       const body = await readProviderErrorDetail(providerResponse, 16 * 1024);
+      if (providerResponse.status === 429) {
+        const detail = body ? (JSON.parse(body) as { error?: { message?: string } }).error?.message ?? body : "Rate limit exceeded";
+        throw new ProviderRateLimitError("WhatsApp", providerResponse.headers.get("retry-after"), detail);
+      }
       const data = body ? JSON.parse(body) as { id?: string; display_phone_number?: string; verified_name?: string; error?: { message?: string } } : {};
       if (!providerResponse.ok || data.id !== phoneNumberId) {
         response.status(400).json({ error: "Meta could not verify this WhatsApp phone number and access token." });
@@ -78,6 +82,11 @@ export function createWhatsAppRouter(
       }
       profile = data;
     } catch (error) {
+      if (error instanceof ProviderRateLimitError) {
+        if (error.retryAfterMs !== undefined) response.setHeader("Retry-After", String(Math.max(0, Math.ceil(error.retryAfterMs / 1000))));
+        response.status(429).json({ error: "Meta is rate limiting WhatsApp connection verification. Please retry later." });
+        return;
+      }
       response.status(503).json({ error: "WhatsApp verification is temporarily unavailable. Please try again." });
       return;
     }
