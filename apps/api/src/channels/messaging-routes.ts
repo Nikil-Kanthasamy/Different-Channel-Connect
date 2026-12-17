@@ -354,9 +354,16 @@ export function createMessagingRouter(prisma: PrismaClient, requireAuth: Request
           },
         }).catch(() => undefined);
       } else {
-        await prisma.outboundDelivery.update({
-          where,
-          data: { status: "FAILED", errorCode: "PROVIDER_SEND_FAILED" },
+        // A transport error, timeout, or malformed response does not prove that
+        // the provider rejected the request. Keep the idempotency reservation
+        // blocked until an operator/provider reconciliation establishes outcome.
+        await prisma.outboundDelivery.updateMany({
+          where: {
+            channelAccountId: context.account.id,
+            idempotencyKey: key,
+            status: "PROCESSING",
+          },
+          data: { errorCode: "PROVIDER_OUTCOME_UNKNOWN" },
         }).catch(() => undefined);
       }
       const safeError = messagingProviderErrorResponse("send");
