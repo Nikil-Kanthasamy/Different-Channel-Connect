@@ -278,6 +278,7 @@ export class MicrosoftGraphAdapter implements EmailProviderAdapter {
     );
     if (!response.ok) {
       const detail = await readProviderErrorDetail(response);
+      if (response.status === 429) throw new ProviderRateLimitError("Microsoft Graph", response.headers.get("retry-after"), detail);
       throw new Error("Microsoft Graph " + response.status + ": " + detail.slice(0, 500));
     }
     const maxResponseBytes = 10 * 1024 * 1024;
