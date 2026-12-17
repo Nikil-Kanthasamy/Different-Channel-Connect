@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { readProviderErrorDetail } from "../email/http-response.js";
+import { ProviderRateLimitError, readProviderErrorDetail } from "../email/http-response.js";
 
 export interface WhatsAppTextSendInput {
   phoneNumberId: string;
@@ -144,7 +144,7 @@ export async function sendWhatsAppMedia(
   const body = await readProviderErrorDetail(response, WHATSAPP_RESPONSE_LIMIT);
   let data: { messages?: Array<{ id?: string }>; error?: { message?: string } } = {};
   try { if (body) data = JSON.parse(body) as typeof data; } catch { /* Keep the bounded raw detail for the error below. */ }
-  if (!response.ok) throw new Error(`WhatsApp Cloud API ${response.status}: ${data.error?.message ?? body.slice(0, 400)}`);
+  if (response.status === 429) throw new ProviderRateLimitError("WhatsApp", response.headers.get("retry-after"), data.error?.message ?? body.slice(0, 400));\n  if (!response.ok) throw new Error(`WhatsApp Cloud API ${response.status}: ${data.error?.message ?? body.slice(0, 400)}`);
   const messageId = data.messages?.[0]?.id;
   if (!messageId) throw new Error("WhatsApp Cloud API response did not include a message ID");
   return { externalMessageId: messageId, acceptedAt: new Date() };
