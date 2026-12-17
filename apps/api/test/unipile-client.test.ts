@@ -14,4 +14,12 @@ describe("Unipile API response bounds", () => {
     await assert.rejects(() => unipileRequest("/v1/chats", {}, async () => new Response(oversized)), /size limit/);
     assert.equal(cancelled, true);
   });
+  it("preserves Retry-After for Unipile rate-limit responses", async () => {
+    process.env.UNIPILE_DSN = "api.unipile.com";
+    process.env.UNIPILE_ACCESS_TOKEN = "test-key";
+    await assert.rejects(() => unipileRequest("/v1/chats", {}, async () =>
+      new Response(JSON.stringify({ message: "Rate limit exceeded" }), { status: 429, headers: { "Retry-After": "1.5" } })),
+    (error: unknown) => error instanceof Error && error.name === "ProviderRateLimitError" && "retryAfterMs" in error && error.retryAfterMs === 1_500);
+  });
+
 });
