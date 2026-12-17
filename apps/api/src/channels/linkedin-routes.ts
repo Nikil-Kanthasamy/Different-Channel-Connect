@@ -458,7 +458,7 @@ export function createLinkedInRouter(
           resourceType: "channel_account", resourceId: account.id,
           metadata: { postId: result.postId },
         },
-      }).catch(() => undefined);
+      }).catch(() => { console.error("LinkedIn post was published but audit log persistence failed"); });
       response.status(201).json({ postId: result.postId, acceptedAt: result.acceptedAt });
     } catch (error) {
       const definitiveRejection = error instanceof LinkedInApiError && [400, 401, 403].includes(error.status);
@@ -598,7 +598,7 @@ export function createLinkedInRouter(
           resourceType: "channel_account", resourceId: account.id,
           metadata: { organizationId, postId: result.postId, hasImage: Boolean(parsed.data.imageUrn) },
         },
-      }).catch(() => undefined);
+      }).catch(() => { console.error("LinkedIn organization post was published but audit log persistence failed"); });
       response.status(201).json({ postId: result.postId, acceptedAt: result.acceptedAt, organizationId });
     } catch (error) {
       const definitiveRejection = error instanceof LinkedInApiError && [400, 401, 403].includes(error.status);
