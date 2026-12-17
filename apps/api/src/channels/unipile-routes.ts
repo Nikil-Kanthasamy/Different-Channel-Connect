@@ -39,7 +39,7 @@ function statusFromUnipile(status?: string): "CONNECTED" | "RECONNECT_REQUIRED" 
   return "PENDING";
 }
 
-export function createUnipileRouter(prisma: PrismaClient, requireAuth: RequestHandler): Router {
+export function createUnipileRouter(prisma: PrismaClient, requireAuth: RequestHandler, fetcher: typeof fetch = fetch): Router {
   const router = Router();
 
   router.post("/agents/:agentId/providers/:providerId/connect", requireAuth, async (request, response, next) => {
@@ -114,6 +114,7 @@ export function createUnipileRouter(prisma: PrismaClient, requireAuth: RequestHa
             failure_redirect_url: failureUrl.toString(),
           }),
         },
+        fetcher,
       );
       if (!result.url) throw new Error("Unipile returned no hosted authentication URL");
       response.json({ provider, authorizationUrl: result.url, expiresInSeconds: 1800 });
@@ -153,7 +154,7 @@ export function createUnipileRouter(prisma: PrismaClient, requireAuth: RequestHa
       }
       const accountInfo = await unipileRequest<{
         id: string; name?: string; status?: string; provider?: string; user_id?: string;
-      }>("/v2/accounts/" + encodeURIComponent(externalAccountId));
+      }>("/v2/accounts/" + encodeURIComponent(externalAccountId), {}, fetcher);
       assertUnipileAccountIdentity(externalAccountId, accountInfo.id);
       const expectedProvider = attempt.provider === "IMAP_SMTP" ? "imap" : attempt.provider.toLowerCase();
       if (accountInfo.provider?.toLowerCase() !== expectedProvider) {
