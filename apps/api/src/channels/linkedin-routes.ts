@@ -383,17 +383,6 @@ export function createLinkedInRouter(
       include: { credential: true },
     });
     if (!account) { response.status(404).json({ error: "Connected LinkedIn account not found" }); return; }
-    const reservation = await reserveLinkedInPost(prisma, account, parsed.data.idempotencyKey);
-    if (reservation === "sent") {
-      const prior = await prisma.outboundDelivery.findUnique({
-        where: { channelAccountId_idempotencyKey: { channelAccountId: account.id, idempotencyKey: parsed.data.idempotencyKey } },
-        select: { externalMessageId: true },
-      });
-      response.json({ postId: prior?.externalMessageId, duplicate: true });
-      return;
-    }
-    if (reservation === "conflict") { response.status(409).json({ error: "This LinkedIn post request is already processing or has an unknown provider outcome; do not retry with this key." }); return; }
-    if (reservation === "unavailable") { response.status(503).json({ error: "Could not reserve LinkedIn post delivery." }); return; }
     let accessToken: string;
     try {
       const expiresAt = account.credential?.expiresAt?.getTime() ?? 0;
@@ -442,6 +431,17 @@ export function createLinkedInRouter(
       return;
     }
     const version = process.env.LINKEDIN_API_VERSION || "";
+    const reservation = await reserveLinkedInPost(prisma, account, parsed.data.idempotencyKey);
+    if (reservation === "sent") {
+      const prior = await prisma.outboundDelivery.findUnique({
+        where: { channelAccountId_idempotencyKey: { channelAccountId: account.id, idempotencyKey: parsed.data.idempotencyKey } },
+        select: { externalMessageId: true },
+      });
+      response.json({ postId: prior?.externalMessageId, duplicate: true });
+      return;
+    }
+    if (reservation === "conflict") { response.status(409).json({ error: "This LinkedIn post request is already processing or has an unknown provider outcome; do not retry with this key." }); return; }
+    if (reservation === "unavailable") { response.status(503).json({ error: "Could not reserve LinkedIn post delivery." }); return; }
     try {
       const result = await createLinkedInMemberPost({
         accessToken,
@@ -510,17 +510,6 @@ export function createLinkedInRouter(
     if (!scopes.includes("w_organization_social")) {
       response.status(403).json({ error: "This LinkedIn token lacks w_organization_social. Reconnect and grant organization publishing permission after LinkedIn app approval." }); return;
     }
-    const reservation = await reserveLinkedInPost(prisma, account, parsed.data.idempotencyKey);
-    if (reservation === "sent") {
-      const prior = await prisma.outboundDelivery.findUnique({
-        where: { channelAccountId_idempotencyKey: { channelAccountId: account.id, idempotencyKey: parsed.data.idempotencyKey } },
-        select: { externalMessageId: true },
-      });
-      response.json({ postId: prior?.externalMessageId, organizationId, duplicate: true });
-      return;
-    }
-    if (reservation === "conflict") { response.status(409).json({ error: "This LinkedIn post request is already processing or has an unknown provider outcome; do not retry with this key." }); return; }
-    if (reservation === "unavailable") { response.status(503).json({ error: "Could not reserve LinkedIn post delivery." }); return; }
     const expiresAt = account.credential?.expiresAt?.getTime() ?? 0;
     if (expiresAt && expiresAt <= Date.now() + 60_000) {
       response.status(409).json({ error: "LinkedIn token is expired. Reconnect the account before uploading media." }); return;
@@ -576,6 +565,17 @@ export function createLinkedInRouter(
     if (expiresAt && expiresAt <= Date.now() + 60_000) {
       response.status(409).json({ error: "LinkedIn token is expired. Reconnect the account before publishing." }); return;
     }
+    const reservation = await reserveLinkedInPost(prisma, account, parsed.data.idempotencyKey);
+    if (reservation === "sent") {
+      const prior = await prisma.outboundDelivery.findUnique({
+        where: { channelAccountId_idempotencyKey: { channelAccountId: account.id, idempotencyKey: parsed.data.idempotencyKey } },
+        select: { externalMessageId: true },
+      });
+      response.json({ postId: prior?.externalMessageId, organizationId, duplicate: true });
+      return;
+    }
+    if (reservation === "conflict") { response.status(409).json({ error: "This LinkedIn post request is already processing or has an unknown provider outcome; do not retry with this key." }); return; }
+    if (reservation === "unavailable") { response.status(503).json({ error: "Could not reserve LinkedIn post delivery." }); return; }
     try {
       const result = await createLinkedInOrganizationPost({
         accessToken: unseal(account.credential?.accessTokenCipher ?? null),
