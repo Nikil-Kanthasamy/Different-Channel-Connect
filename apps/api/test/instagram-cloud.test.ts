@@ -263,4 +263,11 @@ describe("Instagram long-lived token refresh", () => {
     await assert.rejects(() => getInstagramProfile("token", "v23.0", async () => new Response(oversized)), /size limit/);
     assert.equal(cancelled, true);
   });
+  it("preserves Retry-After for Instagram send throttling", async () => {
+    await assert.rejects(() => sendInstagramText({
+      instagramUserId: "17841400000000001", accessToken: "token", recipientId: "123456789", text: "hello", graphApiVersion: "v23.0",
+    }, async () => new Response(JSON.stringify({ error: { message: "Rate limit" } }), { status: 429, headers: { "Retry-After": "45" } })),
+    (error: unknown) => error instanceof Error && error.name === "ProviderRateLimitError" && "retryAfterMs" in error && error.retryAfterMs === 45_000);
+  });
+
 });
