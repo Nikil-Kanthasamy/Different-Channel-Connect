@@ -244,7 +244,7 @@ describe("tenant isolation on connected-account routes", () => {
       createLinkedInRouter,
       "/agents/agent-from-another-tenant/channels/account-from-another-tenant/linkedin/posts",
       "POST",
-      JSON.stringify({ text: "tenant isolation check" }),
+      JSON.stringify({ text: "tenant isolation check", idempotencyKey: "tenant-isolation-key-01" }),
     );
   });
 
@@ -262,7 +262,7 @@ describe("tenant isolation on connected-account routes", () => {
       createLinkedInRouter,
       "/agents/agent-from-another-tenant/channels/account-from-another-tenant/linkedin/organizations/123/posts",
       "POST",
-      JSON.stringify({ text: "tenant isolation check" }),
+      JSON.stringify({ text: "tenant isolation check", idempotencyKey: "tenant-isolation-key-02" }),
     );
   });
 
