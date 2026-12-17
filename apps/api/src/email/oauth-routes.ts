@@ -170,7 +170,8 @@ export function createEmailOAuthRouter(prisma: PrismaClient, requireAuth: Reques
           response.status(429).json({ error: "Mailbox profile lookup was rate limited. Retry this callback; saved tokens will be reused." });
           return;
         }
-        throw error;
+        response.status(503).json({ error: "Mailbox profile lookup failed temporarily. Retry this callback; saved tokens will be reused." });
+        return;
       }
       const externalAccountId = providerId === "gmail" ? profile.emailAddress : profile.id;
       const emailAddress = providerId === "gmail" ? profile.emailAddress : (profile.mail ?? profile.userPrincipalName);
