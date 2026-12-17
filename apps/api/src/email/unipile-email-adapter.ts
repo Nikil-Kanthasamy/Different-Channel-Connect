@@ -233,8 +233,14 @@ export class UnipileEmailAdapter implements EmailProviderAdapter {
         body,
       },
     );
+    // A successful HTTP response without a provider message ID is ambiguous:
+    // the provider may have accepted the email, but the application cannot
+    // reconcile it by substituting the client idempotency key as a fake ID.
+    if (typeof result.id !== "string" || !result.id.trim()) {
+      throw new Error("Unipile accepted email without returning a provider message ID");
+    }
     return {
-      externalMessageId: result.id ?? input.idempotencyKey,
+      externalMessageId: result.id,
       threadId: result.thread_id ?? input.threadId,
     };
   }
