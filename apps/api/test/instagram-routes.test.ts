@@ -277,3 +277,55 @@ describe("Instagram reaction audit persistence failure", () => {
     }
   });
 });
+
+
+describe("Instagram reaction provider rate limits", () => {
+  it("returns HTTP 429 and Retry-After when Meta throttles a reaction", async () => {
+    const previousVersion = process.env.INSTAGRAM_GRAPH_API_VERSION;
+    process.env.TOKEN_ENCRYPTION_KEY = key.toString("base64");
+    process.env.TOKEN_ENCRYPTION_KEY_ID = "test-key";
+    process.env.INSTAGRAM_GRAPH_API_VERSION = "v23.0";
+    const cipher = Buffer.from(JSON.stringify(encryptSecret("instagram-access-token", key, "test-key")));
+    let auditCalls = 0;
+    const prisma = {
+      channelAccount: {
+        findFirst: async () => ({ id: "account-a", externalAccountId: "17841400000000001", agentId: "agent-a" }),
+      },
+      conversation: { findFirst: async () => ({ id: "conversation-a" }) },
+      message: {
+        findFirst: async () => ({ id: "message-a", externalMessageId: "igmid.customer-message", senderExternalId: "1234567890123" }),
+      },
+      encryptedCredential: { findUnique: async () => ({ accessTokenCipher: cipher }) },
+      auditLog: { create: async () => { auditCalls += 1; return {}; } },
+    } as unknown as PrismaClient;
+    const auth: RequestHandler = (request, _response, next) => {
+      Object.assign(request, { auth: authContext });
+      next();
+    };
+    const app = express();
+    app.use(express.json());
+    app.use(createInstagramRouter(prisma, auth, async () =>
+      new Response(JSON.stringify({ error: { message: "User request limit reached" } }), {
+        status: 429, headers: { "Retry-After": "45" },
+      }),
+    ));
+    const server: Server = createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const address = server.address();
+      assert.ok(address && typeof address !== "string");
+      const response = await fetch(
+        `http://127.0.0.1:${address.port}/agents/agent-a/providers/instagram/account-a/conversations/conversation-a/messages/message-a/reaction`,
+        { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "react", emoji: "❤️" }) },
+      );
+      assert.equal(response.status, 429);
+      assert.equal(response.headers.get("retry-after"), "45");
+      assert.deepEqual(await response.json(), { error: "Instagram is rate limiting reactions. Please retry later." });
+      assert.equal(auditCalls, 0);
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+      if (previousVersion === undefined) delete process.env.INSTAGRAM_GRAPH_API_VERSION;
+      else process.env.INSTAGRAM_GRAPH_API_VERSION = previousVersion;
+    }
+  });
+});
