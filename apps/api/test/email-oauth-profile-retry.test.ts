@@ -90,6 +90,7 @@ describe("email OAuth profile retry", () => {
       },
       channelAccount: { findUnique: async () => null },
       $transaction: async (callback: (tx: unknown) => Promise<unknown>) => callback({
+        oAuthAttempt: { updateMany: async () => ({ count: 1 }) },
         $queryRawUnsafe: async () => [],
         channelAccount: {
           findUnique: async () => null,
