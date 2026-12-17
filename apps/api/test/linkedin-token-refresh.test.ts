@@ -54,6 +54,11 @@ describe("LinkedIn refresh-token publishing", () => {
         },
       }),
       channelAccountUpdate: async () => undefined,
+      outboundDelivery: {
+        findUnique: async () => null,
+        create: async () => ({ id: "delivery-1" }),
+        updateMany: async () => ({ count: 1 }),
+      },
       auditLog: { create: async () => undefined },
     } as unknown as PrismaClient & { channelAccountUpdate: () => Promise<void> };
     const auth: RequestHandler = (request, _response, next) => {
@@ -84,7 +89,7 @@ describe("LinkedIn refresh-token publishing", () => {
     try {
       const response = await fetch(
         "http://127.0.0.1:" + address.port + "/agents/agent-1/channels/account-1/linkedin/posts",
-        { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: "Fresh post" }) },
+        { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: "Fresh post", idempotencyKey: "linkedin-refresh-key-01" }) },
       );
       assert.equal(response.status, 201);
       assert.equal(lockCalled, true);
