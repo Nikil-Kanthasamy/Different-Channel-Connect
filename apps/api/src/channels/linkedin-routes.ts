@@ -7,6 +7,61 @@ import { buildLinkedInAuthorizationUrl, createLinkedInMemberPost, createLinkedIn
 import { createOAuthState, verifyOAuthState } from "../email/oauth.js";
 import { decodeActiveEncryptionKey, decodeEncryptionKeyring, decryptSecret, encryptSecret } from "../security/token-crypto.js";
 
+const linkedinIdempotencyKeySchema = z.string().min(8).max(128);
+
+async function reserveLinkedInPost(
+  prisma: PrismaClient,
+  account: { id: string; tenantId: string; agentId: string },
+  idempotencyKey: string,
+): Promise<"reserved" | "sent" | "conflict" | "unavailable"> {
+  const where = { channelAccountId_idempotencyKey: { channelAccountId: account.id, idempotencyKey } };
+  try {
+    const prior = await prisma.outboundDelivery.findUnique({ where });
+    if (prior?.status === "SENT" && prior.externalMessageId) return "sent";
+    if (prior) {
+      if (prior.status !== "FAILED") return "conflict";
+      const claimed = await prisma.outboundDelivery.updateMany({
+        where: { id: prior.id, status: "FAILED" },
+        data: { status: "PROCESSING", errorCode: null, externalMessageId: null },
+      });
+      return claimed.count === 1 ? "reserved" : "conflict";
+    }
+    await prisma.outboundDelivery.create({
+      data: {
+        tenantId: account.tenantId, agentId: account.agentId,
+        channelAccountId: account.id, idempotencyKey, status: "PROCESSING",
+      },
+    });
+    return "reserved";
+  } catch (error) {
+    if (typeof error === "object" && error !== null && "code" in error && error.code === "P2002") return "conflict";
+    return "unavailable";
+  }
+}
+
+async function markLinkedInPostOutcomeUnknown(
+  prisma: PrismaClient,
+  accountId: string,
+  idempotencyKey: string,
+): Promise<void> {
+  await prisma.outboundDelivery.updateMany({
+    where: { channelAccountId: accountId, idempotencyKey, status: "PROCESSING" },
+    data: { errorCode: "PROVIDER_OUTCOME_UNKNOWN" },
+  }).catch(() => undefined);
+}
+
+async function markLinkedInPostAccepted(
+  prisma: PrismaClient,
+  accountId: string,
+  idempotencyKey: string,
+  postId: string,
+): Promise<void> {
+  await prisma.outboundDelivery.updateMany({
+    where: { channelAccountId: accountId, idempotencyKey, status: "PROCESSING" },
+    data: { status: "SENT", externalMessageId: postId, errorCode: null, statusUpdatedAt: new Date() },
+  });
+}
+
 function seal(token: string): Uint8Array<ArrayBuffer> {
   const value = encryptSecret(token, decodeActiveEncryptionKey(), process.env.TOKEN_ENCRYPTION_KEY_ID || "local-v1");
   const bytes = Buffer.from(JSON.stringify(value), "utf8");
@@ -318,7 +373,7 @@ export function createLinkedInRouter(
   router.post("/agents/:agentId/channels/:accountId/linkedin/posts", requireAuth, async (request, response) => {
     const auth = request.auth;
     if (!auth) { response.status(401).json({ error: "Authentication required" }); return; }
-    const parsed = z.object({ text: z.string().trim().min(1).max(3000) }).safeParse(request.body);
+    const parsed = z.object({ text: z.string().trim().min(1).max(3000), idempotencyKey: linkedinIdempotencyKeySchema }).safeParse(request.body);
     if (!parsed.success) { response.status(400).json({ error: "Post text must contain between 1 and 3000 characters" }); return; }
     const account = await prisma.channelAccount.findFirst({
       where: {
@@ -328,6 +383,17 @@ export function createLinkedInRouter(
       include: { credential: true },
     });
     if (!account) { response.status(404).json({ error: "Connected LinkedIn account not found" }); return; }
+    const reservation = await reserveLinkedInPost(prisma, account, parsed.data.idempotencyKey);
+    if (reservation === "sent") {
+      const prior = await prisma.outboundDelivery.findUnique({
+        where: { channelAccountId_idempotencyKey: { channelAccountId: account.id, idempotencyKey: parsed.data.idempotencyKey } },
+        select: { externalMessageId: true },
+      });
+      response.json({ postId: prior?.externalMessageId, duplicate: true });
+      return;
+    }
+    if (reservation === "conflict") { response.status(409).json({ error: "This LinkedIn post request is already processing or has an unknown provider outcome; do not retry with this key." }); return; }
+    if (reservation === "unavailable") { response.status(503).json({ error: "Could not reserve LinkedIn post delivery." }); return; }
     let accessToken: string;
     try {
       const expiresAt = account.credential?.expiresAt?.getTime() ?? 0;
@@ -383,15 +449,25 @@ export function createLinkedInRouter(
         text: parsed.data.text,
         version,
       }, fetcher);
+      await markLinkedInPostAccepted(prisma, account.id, parsed.data.idempotencyKey, result.postId);
       await prisma.auditLog.create({
         data: {
           tenantId: auth.tenantId, agentId: account.agentId, action: "linkedin.member_post.published",
           resourceType: "channel_account", resourceId: account.id,
           metadata: { postId: result.postId },
         },
-      });
+      }).catch(() => undefined);
       response.status(201).json({ postId: result.postId, acceptedAt: result.acceptedAt });
     } catch (error) {
+      const definitiveRejection = error instanceof LinkedInApiError && [400, 401, 403].includes(error.status);
+      if (definitiveRejection) {
+        await prisma.outboundDelivery.updateMany({
+          where: { channelAccountId: account.id, idempotencyKey: parsed.data.idempotencyKey, status: "PROCESSING" },
+          data: { status: "FAILED", errorCode: "PROVIDER_SEND_REJECTED" },
+        }).catch(() => undefined);
+      } else {
+        await markLinkedInPostOutcomeUnknown(prisma, account.id, parsed.data.idempotencyKey);
+      }
       if (error instanceof LinkedInApiError && error.status === 401) {
         await markLinkedInReconnectRequired(prisma, {
           id: account.id, tenantId: account.tenantId, agentId: account.agentId,
@@ -434,6 +510,17 @@ export function createLinkedInRouter(
     if (!scopes.includes("w_organization_social")) {
       response.status(403).json({ error: "This LinkedIn token lacks w_organization_social. Reconnect and grant organization publishing permission after LinkedIn app approval." }); return;
     }
+    const reservation = await reserveLinkedInPost(prisma, account, parsed.data.idempotencyKey);
+    if (reservation === "sent") {
+      const prior = await prisma.outboundDelivery.findUnique({
+        where: { channelAccountId_idempotencyKey: { channelAccountId: account.id, idempotencyKey: parsed.data.idempotencyKey } },
+        select: { externalMessageId: true },
+      });
+      response.json({ postId: prior?.externalMessageId, organizationId, duplicate: true });
+      return;
+    }
+    if (reservation === "conflict") { response.status(409).json({ error: "This LinkedIn post request is already processing or has an unknown provider outcome; do not retry with this key." }); return; }
+    if (reservation === "unavailable") { response.status(503).json({ error: "Could not reserve LinkedIn post delivery." }); return; }
     const expiresAt = account.credential?.expiresAt?.getTime() ?? 0;
     if (expiresAt && expiresAt <= Date.now() + 60_000) {
       response.status(409).json({ error: "LinkedIn token is expired. Reconnect the account before uploading media." }); return;
@@ -471,6 +558,7 @@ export function createLinkedInRouter(
     const organizationId = String(request.params.organizationId);
     const parsed = z.object({
       text: z.string().trim().min(1).max(3000),
+      idempotencyKey: linkedinIdempotencyKeySchema,
       imageUrn: z.string().regex(/^urn:li:image:[A-Za-z0-9_-]+$/).optional(),
     }).safeParse(request.body);
     if (!/^[0-9]{1,30}$/.test(organizationId)) { response.status(400).json({ error: "LinkedIn organization ID is invalid" }); return; }
@@ -496,15 +584,25 @@ export function createLinkedInRouter(
         imageUrn: parsed.data.imageUrn,
         version: process.env.LINKEDIN_API_VERSION || "",
       }, fetcher);
+      await markLinkedInPostAccepted(prisma, account.id, parsed.data.idempotencyKey, result.postId);
       await prisma.auditLog.create({
         data: {
           tenantId: auth.tenantId, agentId: account.agentId, action: "linkedin.organization_post.published",
           resourceType: "channel_account", resourceId: account.id,
           metadata: { organizationId, postId: result.postId, hasImage: Boolean(parsed.data.imageUrn) },
         },
-      });
+      }).catch(() => undefined);
       response.status(201).json({ postId: result.postId, acceptedAt: result.acceptedAt, organizationId });
     } catch (error) {
+      const definitiveRejection = error instanceof LinkedInApiError && [400, 401, 403].includes(error.status);
+      if (definitiveRejection) {
+        await prisma.outboundDelivery.updateMany({
+          where: { channelAccountId: account.id, idempotencyKey: parsed.data.idempotencyKey, status: "PROCESSING" },
+          data: { status: "FAILED", errorCode: "PROVIDER_SEND_REJECTED" },
+        }).catch(() => undefined);
+      } else {
+        await markLinkedInPostOutcomeUnknown(prisma, account.id, parsed.data.idempotencyKey);
+      }
       const status = error instanceof LinkedInApiError && [400, 401, 403, 429].includes(error.status) ? error.status : 502;
       if (error instanceof LinkedInApiError && error.status === 401) {
         await markLinkedInReconnectRequired(prisma, {
