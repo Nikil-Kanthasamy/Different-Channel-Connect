@@ -55,3 +55,28 @@ export async function readProviderResponseJson<T>(response: Response, maxBytes: 
   try { return JSON.parse(body) as T; }
   catch { throw new Error("Provider returned an invalid JSON response"); }
 }
+
+
+/** Carries a provider's throttling window into the durable sync retry scheduler. */
+export class ProviderRateLimitError extends Error {
+  readonly retryAfterMs?: number;
+
+  constructor(provider: string, retryAfter: string | null, detail: string, now = Date.now()) {
+    super(provider + " 429: " + detail.slice(0, 500));
+    this.name = "ProviderRateLimitError";
+    this.retryAfterMs = parseRetryAfterMs(retryAfter, now);
+  }
+}
+
+/** Parses both delta-seconds and HTTP-date Retry-After values. */
+export function parseRetryAfterMs(value: string | null, now = Date.now()): number | undefined {
+  if (value === null || !Number.isFinite(now)) return undefined;
+  const trimmed = value.trim();
+  if (!trimmed) return undefined;
+  if (/^\d+(?:\.\d+)?$/.test(trimmed)) {
+    const milliseconds = Number(trimmed) * 1000;
+    return Number.isFinite(milliseconds) && milliseconds >= 0 ? milliseconds : undefined;
+  }
+  const timestamp = Date.parse(trimmed);
+  return Number.isFinite(timestamp) ? Math.max(0, timestamp - now) : undefined;
+}
