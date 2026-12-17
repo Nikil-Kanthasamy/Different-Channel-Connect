@@ -4,9 +4,9 @@ import { assertThreadPaginationComplete, buildSyncedAttachmentId, getEmailSyncRe
 
 describe("email thread pagination bounds", () => {
   it("fails the sync rather than silently accepting a truncated tenth message page", () => {
-    assert.doesNotThrow(() => assertThreadPaginationComplete(undefined));
+    assert.doesNotThrow(() => assertThreadPaginationComplete(false));
     assert.throws(
-      () => assertThreadPaginationComplete("provider-next-page-token"),
+      () => assertThreadPaginationComplete(true),
       /exceeded the 10-page message pagination limit/,
     );
   });
