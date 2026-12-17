@@ -431,6 +431,7 @@ export function createLinkedInRouter(
       return;
     }
     const version = process.env.LINKEDIN_API_VERSION || "";
+    if (!/^[0-9]{6}$/.test(version)) { response.status(503).json({ error: "LinkedIn publishing is not configured correctly." }); return; }
     const reservation = await reserveLinkedInPost(prisma, account, parsed.data.idempotencyKey);
     if (reservation === "sent") {
       const prior = await prisma.outboundDelivery.findUnique({
@@ -565,6 +566,11 @@ export function createLinkedInRouter(
     if (expiresAt && expiresAt <= Date.now() + 60_000) {
       response.status(409).json({ error: "LinkedIn token is expired. Reconnect the account before publishing." }); return;
     }
+    let accessToken: string;
+    try { accessToken = unseal(account.credential?.accessTokenCipher ?? null); }
+    catch { response.status(409).json({ error: "LinkedIn access token is unavailable. Reconnect the account before publishing." }); return; }
+    const version = process.env.LINKEDIN_API_VERSION || "";
+    if (!/^[0-9]{6}$/.test(version)) { response.status(503).json({ error: "LinkedIn publishing is not configured correctly." }); return; }
     const reservation = await reserveLinkedInPost(prisma, account, parsed.data.idempotencyKey);
     if (reservation === "sent") {
       const prior = await prisma.outboundDelivery.findUnique({
@@ -578,11 +584,11 @@ export function createLinkedInRouter(
     if (reservation === "unavailable") { response.status(503).json({ error: "Could not reserve LinkedIn post delivery." }); return; }
     try {
       const result = await createLinkedInOrganizationPost({
-        accessToken: unseal(account.credential?.accessTokenCipher ?? null),
+        accessToken,
         organizationId,
         text: parsed.data.text,
         imageUrn: parsed.data.imageUrn,
-        version: process.env.LINKEDIN_API_VERSION || "",
+        version,
       }, fetcher);
       await markLinkedInPostAccepted(prisma, account.id, parsed.data.idempotencyKey, result.postId);
       await prisma.auditLog.create({
