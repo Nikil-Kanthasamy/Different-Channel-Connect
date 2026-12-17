@@ -5,7 +5,7 @@ import { GmailAdapter } from "../src/email/google-adapter.js";
 import { MicrosoftGraphAdapter } from "../src/email/microsoft-adapter.js";
 import { createEmailAdapterRegistry } from "../src/email/registry.js";
 import { findMissingImapMessageIds } from "../src/email/native-imap-smtp-adapter.js";
-import { readProviderErrorDetail, readProviderResponseJson } from "../src/email/http-response.js";
+import { ProviderRateLimitError, readProviderErrorDetail, readProviderResponseJson } from "../src/email/http-response.js";
 
 const account: ConnectedAccount = {
   provider: "gmail",
@@ -80,6 +80,13 @@ describe("GmailAdapter", () => {
     assert.ok(requestSignal);
     assert.equal(requestSignal.aborted, false);
   });
+  it("preserves Gmail Retry-After on API throttling responses", async () => {
+    const adapter = new GmailAdapter(async () => "test-token", async () =>
+      new Response("rate limited", { status: 429, headers: { "Retry-After": "120" } }));
+    await assert.rejects(adapter.getCurrentHistoryId(account), (error: unknown) =>
+      error instanceof ProviderRateLimitError && error.retryAfterMs === 120_000);
+  });
+
   it("returns deduplicated Gmail history changes and opaque page tokens", async () => {
     let requested = "";
     const adapter = new GmailAdapter(async () => "test-token", async (input) => {
@@ -523,6 +530,14 @@ describe("MicrosoftGraphAdapter", () => {
     assert.ok(requestSignal);
     assert.equal(requestSignal.aborted, false);
   });
+  it("preserves Microsoft Graph Retry-After on API throttling responses", async () => {
+    const outlookAccount = { ...account, provider: "outlook" };
+    const adapter = new MicrosoftGraphAdapter(async () => "test-token", async () =>
+      new Response("rate limited", { status: 429, headers: { "Retry-After": "Thu, 17 Dec 2026 00:02:00 GMT" } }));
+    await assert.rejects(adapter.listFolders(outlookAccount), (error: unknown) =>
+      error instanceof ProviderRateLimitError && typeof error.retryAfterMs === "number" && error.retryAfterMs >= 0);
+  });
+
   it("reads one page of Outlook folder delta changes and returns opaque continuation tokens", async () => {
     const requested: string[] = [];
     const adapter = new MicrosoftGraphAdapter(async () => "test-token", async (input) => {
