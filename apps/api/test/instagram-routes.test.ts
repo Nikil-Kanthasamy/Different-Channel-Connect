@@ -372,6 +372,8 @@ describe("Instagram token refresh rate limits", () => {
 
 describe("Instagram connection verification rate limits", () => {
   it("returns HTTP 429 and Retry-After when Meta throttles token verification", async () => {
+    const previousVersion = process.env.INSTAGRAM_GRAPH_API_VERSION;
+    process.env.INSTAGRAM_GRAPH_API_VERSION = "v23.0";
     const prisma = {
       agent: { findFirst: async () => ({ id: "agent-a" }) },
     } as unknown as PrismaClient;
@@ -404,6 +406,8 @@ describe("Instagram connection verification rate limits", () => {
       assert.deepEqual(await response.json(), { error: "Instagram is rate limiting connection verification. Please retry later." });
     } finally {
       await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+      if (previousVersion === undefined) delete process.env.INSTAGRAM_GRAPH_API_VERSION;
+      else process.env.INSTAGRAM_GRAPH_API_VERSION = previousVersion;
     }
   });
 });
