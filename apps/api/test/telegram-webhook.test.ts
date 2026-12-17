@@ -172,6 +172,36 @@ describe("Telegram webhook handling", () => {
     });
   });
 
+  it("treats a concurrent receipt uniqueness race as success when the winning transaction processed it", async () => {
+    let receiptReads = 0;
+    const prisma = {
+      providerEvent: {
+        findUnique: async () => {
+          receiptReads += 1;
+          if (receiptReads === 1) {
+            return {
+              id: "receipt-race", provider: "TELEGRAM", processedAt: null, channelAccountId: "account-1",
+              payload: {
+                updateId: 92, chatId: "chat-1", messageId: 13, senderId: "user-1",
+                text: "hello", timestamp: new Date("2026-12-05T12:00:00.000Z"),
+              },
+            };
+          }
+          return { processedAt: new Date("2026-12-05T12:00:01.000Z") };
+        },
+      },
+      channelAccount: {
+        findFirst: async () => ({ id: "account-1", credential: null }),
+      },
+      $transaction: async () => {
+        throw Object.assign(new Error("unique constraint race"), { code: "P2002" });
+      },
+    } as never;
+
+    await assert.doesNotReject(() => processTelegramWebhookReceipt(prisma, "receipt-race"));
+    assert.equal(receiptReads, 2);
+  });
+
   it("registers a webhook with the Telegram secret token header configuration", async () => {
     let body: Record<string, unknown> = {};
     await setTelegramWebhook({
