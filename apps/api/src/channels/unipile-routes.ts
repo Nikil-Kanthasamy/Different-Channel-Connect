@@ -3,6 +3,7 @@ import { Router, type RequestHandler } from "express";
 import { PrismaClient, Provider } from "@prisma/client";
 import { configuredProviderAccountMaximum, evaluateAccountCapacity, ProviderAccountCapacityError } from "./capacity.js";
 import { unipileOrigin, unipileRequest } from "./unipile-client.js";
+import { ProviderRateLimitError } from "../email/http-response.js";
 
 const HOSTED_PROVIDERS = ["whatsapp", "instagram", "linkedin", "telegram", "imap_smtp"] as const;
 type HostedProvider = typeof HOSTED_PROVIDERS[number];
@@ -117,6 +118,11 @@ export function createUnipileRouter(prisma: PrismaClient, requireAuth: RequestHa
       if (!result.url) throw new Error("Unipile returned no hosted authentication URL");
       response.json({ provider, authorizationUrl: result.url, expiresInSeconds: 1800 });
     } catch (error) {
+      if (error instanceof ProviderRateLimitError) {
+        if (error.retryAfterMs !== undefined) response.setHeader("Retry-After", String(Math.max(0, Math.ceil(error.retryAfterMs / 1000))));
+        response.status(429).json({ error: "Unipile is rate limiting authentication setup. Please retry later." });
+        return;
+      }
       response.status(503).json({
         error: "Could not start Unipile authentication. Check the provider configuration and try again.",
       });
@@ -235,6 +241,11 @@ export function createUnipileRouter(prisma: PrismaClient, requireAuth: RequestHa
       });
       response.json({ received: true, accountId: account.id, status: account.status });
     } catch (error) {
+      if (error instanceof ProviderRateLimitError) {
+        if (error.retryAfterMs !== undefined) response.setHeader("Retry-After", String(Math.max(0, Math.ceil(error.retryAfterMs / 1000))));
+        response.status(429).json({ error: "Unipile is rate limiting account verification. Please retry later." });
+        return;
+      }
       const isCapacityError = error instanceof ProviderAccountCapacityError;
       response.status(isCapacityError ? 409 : 503).json({ error: isCapacityError ? "Unipile account capacity reached." : "Could not complete Unipile account connection." });
     }
