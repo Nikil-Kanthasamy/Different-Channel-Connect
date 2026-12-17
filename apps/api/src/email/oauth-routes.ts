@@ -262,11 +262,11 @@ export function createEmailOAuthRouter(prisma: PrismaClient, requireAuth: Reques
             metadata: { provider: providerId, emailAddress } as Prisma.InputJsonValue,
           },
         });
+        await tx.oAuthAttempt.updateMany({
+          where: { id: attempt.id },
+          data: { accessTokenCipher: null, refreshTokenCipher: null, tokenExpiresAt: null, tokenScopes: [] },
+        });
         return saved;
-      });
-      await prisma.oAuthAttempt.updateMany({
-        where: { id: attempt.id },
-        data: { accessTokenCipher: null, refreshTokenCipher: null, tokenExpiresAt: null, tokenScopes: [] },
       });
       const appUrl = new URL("/", process.env.APP_BASE_URL || "http://localhost:5173");
       appUrl.searchParams.set("connected", providerId);
