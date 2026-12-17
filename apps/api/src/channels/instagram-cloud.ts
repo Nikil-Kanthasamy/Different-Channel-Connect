@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { readProviderResponseBody } from "../email/http-response.js";
+import { ProviderRateLimitError, readProviderResponseBody } from "../email/http-response.js";
 
 const INSTAGRAM_RESPONSE_LIMIT = 1024 * 1024;
 
@@ -29,6 +29,7 @@ async function readJson<T>(response: Response): Promise<T & { error?: { message?
   if (!response.ok && data.error?.code === 100 && data.error.error_subcode === 2534037) {
     throw new Error("Instagram conversation is currently controlled by Meta Business Agent. Wait until the messaging_handovers webhook reports pass_thread_control before replying; do not retry this send automatically.");
   }
+  if (response.status === 429) throw new ProviderRateLimitError("Instagram", response.headers.get("retry-after"), data.error?.message ?? body.slice(0, 300));
   if (!response.ok) throw new Error("Instagram API " + response.status + ": " + (data.error?.message ?? body.slice(0, 300)));
   return data;
 }
