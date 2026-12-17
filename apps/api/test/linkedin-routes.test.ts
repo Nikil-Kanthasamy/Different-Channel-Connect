@@ -324,6 +324,18 @@ describe("LinkedIn post delivery idempotency", () => {
     assert.equal(await reserveLinkedInPost(prisma, account, "linkedin-key-0001"), "conflict");
   });
 
+  it("blocks reuse of a rate-limited idempotency key until the stored deadline", async () => {
+    const retryAfterAt = new Date(Date.now() + 60_000);
+    const prisma = {
+      outboundDelivery: {
+        findUnique: async () => ({ id: "delivery-a", status: "FAILED", externalMessageId: null, retryAfterAt }),
+        updateMany: async () => { assert.fail("rate-limited reservation must not be reclaimed before its deadline"); },
+        create: async () => { assert.fail("rate-limited reservation must not be recreated"); },
+      },
+    } as unknown as PrismaClient;
+    assert.equal(await reserveLinkedInPost(prisma, account, "linkedin-key-0001"), "rate_limited");
+  });
+
   it("reclaims only a definitively failed reservation with compare-and-set", async () => {
     let updateArgs: unknown;
     const prisma = {
@@ -334,8 +346,12 @@ describe("LinkedIn post delivery idempotency", () => {
     } as unknown as PrismaClient;
     assert.equal(await reserveLinkedInPost(prisma, account, "linkedin-key-0001"), "reserved");
     assert.deepEqual(updateArgs, {
-      where: { id: "delivery-a", status: "FAILED" },
-      data: { status: "PROCESSING", errorCode: null, externalMessageId: null },
+      where: {
+        id: "delivery-a",
+        status: "FAILED",
+        OR: [{ retryAfterAt: null }, { retryAfterAt: { lte: (updateArgs as { where: { OR: Array<{ retryAfterAt: { lte: Date } }> } }).where.OR[1]!.retryAfterAt.lte } }],
+      },
+      data: { status: "PROCESSING", errorCode: null, externalMessageId: null, retryAfterAt: null },
     });
   });
 
