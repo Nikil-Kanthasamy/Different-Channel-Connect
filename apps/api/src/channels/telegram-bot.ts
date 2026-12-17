@@ -28,7 +28,12 @@ async function telegramRequest<T>(
     signal: AbortSignal.timeout(30_000),
   });
   const text = await readProviderResponseBody(response, TELEGRAM_RESPONSE_LIMIT);
-  const data = text ? JSON.parse(text) as { ok?: boolean; result?: T; description?: string } : {};
+  const data = text ? JSON.parse(text) as { ok?: boolean; result?: T; description?: string; parameters?: { retry_after?: number } } : {};
+  if (response.status === 429) {
+    const bodyRetryAfter = data.parameters?.retry_after;
+    const retryAfter = response.headers.get("retry-after") ?? (typeof bodyRetryAfter === "number" && Number.isFinite(bodyRetryAfter) && bodyRetryAfter >= 0 ? String(bodyRetryAfter) : null);
+    throw new ProviderRateLimitError("Telegram", retryAfter, data.description ?? text.slice(0, 300));
+  }
   if (!response.ok || data.ok !== true || data.result === undefined) {
     throw new Error(`Telegram Bot API ${response.status}: ${data.description ?? text.slice(0, 300)}`);
   }
