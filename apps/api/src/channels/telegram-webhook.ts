@@ -170,6 +170,20 @@ export async function processTelegramWebhookReceipt(prisma: PrismaClient, receip
       await tx.providerEvent.update({ where: { id: receipt.id }, data: { processedAt: new Date(), processingError: null } });
     });
   } catch (error) {
+    // A live webhook and the recovery worker can race on the same durable
+    // receipt. If the other transaction won the message uniqueness race and
+    // committed the receipt, treat this attempt as successfully processed.
+    const isUniqueConflict = typeof error === "object" && error !== null && "code" in error && error.code === "P2002";
+    if (isUniqueConflict) {
+      const latestReceipt = await prisma.providerEvent.findUnique({
+        where: { id: receipt.id },
+        select: { processedAt: true },
+      }).catch(() => null);
+      if (latestReceipt?.processedAt) {
+        if (downloaded) await removeTelegramAttachment(downloaded.storageKey).catch(() => undefined);
+        return;
+      }
+    }
     if (downloaded) await removeTelegramAttachment(downloaded.storageKey).catch(() => undefined);
     throw error;
   }
