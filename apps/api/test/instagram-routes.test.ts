@@ -368,3 +368,42 @@ describe("Instagram token refresh rate limits", () => {
     }
   });
 });
+
+
+describe("Instagram connection verification rate limits", () => {
+  it("returns HTTP 429 and Retry-After when Meta throttles token verification", async () => {
+    const prisma = {
+      agent: { findFirst: async () => ({ id: "agent-a" }) },
+    } as unknown as PrismaClient;
+    const auth: RequestHandler = (request, _response, next) => {
+      Object.assign(request, { auth: authContext });
+      next();
+    };
+    const app = express();
+    app.use(express.json());
+    app.use(createInstagramRouter(prisma, auth, async () =>
+      new Response(JSON.stringify({ error: { message: "User request limit reached" } }), {
+        status: 429, headers: { "Retry-After": "29" },
+      }),
+    ));
+    const server: Server = createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const address = server.address();
+      assert.ok(address && typeof address !== "string");
+      const response = await fetch(
+        `http://127.0.0.1:${address.port}/agents/agent-a/providers/instagram/connect`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ accessToken: "a-valid-instagram-access-token" }),
+        },
+      );
+      assert.equal(response.status, 429);
+      assert.equal(response.headers.get("retry-after"), "29");
+      assert.deepEqual(await response.json(), { error: "Instagram is rate limiting connection verification. Please retry later." });
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    }
+  });
+});
