@@ -302,6 +302,17 @@ describe("LinkedIn post delivery idempotency", () => {
     assert.equal(await reserveLinkedInPost(prisma, account, "linkedin-key-0001"), "sent");
   });
 
+  it("never releases a reservation that already contains a provider post ID", async () => {
+    const prisma = {
+      outboundDelivery: {
+        findUnique: async () => ({ id: "delivery-a", status: "FAILED", externalMessageId: "urn:li:share:accepted" }),
+        create: async () => { assert.fail("provider-accepted reservation must not be recreated"); },
+        updateMany: async () => { assert.fail("provider-accepted reservation must not be reclaimed"); },
+      },
+    } as unknown as PrismaClient;
+    assert.equal(await reserveLinkedInPost(prisma, account, "linkedin-key-0001"), "conflict");
+  });
+
   it("blocks retries while a provider outcome is unresolved", async () => {
     const prisma = {
       outboundDelivery: {
