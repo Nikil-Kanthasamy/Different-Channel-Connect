@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import express, { type RequestHandler } from "express";
 import type { PrismaClient } from "@prisma/client";
+import { encryptSecret } from "../src/security/token-crypto.js";
 import { createServer, type Server } from "node:http";
 import { afterEach, describe, it } from "node:test";
 import { createLinkedInRouter, markLinkedInReconnectRequired, markLinkedInPostAccepted, markLinkedInPostOutcomeUnknown, reserveLinkedInPost } from "../src/channels/linkedin-routes.js";
@@ -357,5 +358,80 @@ describe("LinkedIn post delivery idempotency", () => {
       where: { channelAccountId: "account-a", idempotencyKey: "linkedin-key-0001", status: "PROCESSING" },
       data: { errorCode: "PROVIDER_OUTCOME_UNKNOWN" },
     });
+  });
+});
+
+
+describe("LinkedIn member publishing accepted-post recovery", () => {
+  it("does not report failure or publish again when audit logging fails after acceptance", async () => {
+    const previousVersion = process.env.LINKEDIN_API_VERSION;
+    process.env.TOKEN_ENCRYPTION_KEY = Buffer.alloc(32, 7).toString("base64");
+    process.env.TOKEN_ENCRYPTION_KEY_ID = "test-key";
+    process.env.LINKEDIN_API_VERSION = "202612";
+    const encrypted = encryptSecret("linkedin-access-token", Buffer.alloc(32, 7), "test-key");
+    const accessTokenCipher = Buffer.from(JSON.stringify(encrypted));
+    let delivery: { id: string; status: string; externalMessageId: string | null; errorCode: string | null } | null = null;
+    let providerCalls = 0;
+    const prisma = {
+      channelAccount: {
+        findFirst: async () => ({
+          id: "account-a", tenantId: "tenant-a", agentId: "agent-a",
+          externalAccountId: "linkedin-member-123", credential: { accessTokenCipher, expiresAt: null },
+        }),
+      },
+      outboundDelivery: {
+        findUnique: async () => delivery,
+        create: async ({ data }: { data: { idempotencyKey: string } }) => {
+          delivery = { id: "delivery-a", status: "PROCESSING", externalMessageId: null, errorCode: null };
+          return delivery;
+        },
+        updateMany: async ({ where, data }: { where: { status?: string }; data: Record<string, unknown> }) => {
+          if (where.status && delivery?.status !== where.status) return { count: 0 };
+          if (delivery) Object.assign(delivery, data);
+          return { count: delivery ? 1 : 0 };
+        },
+      },
+      auditLog: {
+        create: async () => { throw new Error("simulated audit database failure"); },
+      },
+    } as unknown as PrismaClient;
+    const auth: RequestHandler = (request, _response, next) => {
+      Object.assign(request, { auth: authContext });
+      next();
+    };
+    const app = express();
+    app.use(express.json());
+    app.use(createLinkedInRouter(prisma, auth, async () => {
+      providerCalls += 1;
+      return new Response(null, { status: 201, headers: { "x-restli-id": "urn:li:share:accepted-123" } });
+    }));
+    const server: Server = createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const address = server.address();
+      assert.ok(address && typeof address !== "string");
+      const url = "http://127.0.0.1:" + address.port + "/agents/agent-a/channels/account-a/linkedin/posts";
+      const send = () => fetch(url, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ text: "A single LinkedIn post", idempotencyKey: "linkedin-key-0001" }),
+      });
+      const first = await send();
+      assert.equal(first.status, 201);
+      assert.deepEqual(await first.json(), {
+        postId: "urn:li:share:accepted-123",
+        acceptedAt: (await Promise.resolve(new Date(0))).toISOString(),
+      });
+      assert.equal(delivery?.status, "SENT");
+      assert.equal(delivery?.externalMessageId, "urn:li:share:accepted-123");
+      const second = await send();
+      assert.equal(second.status, 200);
+      assert.deepEqual(await second.json(), { postId: "urn:li:share:accepted-123", duplicate: true });
+      assert.equal(providerCalls, 1);
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+      if (previousVersion === undefined) delete process.env.LINKEDIN_API_VERSION;
+      else process.env.LINKEDIN_API_VERSION = previousVersion;
+    }
   });
 });
