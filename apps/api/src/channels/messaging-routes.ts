@@ -184,6 +184,8 @@ export function createMessagingRouter(prisma: PrismaClient, requireAuth: Request
       return;
     }
 
+    let providerAccepted = false;
+    let acceptedExternalMessageId: string | undefined;
     try {
       const sent = await context.adapter.sendMessage({
         account: context.connected,
@@ -193,6 +195,8 @@ export function createMessagingRouter(prisma: PrismaClient, requireAuth: Request
         media: parsed.data.media,
         idempotencyKey: key,
       });
+      providerAccepted = true;
+      acceptedExternalMessageId = sent.externalMessageId;
       // Publish the provider ID before persisting the local message so a fast
       // status webhook can safely update this delivery without being overwritten.
       await prisma.outboundDelivery.updateMany({
@@ -331,10 +335,26 @@ export function createMessagingRouter(prisma: PrismaClient, requireAuth: Request
       });
       response.status(202).json({ sent: true, ...sent });
     } catch (error) {
-      await prisma.outboundDelivery.update({
-        where,
-        data: { status: "FAILED", errorCode: "PROVIDER_SEND_FAILED" },
-      }).catch(() => undefined);
+      if (providerAccepted) {
+        // The provider has accepted this message. Keep the reservation non-retryable
+        // even if local persistence fails; retrying could send a second copy.
+        await prisma.outboundDelivery.updateMany({
+          where: {
+            channelAccountId: context.account.id,
+            idempotencyKey: key,
+            status: "PROCESSING",
+          },
+          data: {
+            ...(acceptedExternalMessageId ? { externalMessageId: acceptedExternalMessageId } : {}),
+            errorCode: "LOCAL_PERSISTENCE_PENDING",
+          },
+        }).catch(() => undefined);
+      } else {
+        await prisma.outboundDelivery.update({
+          where,
+          data: { status: "FAILED", errorCode: "PROVIDER_SEND_FAILED" },
+        }).catch(() => undefined);
+      }
       const safeError = messagingProviderErrorResponse("send");
       response.status(safeError.status).json({ error: safeError.error });
     }
