@@ -214,3 +214,75 @@ describe("Outbound delivery acceptance recovery", () => {
     }
   });
 });
+
+
+describe("Outbound delivery idempotency after provider acceptance", () => {
+  it("does not resend a provider-accepted message when its delivery status is failed", async () => {
+    let sendCalls = 0;
+    let reservationUpdates = 0;
+    const prisma = {
+      channelAccount: {
+        findFirst: async () => ({
+          id: "account-a",
+          tenantId: "tenant-a",
+          agentId: "agent-a",
+          provider: "WHATSAPP",
+          externalAccountId: "phone-number-a",
+          status: "CONNECTED",
+          displayName: "Test WhatsApp",
+          emailAddress: null,
+          metadata: {},
+        }),
+      },
+      outboundDelivery: {
+        findUnique: async () => ({
+          id: "delivery-a",
+          status: "FAILED",
+          externalMessageId: "wamid.provider-accepted",
+        }),
+        updateMany: async () => { reservationUpdates += 1; return { count: 1 }; },
+      },
+    } as unknown as PrismaClient;
+    const adapter = {
+      provider: "whatsapp",
+      getCapabilities: () => ["send_messages"],
+      listAccounts: async () => [],
+      listConversations: async () => ({ items: [] }),
+      listMessages: async () => ({ items: [] }),
+      sendMessage: async () => {
+        sendCalls += 1;
+        return { externalMessageId: "wamid.unexpected-second-send", acceptedAt: new Date() };
+      },
+    } as unknown as ProviderAdapter;
+    const registry = createMessagingAdapterRegistry({ whatsapp: () => adapter });
+    const auth: RequestHandler = (request, _response, next) => {
+      Object.assign(request, { auth: authContext });
+      next();
+    };
+    const app = express();
+    app.use(express.json());
+    app.use(createMessagingRouter(prisma, auth, registry));
+    const server: Server = createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const address = server.address();
+      assert.ok(address && typeof address !== "string");
+      const response = await fetch(
+        `http://127.0.0.1:${address.port}/agents/agent-a/channels/account-a/conversations/15551234567/messages`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ text: "hello", idempotencyKey: "accepted-failed-123" }),
+        },
+      );
+      assert.equal(response.status, 409);
+      assert.deepEqual(await response.json(), {
+        error: "The provider already accepted this idempotency key; use a new key for a new send attempt",
+      });
+      assert.equal(sendCalls, 0);
+      assert.equal(reservationUpdates, 0);
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    }
+  });
+});
