@@ -1,6 +1,16 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { buildSyncedAttachmentId, getEmailSyncRetryDelayMs, isGmailHistoryMessageNotFound, isOutlookDeltaCursorExpired, parseEmailSyncProgress, reconcileImapFolderExpunges, resetImapAccountForUidValidityChange } from "../src/email/sync-worker.js";
+import { assertThreadPaginationComplete, buildSyncedAttachmentId, getEmailSyncRetryDelayMs, isGmailHistoryMessageNotFound, isOutlookDeltaCursorExpired, parseEmailSyncProgress, reconcileImapFolderExpunges, resetImapAccountForUidValidityChange } from "../src/email/sync-worker.js";
+
+describe("email thread pagination bounds", () => {
+  it("fails the sync rather than silently accepting a truncated tenth message page", () => {
+    assert.doesNotThrow(() => assertThreadPaginationComplete(undefined));
+    assert.throws(
+      () => assertThreadPaginationComplete("provider-next-page-token"),
+      /exceeded the 10-page message pagination limit/,
+    );
+  });
+});
 
 describe("email sync retry backoff", () => {
   it("uses bounded exponential delays and caps at thirty minutes", () => {
