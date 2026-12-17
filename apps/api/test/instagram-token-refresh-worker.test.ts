@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import type { PrismaClient } from "@prisma/client";
 import { afterEach, describe, it } from "node:test";
 import { decryptSecret, encryptSecret } from "../src/security/token-crypto.js";
-import { refreshDueInstagramTokens } from "../src/channels/instagram-token-refresh-worker.js";
+import { getInstagramTokenRefreshBatchOffset, refreshDueInstagramTokens } from "../src/channels/instagram-token-refresh-worker.js";
 
 const originalKey = process.env.TOKEN_ENCRYPTION_KEY;
 const originalKeyId = process.env.TOKEN_ENCRYPTION_KEY_ID;
@@ -16,6 +16,15 @@ afterEach(() => {
 });
 
 describe("Instagram automatic token refresh worker", () => {
+  it("rotates batches across the full due-account set instead of starving accounts after repeated failures", () => {
+    const sixHours = 6 * 60 * 60 * 1000;
+    assert.deepEqual(
+      [0, 1, 2, 3, 4, 5].map((window) => getInstagramTokenRefreshBatchOffset(new Date(window * sixHours), 250)),
+      [0, 100, 200, 50, 150, 0],
+    );
+    assert.equal(getInstagramTokenRefreshBatchOffset(new Date(0), 100), 0);
+    assert.equal(getInstagramTokenRefreshBatchOffset(new Date(0), 0), 0);
+  });
   it("refreshes expiring connected accounts, encrypts the replacement, and audits the tenant", async () => {
     process.env.TOKEN_ENCRYPTION_KEY = key.toString("base64");
     process.env.TOKEN_ENCRYPTION_KEY_ID = "worker-test-key";
@@ -26,8 +35,11 @@ describe("Instagram automatic token refresh worker", () => {
     let audit: Record<string, unknown> | undefined;
     const prismaData = {
       encryptedCredential: {
-        findMany: async (args: { where: Record<string, unknown>; take: number }) => {
+        count: async () => 1,
+        findMany: async (args: { where: Record<string, unknown>; take: number; skip: number; orderBy: Record<string, unknown> }) => {
           assert.equal(args.take, 100);
+          assert.equal(args.skip, 0);
+          assert.deepEqual(args.orderBy, { channelAccountId: "asc" });
           assert.deepEqual(args.where, {
             channelAccountId: { in: ["account-1"] },
             expiresAt: { gt: now, lte: new Date(now.getTime() + 14 * 24 * 60 * 60 * 1000) },
@@ -97,6 +109,7 @@ describe("Instagram automatic token refresh worker", () => {
     const prisma = {
       channelAccount: { findMany: async () => [{ id: "account-audit", tenantId: "tenant-1", agentId: "agent-1" }] },
       encryptedCredential: {
+        count: async () => 1,
         findMany: async () => [{ channelAccountId: "account-audit", accessTokenCipher: cipher }],
         findUnique: async () => ({ accessTokenCipher: cipher, expiresAt }),
       },
@@ -126,6 +139,7 @@ describe("Instagram automatic token refresh worker", () => {
     let auditWrites = 0;
     const prismaData = {
       encryptedCredential: {
+        count: async () => 1,
         findMany: async () => [{ channelAccountId: "account-race", accessTokenCipher: cipher }],
         findUnique: async () => ({ accessTokenCipher: cipher, expiresAt }),
         updateMany: async () => ({ count: 0 }),
