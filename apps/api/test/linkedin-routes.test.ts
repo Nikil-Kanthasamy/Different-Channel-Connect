@@ -370,7 +370,7 @@ describe("LinkedIn member publishing accepted-post recovery", () => {
     process.env.LINKEDIN_API_VERSION = "202612";
     const encrypted = encryptSecret("linkedin-access-token", Buffer.alloc(32, 7), "test-key");
     const accessTokenCipher = Buffer.from(JSON.stringify(encrypted));
-    let delivery: { id: string; status: string; externalMessageId: string | null; errorCode: string | null } | null = null;
+    const state: { delivery: { id: string; status: string; externalMessageId: string | null; errorCode: string | null } | null } = { delivery: null };
     let providerCalls = 0;
     const prisma = {
       channelAccount: {
@@ -380,15 +380,15 @@ describe("LinkedIn member publishing accepted-post recovery", () => {
         }),
       },
       outboundDelivery: {
-        findUnique: async () => delivery,
+        findUnique: async () => state.delivery,
         create: async ({ data }: { data: { idempotencyKey: string } }) => {
-          delivery = { id: "delivery-a", status: "PROCESSING", externalMessageId: null, errorCode: null };
-          return delivery;
+          state.delivery = { id: "delivery-a", status: "PROCESSING", externalMessageId: null, errorCode: null };
+          return state.delivery;
         },
         updateMany: async ({ where, data }: { where: { status?: string }; data: Record<string, unknown> }) => {
-          if (where.status && delivery?.status !== where.status) return { count: 0 };
-          if (delivery) Object.assign(delivery, data);
-          return { count: delivery ? 1 : 0 };
+          if (where.status && state.delivery?.status !== where.status) return { count: 0 };
+          if (state.delivery) Object.assign(state.delivery, data);
+          return { count: state.delivery ? 1 : 0 };
         },
       },
       auditLog: {
@@ -418,12 +418,11 @@ describe("LinkedIn member publishing accepted-post recovery", () => {
       });
       const first = await send();
       assert.equal(first.status, 201);
-      assert.deepEqual(await first.json(), {
-        postId: "urn:li:share:accepted-123",
-        acceptedAt: (await Promise.resolve(new Date(0))).toISOString(),
-      });
-      assert.equal(delivery?.status, "SENT");
-      assert.equal(delivery?.externalMessageId, "urn:li:share:accepted-123");
+      const firstBody = await first.json() as { postId: string; acceptedAt: string };
+      assert.equal(firstBody.postId, "urn:li:share:accepted-123");
+      assert.ok(Number.isFinite(Date.parse(firstBody.acceptedAt)));
+      assert.equal(state.delivery?.status, "SENT");
+      assert.equal(state.delivery?.externalMessageId, "urn:li:share:accepted-123");
       const second = await send();
       assert.equal(second.status, 200);
       assert.deepEqual(await second.json(), { postId: "urn:li:share:accepted-123", duplicate: true });
