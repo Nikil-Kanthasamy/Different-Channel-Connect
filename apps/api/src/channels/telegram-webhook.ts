@@ -270,14 +270,14 @@ export function createTelegramWebhookRouter(prisma: PrismaClient): Router {
   return router;
 }
 
-type RecoveryOptions = { batchSize?: number; minimumAgeMs?: number; pollIntervalMs?: number; leaseClient?: RedisLeaseClient };
+type RecoveryOptions = { batchSize?: number; minimumAgeMs?: number; pollIntervalMs?: number; now?: () => Date; leaseClient?: RedisLeaseClient };
 export async function recoverUnprocessedTelegramWebhooks(
   prisma: PrismaClient,
   options: RecoveryOptions = {},
 ): Promise<{ examined: number; recovered: number; failed: number }> {
   const batchSize = Math.min(Math.max(options.batchSize ?? 25, 1), 100);
   const minimumAgeMs = Math.max(options.minimumAgeMs ?? 30_000, 0);
-  const now = new Date();
+  const now = (options.now ?? (() => new Date()))();
   const where = {
     provider: Provider.TELEGRAM,
     processedAt: null,
