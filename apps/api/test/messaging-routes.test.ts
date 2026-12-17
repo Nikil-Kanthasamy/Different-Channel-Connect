@@ -6,6 +6,7 @@ import { describe, it } from "node:test";
 import type { ProviderAdapter } from "../src/channels/adapter.js";
 import { createMessagingAdapterRegistry } from "../src/channels/messaging-registry.js";
 import { createMessagingRouter } from "../src/channels/messaging-routes.js";
+import { ProviderRateLimitError } from "../src/email/http-response.js";
 
 const authContext = { userId: "user-a", tenantId: "tenant-a", sessionId: "session-a", email: "a@example.test" };
 
@@ -358,6 +359,109 @@ describe("Outbound delivery ambiguous provider outcomes", () => {
         status: "PROCESSING",
       });
       assert.equal("status" in (deliveryUpdates[0].data as Record<string, unknown>), false);
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    }
+  });
+});
+
+
+describe("Outbound provider rate-limit retries", () => {
+  it("persists a provider Retry-After and returns a 429 without treating it as ambiguous", async () => {
+    const updates: Array<Record<string, unknown>> = [];
+    let sendCalls = 0;
+    const prisma = {
+      channelAccount: { findFirst: async () => ({
+        id: "account-a", tenantId: "tenant-a", agentId: "agent-a", provider: "WHATSAPP",
+        externalAccountId: "phone-number-a", status: "CONNECTED", displayName: "Test WhatsApp",
+        emailAddress: null, metadata: {},
+      }) },
+      outboundDelivery: {
+        findUnique: async () => null,
+        create: async () => ({}),
+        updateMany: async (args: Record<string, unknown>) => { updates.push(args); return { count: 1 }; },
+      },
+    } as unknown as PrismaClient;
+    const adapter = {
+      provider: "whatsapp",
+      getCapabilities: () => ["send_messages"],
+      listAccounts: async () => [],
+      listConversations: async () => ({ items: [] }),
+      listMessages: async () => ({ items: [] }),
+      sendMessage: async () => {
+        sendCalls += 1;
+        throw new ProviderRateLimitError("WhatsApp", "30", "Too many requests");
+      },
+    } as unknown as ProviderAdapter;
+    const registry = createMessagingAdapterRegistry({ whatsapp: () => adapter });
+    const auth: RequestHandler = (request, _response, next) => { Object.assign(request, { auth: authContext }); next(); };
+    const app = express();
+    app.use(express.json());
+    app.use(createMessagingRouter(prisma, auth, registry));
+    const server: Server = createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const address = server.address();
+      assert.ok(address && typeof address !== "string");
+      const response = await fetch(`http://127.0.0.1:${address.port}/agents/agent-a/channels/account-a/conversations/15551234567/messages`, {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ text: "hello", idempotencyKey: "rate-limit-send-123" }),
+      });
+      assert.equal(response.status, 429);
+      assert.equal(response.headers.get("retry-after"), "30");
+      assert.deepEqual(await response.json(), { error: "The messaging provider is rate limiting requests" });
+      assert.equal(sendCalls, 1);
+      assert.equal(updates.length, 1);
+      assert.deepEqual(updates[0]?.data, {
+        status: "FAILED", errorCode: "PROVIDER_RATE_LIMITED", retryAfterAt: (updates[0]?.data as Record<string, unknown>).retryAfterAt,
+      });
+      assert.ok((updates[0]?.data as { retryAfterAt: Date }).retryAfterAt instanceof Date);
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    }
+  });
+
+  it("blocks reuse of the same idempotency key until the stored retry time", async () => {
+    const retryAfterAt = new Date(Date.now() + 60_000);
+    let sendCalls = 0;
+    let updateCalls = 0;
+    const prisma = {
+      channelAccount: { findFirst: async () => ({
+        id: "account-a", tenantId: "tenant-a", agentId: "agent-a", provider: "WHATSAPP",
+        externalAccountId: "phone-number-a", status: "CONNECTED", displayName: "Test WhatsApp",
+        emailAddress: null, metadata: {},
+      }) },
+      outboundDelivery: {
+        findUnique: async () => ({ id: "delivery-a", status: "FAILED", externalMessageId: null, retryAfterAt }),
+        updateMany: async () => { updateCalls += 1; return { count: 1 }; },
+      },
+    } as unknown as PrismaClient;
+    const adapter = {
+      provider: "whatsapp",
+      getCapabilities: () => ["send_messages"],
+      listAccounts: async () => [],
+      listConversations: async () => ({ items: [] }),
+      listMessages: async () => ({ items: [] }),
+      sendMessage: async () => { sendCalls += 1; return { externalMessageId: "unexpected", acceptedAt: new Date() }; },
+    } as unknown as ProviderAdapter;
+    const registry = createMessagingAdapterRegistry({ whatsapp: () => adapter });
+    const auth: RequestHandler = (request, _response, next) => { Object.assign(request, { auth: authContext }); next(); };
+    const app = express();
+    app.use(express.json());
+    app.use(createMessagingRouter(prisma, auth, registry));
+    const server: Server = createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const address = server.address();
+      assert.ok(address && typeof address !== "string");
+      const response = await fetch(`http://127.0.0.1:${address.port}/agents/agent-a/channels/account-a/conversations/15551234567/messages`, {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ text: "hello", idempotencyKey: "rate-limit-wait-123" }),
+      });
+      assert.equal(response.status, 429);
+      assert.ok(Number(response.headers.get("retry-after")) >= 1);
+      assert.equal(sendCalls, 0);
+      assert.equal(updateCalls, 0);
     } finally {
       await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
     }
