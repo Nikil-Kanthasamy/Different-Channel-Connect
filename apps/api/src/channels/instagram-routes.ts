@@ -53,6 +53,11 @@ export function createInstagramRouter(
     try {
       refreshed = await refreshInstagramLongLivedToken(openAccessToken(credential?.accessTokenCipher ?? null), fetcher);
     } catch (error) {
+      if (error instanceof ProviderRateLimitError) {
+        if (error.retryAfterMs !== undefined) response.setHeader("Retry-After", String(Math.max(0, Math.ceil(error.retryAfterMs / 1000))));
+        response.status(429).json({ error: "Instagram is rate limiting token refresh. Please retry later." });
+        return;
+      }
       response.status(400).json({ error: "Instagram token refresh failed. Reconnect the account or verify its permissions." });
       return;
     }
@@ -102,6 +107,11 @@ export function createInstagramRouter(
     try {
       profile = await getInstagramProfile(parsed.data.accessToken, version, fetcher);
     } catch (error) {
+      if (error instanceof ProviderRateLimitError) {
+        if (error.retryAfterMs !== undefined) response.setHeader("Retry-After", String(Math.max(0, Math.ceil(error.retryAfterMs / 1000))));
+        response.status(429).json({ error: "Instagram is rate limiting connection verification. Please retry later." });
+        return;
+      }
       response.status(400).json({ error: "Instagram token verification failed. Check the access token and permissions." });
       return;
     }
