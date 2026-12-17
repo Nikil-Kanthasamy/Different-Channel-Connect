@@ -33,15 +33,24 @@ export async function recoverUnprocessedWhatsAppWebhooks(
   const batchSize = Math.min(Math.max(options.batchSize ?? 25, 1), 100);
   const minimumAgeMs = Math.max(options.minimumAgeMs ?? 30_000, 0);
   const now = (options.now ?? (() => new Date()))();
+  const where = {
+    provider: Provider.WHATSAPP,
+    processedAt: null,
+    channelAccountId: { not: null },
+    eventType: { in: ["message.received", "message.status"] },
+    receivedAt: { lt: new Date(now.getTime() - minimumAgeMs) },
+  };
+  const dueCount = await prisma.providerEvent.count({ where });
+  if (dueCount === 0) return { examined: 0, recovered: 0, failed: 0 };
+  const pollIntervalMs = Math.max(options.pollIntervalMs ?? 30_000, 5_000);
+  // Rotate through pending receipts so a repeatedly failing oldest batch cannot starve later events.
+  const offset = dueCount > batchSize
+    ? (Math.floor(now.getTime() / pollIntervalMs) * batchSize) % dueCount
+    : 0;
   const receipts = await prisma.providerEvent.findMany({
-    where: {
-      provider: Provider.WHATSAPP,
-      processedAt: null,
-      channelAccountId: { not: null },
-      eventType: { in: ["message.received", "message.status"] },
-      receivedAt: { lt: new Date(now.getTime() - minimumAgeMs) },
-    },
-    orderBy: { receivedAt: "asc" },
+    where,
+    orderBy: [{ receivedAt: "asc" }, { id: "asc" }],
+    skip: offset,
     take: batchSize,
   });
   let recovered = 0;
