@@ -147,8 +147,12 @@ export function createMessagingRouter(prisma: PrismaClient, requireAuth: Request
     };
     try {
       const prior = await prisma.outboundDelivery.findUnique({ where });
-      if (prior?.status === "SENT") {
-        response.json({ sent: true, duplicate: true, externalMessageId: prior.externalMessageId });
+      if (prior?.externalMessageId) {
+        if (prior.status === "SENT" || ["sent", "SENT", "delivered", "DELIVERED", "read", "READ"].includes(prior.status)) {
+          response.json({ sent: true, duplicate: true, externalMessageId: prior.externalMessageId });
+        } else {
+          response.status(409).json({ error: "The provider already accepted this idempotency key; use a new key for a new send attempt" });
+        }
         return;
       }
       if (prior?.status === "PROCESSING") {
