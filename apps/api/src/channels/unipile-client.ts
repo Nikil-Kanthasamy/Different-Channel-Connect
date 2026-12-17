@@ -43,6 +43,7 @@ export async function unipileRequest<T>(
     const detail = typeof data === "object" && data !== null && "message" in data
       ? String(data.message)
       : text.slice(0, 500);
+    if (response.status === 429) throw new ProviderRateLimitError("Unipile", response.headers.get("retry-after"), detail);
     throw new Error("Unipile API " + response.status + ": " + detail);
   }
   return data as T;
