@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { normalizeTelegramUpdate, processTelegramWebhookReceipt, recoverUnprocessedTelegramWebhooks } from "../src/channels/telegram-webhook.js";
+import { getTelegramWebhookRecoveryBatchOffset, normalizeTelegramUpdate, processTelegramWebhookReceipt, recoverUnprocessedTelegramWebhooks } from "../src/channels/telegram-webhook.js";
 import { answerTelegramCallbackQuery, setTelegramWebhook } from "../src/channels/telegram-bot.js";
 
 describe("Telegram webhook handling", () => {
@@ -242,10 +242,12 @@ describe("Telegram webhook handling", () => {
 });
 
 describe("Telegram webhook recovery query isolation", () => {
-  it("selects only native Telegram receipt event types", async () => {
+  it("selects only native Telegram receipt event types and rotates fairly through pending batches", async () => {
+    const now = new Date("2026-12-17T00:00:00.000Z");
     let query: Record<string, unknown> | undefined;
     const prisma = {
       providerEvent: {
+        count: async () => 250,
         findMany: async (args: Record<string, unknown>) => { query = args; return []; },
       },
     } as never;
@@ -254,5 +256,14 @@ describe("Telegram webhook recovery query isolation", () => {
     assert.deepEqual((query?.where as Record<string, unknown>)?.eventType, {
       in: ["message.received", "message.edited", "callback_query.received"],
     });
+    assert.deepEqual(query?.orderBy, [{ receivedAt: "asc" }, { id: "asc" }]);
+    assert.equal(query?.take, 25);
+    assert.equal(query?.skip, getTelegramWebhookRecoveryBatchOffset(new Date(), 250, 25, 30_000));
+    assert.deepEqual(
+      [0, 1, 2, 3, 4, 5].map((tick) => getTelegramWebhookRecoveryBatchOffset(new Date(tick * 30_000), 250, 25, 30_000)),
+      [0, 25, 50, 75, 100, 125],
+    );
+    assert.equal(getTelegramWebhookRecoveryBatchOffset(now, 25, 25, 30_000), 0);
+    assert.equal(getTelegramWebhookRecoveryBatchOffset(now, 0, 25, 30_000), 0);
   });
 });
