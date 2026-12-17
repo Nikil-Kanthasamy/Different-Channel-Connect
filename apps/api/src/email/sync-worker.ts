@@ -232,6 +232,9 @@ async function persistThreadPage(
       seenMessageCursors.add(page.nextCursor);
       messageCursor = page.nextCursor;
     }
+    if (messageCursor !== undefined) {
+      throw new Error("Email provider exceeded the 10-page message pagination limit for a thread");
+    }
   }
 }
 
