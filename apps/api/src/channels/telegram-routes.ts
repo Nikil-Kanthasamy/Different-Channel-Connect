@@ -166,7 +166,13 @@ export function createTelegramRouter(
             currentCredential?.secretCipher !== undefined &&
             Buffer.from(currentCredential.accessTokenCipher).equals(Buffer.from(accessTokenCipher)) &&
             Buffer.from(currentCredential.secretCipher).equals(Buffer.from(secretCipher));
-          if (isCurrentAttempt) {
+          if (isCurrentAttempt && error instanceof ProviderRateLimitError) {
+            // A 429 is a transient registration failure: retain credentials so the user can retry.
+            await tx.channelAccount.updateMany({
+              where: { id: account.id, tenantId: auth.tenantId, status: "CONNECTED" },
+              data: { status: "PENDING" },
+            });
+          } else if (isCurrentAttempt) {
             await tx.channelAccount.updateMany({
               where: { id: account.id, tenantId: auth.tenantId, status: "CONNECTED" },
               data: { status: "DISCONNECTED" },
@@ -184,8 +190,8 @@ export function createTelegramRouter(
               resourceId: account.id,
               metadata: {
                 provider: "telegram",
-                reason: "webhook_registration_failed",
-                cleanupApplied: isCurrentAttempt,
+                reason: error instanceof ProviderRateLimitError ? "webhook_registration_rate_limited" : "webhook_registration_failed",
+                cleanupApplied: isCurrentAttempt && !(error instanceof ProviderRateLimitError),
               } as Prisma.InputJsonValue,
             },
           });
