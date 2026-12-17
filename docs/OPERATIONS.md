@@ -107,6 +107,14 @@ WHERE id = :'delivery_id' AND status = 'PROCESSING';
 
 Check that exactly one row was updated. If zero rows were updated, reload the row and resolve the new state instead of overwriting it. Never release an uncertain idempotency reservation until the provider outcome has been independently checked; a false `FAILED` transition can permit a duplicate email.
 
+## Additional provider send-path review
+
+The shared channel messaging routes and email send/reply routes reserve idempotency keys before provider calls and retain reservations when provider acceptance is uncertain. WhatsApp and Unipile adapters also forward the key to their provider request; Telegram does not expose a provider idempotency key in this adapter, so the application reservation is the duplicate-send guard. Gmail, Microsoft Graph, and SMTP sends are likewise guarded by the application reservation; SMTP uses a deterministic Message-ID derived from the account and key, but that header is not a guarantee that a remote mail server will deduplicate.
+
+Instagram reactions are direct state-changing operations rather than message publication. Once Instagram accepts a reaction, audit-log persistence is best-effort and cannot turn the accepted provider operation into a failed HTTP response. A reaction provider timeout remains ambiguous; because the API operation sets or removes a reaction on an existing message rather than creating a new message, repeating the same action does not create a second outbound message. The route-level regression test covers acceptance followed by audit-log failure.
+
+WhatsApp media upload creates a provider media object but does not send a message. If an upload response is lost after Meta accepted the upload, an orphan media object may remain; do not treat the upload as proof that a message was sent. Message sending itself uses the normal outbound-delivery reservation.
+
 ## LinkedIn post idempotency and reconciliation
 
 LinkedIn member and organization publishing requests require an `idempotencyKey` (8–128 characters). The API reserves the key in `OutboundDelivery` before calling LinkedIn. A completed key replays the stored LinkedIn post ID without publishing again; a key already in `PROCESSING` is blocked. A definitive LinkedIn 400/401/403 rejection may release the reservation as `FAILED`; transport errors, timeouts, server errors, malformed responses, and accepted responses without a usable post ID remain `PROCESSING` with `PROVIDER_OUTCOME_UNKNOWN` when the database is writable. Do not retry an unresolved key or mark it failed based on age.
