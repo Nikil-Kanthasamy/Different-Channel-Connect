@@ -207,6 +207,27 @@ describe("UnipileEmailAdapter", () => {
     assert.equal(sentBody.reply_to_provider_id, "<original-2@example.com>");
   });
 
+  it("does not invent a provider message ID when Unipile omits it", async () => {
+    process.env.UNIPILE_DSN = "api.unipile.com";
+    process.env.UNIPILE_ACCESS_TOKEN = "test-key";
+    let idempotencyKey = "";
+    const adapter = new UnipileEmailAdapter(async (_input, init) => {
+      idempotencyKey = new Headers(init?.headers).get("Idempotency-Key") ?? "";
+      return new Response(JSON.stringify({ thread_id: "thread-unknown" }), { status: 200 });
+    });
+    await assert.rejects(
+      adapter.sendEmail({
+        account,
+        to: [{ address: "recipient@example.com" }],
+        subject: "Ambiguous response",
+        textBody: "Body",
+        idempotencyKey: "mail-unknown-1",
+      }),
+      /without returning a provider message ID/,
+    );
+    assert.equal(idempotencyKey, "mail-unknown-1");
+  });
+
   it("sends an IMAP email through Unipile with provider idempotency", async () => {
     process.env.UNIPILE_DSN = "api.unipile.com";
     process.env.UNIPILE_ACCESS_TOKEN = "test-key";
