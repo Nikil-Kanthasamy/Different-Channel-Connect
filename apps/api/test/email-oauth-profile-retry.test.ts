@@ -35,7 +35,7 @@ describe("email OAuth profile retry", () => {
     process.env.GOOGLE_CLIENT_SECRET = "google-secret";
     process.env.GOOGLE_REDIRECT_URI = "https://example.test/api/v1/oauth/google/callback";
     process.env.APP_BASE_URL = "http://localhost:5173";
-    process.env.MAX_ACCOUNTS_PER_PROVIDER_PER_AGENT = "2";
+    process.env.MAX_ACCOUNTS_PER_PROVIDER_PER_AGENT = "10";
 
     const { state } = createOAuthState({ tenantId: "tenant-a", agentId: "agent-a" }, stateSecret);
     const codeVerifierCipher = Buffer.from(JSON.stringify(encryptSecret("test-pkce-verifier", encryptionKey, "test-key")));
