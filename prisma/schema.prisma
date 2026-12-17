@@ -86,6 +86,10 @@ model OAuthAttempt {
   codeVerifierCipher Bytes
   expiresAt          DateTime
   usedAt             DateTime?
+  accessTokenCipher  Bytes?
+  refreshTokenCipher Bytes?
+  tokenExpiresAt     DateTime?
+  tokenScopes        String[] @default([])
   createdAt          DateTime @default(now())
   agent              Agent    @relation(fields: [agentId, tenantId], references: [id, tenantId], onDelete: Cascade)
   @@index([agentId, expiresAt])
