@@ -242,14 +242,24 @@ export function createInstagramRouter(
       response.status(502).json({ error: "Instagram reaction could not be sent. Check the account permissions and try again." });
       return;
     }
-    await prisma.auditLog.create({
-      data: {
-        tenantId: auth.tenantId, agentId: account.agentId,
-        action: parsed.data.action === "react" ? "instagram.message.reacted" : "instagram.message.unreacted",
-        resourceType: "message", resourceId: message.id,
-        metadata: { provider: "instagram", ...(parsed.data.action === "react" && parsed.data.emoji ? { emoji: parsed.data.emoji } : {}) } as Prisma.InputJsonValue,
-      },
-    });
+    try {
+      await prisma.auditLog.create({
+        data: {
+          tenantId: auth.tenantId, agentId: account.agentId,
+          action: parsed.data.action === "react" ? "instagram.message.reacted" : "instagram.message.unreacted",
+          resourceType: "message", resourceId: message.id,
+          metadata: { provider: "instagram", ...(parsed.data.action === "react" && parsed.data.emoji ? { emoji: parsed.data.emoji } : {}) } as Prisma.InputJsonValue,
+        },
+      });
+    } catch (error) {
+      // The provider already accepted the reaction. Do not turn an audit-store
+      // outage into an apparent provider failure that encourages a retry.
+      console.error("Instagram reaction was accepted but audit log persistence failed", {
+        accountId: account.id,
+        messageId: message.id,
+        error,
+      });
+    }
     response.status(200).json({ acceptedAt });
   });
 
