@@ -286,3 +286,80 @@ describe("Outbound delivery idempotency after provider acceptance", () => {
     }
   });
 });
+
+
+describe("Outbound delivery ambiguous provider outcomes", () => {
+  it("keeps a timed-out send non-retryable because the provider may have accepted it", async () => {
+    const deliveryUpdates: Array<Record<string, unknown>> = [];
+    let sendCalls = 0;
+    const prisma = {
+      channelAccount: {
+        findFirst: async () => ({
+          id: "account-a",
+          tenantId: "tenant-a",
+          agentId: "agent-a",
+          provider: "WHATSAPP",
+          externalAccountId: "phone-number-a",
+          status: "CONNECTED",
+          displayName: "Test WhatsApp",
+          emailAddress: null,
+          metadata: {},
+        }),
+      },
+      outboundDelivery: {
+        findUnique: async () => null,
+        create: async () => ({}),
+        updateMany: async (args: Record<string, unknown>) => {
+          deliveryUpdates.push(args);
+          return { count: 1 };
+        },
+      },
+    } as unknown as PrismaClient;
+    const adapter = {
+      provider: "whatsapp",
+      getCapabilities: () => ["send_messages"],
+      listAccounts: async () => [],
+      listConversations: async () => ({ items: [] }),
+      listMessages: async () => ({ items: [] }),
+      sendMessage: async () => {
+        sendCalls += 1;
+        throw new TypeError("fetch failed: connection reset after request was sent");
+      },
+    } as unknown as ProviderAdapter;
+    const registry = createMessagingAdapterRegistry({ whatsapp: () => adapter });
+    const auth: RequestHandler = (request, _response, next) => {
+      Object.assign(request, { auth: authContext });
+      next();
+    };
+    const app = express();
+    app.use(express.json());
+    app.use(createMessagingRouter(prisma, auth, registry));
+    const server: Server = createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const address = server.address();
+      assert.ok(address && typeof address !== "string");
+      const response = await fetch(
+        `http://127.0.0.1:${address.port}/agents/agent-a/channels/account-a/conversations/15551234567/messages`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ text: "hello", idempotencyKey: "ambiguous-send-123" }),
+        },
+      );
+      assert.equal(response.status, 502);
+      assert.deepEqual(await response.json(), { error: "Message delivery failed" });
+      assert.equal(sendCalls, 1);
+      assert.equal(deliveryUpdates.length, 1);
+      assert.deepEqual(deliveryUpdates[0].data, { errorCode: "PROVIDER_OUTCOME_UNKNOWN" });
+      assert.deepEqual(deliveryUpdates[0].where, {
+        channelAccountId: "account-a",
+        idempotencyKey: "ambiguous-send-123",
+        status: "PROCESSING",
+      });
+      assert.equal("status" in (deliveryUpdates[0].data as Record<string, unknown>), false);
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    }
+  });
+});
