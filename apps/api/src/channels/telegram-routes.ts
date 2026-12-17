@@ -5,6 +5,7 @@ import { z } from "zod";
 import { configuredProviderAccountMaximum, evaluateAccountCapacity, ProviderAccountCapacityError } from "./capacity.js";
 import { decodeActiveEncryptionKey, encryptSecret } from "../security/token-crypto.js";
 import { getTelegramBotProfile, setTelegramWebhook } from "./telegram-bot.js";
+import { ProviderRateLimitError } from "../email/http-response.js";
 
 function sealTelegramToken(token: string): Uint8Array<ArrayBuffer> {
   const encrypted = encryptSecret(token, decodeActiveEncryptionKey(), process.env.TOKEN_ENCRYPTION_KEY_ID || "local-v1");
@@ -49,6 +50,11 @@ export function createTelegramRouter(
     try {
       profile = await getTelegramBotProfile(parsed.data.botToken, fetcher);
     } catch (error) {
+      if (error instanceof ProviderRateLimitError) {
+        if (error.retryAfterMs !== undefined) response.setHeader("Retry-After", String(Math.max(0, Math.ceil(error.retryAfterMs / 1000))));
+        response.status(429).json({ error: "Telegram is rate limiting bot verification. Please retry later." });
+        return;
+      }
       response.status(400).json({ error: "Telegram bot verification failed. Check the bot token and try again." });
       return;
     }
@@ -184,6 +190,11 @@ export function createTelegramRouter(
             },
           });
         });
+        if (error instanceof ProviderRateLimitError) {
+          if (error.retryAfterMs !== undefined) response.setHeader("Retry-After", String(Math.max(0, Math.ceil(error.retryAfterMs / 1000))));
+          response.status(429).json({ error: "Telegram is rate limiting webhook registration. Please retry later." });
+          return;
+        }
         response.status(503).json({ error: "Could not register the Telegram webhook. Check the public HTTPS API URL and try again." });
         return;
       }
