@@ -13,6 +13,7 @@ const originalEncryptionKeyId = process.env.TOKEN_ENCRYPTION_KEY_ID;
 interface HarnessOptions {
   existing?: { id: string; tenantId: string; agentId: string; status: string } | null;
   webhookFails?: boolean;
+  webhookRateLimited?: boolean;
   credentialSupersededOnWebhookFailure?: boolean;
   transactionStatus?: string | null;
 }
@@ -41,7 +42,10 @@ async function createHarness(options: HarnessOptions = {}) {
       },
       create: async () => { events.push("account-create"); return account; },
       update: async () => { events.push("account-update"); return account; },
-      updateMany: async () => { events.push("account-disconnect"); return { count: 1 }; },
+      updateMany: async (args: { data?: { status?: string } }) => {
+        events.push(args.data?.status === "PENDING" ? "account-pending" : "account-disconnect");
+        return { count: 1 };
+      },
     },
     encryptedCredential: {
       upsert: async (args: unknown) => {
@@ -86,14 +90,16 @@ async function createHarness(options: HarnessOptions = {}) {
     }
     if (url.endsWith("/setWebhook")) {
       events.push("telegram-setWebhook");
-      if (options.webhookFails) {
+      if (options.webhookFails || options.webhookRateLimited) {
         if (options.credentialSupersededOnWebhookFailure) {
           credentialCurrent = {
             accessTokenCipher: Buffer.from("newer-access-token"),
             secretCipher: Buffer.from("newer-webhook-secret"),
           };
         }
-        return new Response(JSON.stringify({ ok: false, description: "Webhook rejected" }), { status: 400 });
+        return options.webhookRateLimited
+          ? new Response(JSON.stringify({ ok: false, description: "Too Many Requests", parameters: { retry_after: 31 } }), { status: 429 })
+          : new Response(JSON.stringify({ ok: false, description: "Webhook rejected" }), { status: 400 });
       }
       const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
       assert.equal(body.url, "https://api.example.test/api/v1/webhooks/telegram/123456");
@@ -159,6 +165,24 @@ describe("Telegram account connection lifecycle", () => {
       assert.ok(statusRead > lock);
       assert.ok(capacityCount > statusRead);
       assert.ok(harness.events.indexOf("account-update") > capacityCount);
+    } finally {
+      await harness.close();
+    }
+  });
+
+
+  it("retains credentials and marks the account pending when Telegram throttles webhook registration", async () => {
+    const harness = await createHarness({ webhookRateLimited: true });
+    try {
+      assert.equal(harness.response.status, 429);
+      assert.equal(harness.response.headers.get("retry-after"), "31");
+      assert.ok(harness.events.includes("account-pending"));
+      assert.ok(!harness.events.includes("account-disconnect"));
+      assert.ok(!harness.events.includes("credential-delete"));
+      assert.ok(harness.events.includes("failure-audit"));
+      assert.deepEqual(await harness.response.json(), {
+        error: "Telegram is rate limiting webhook registration. Please retry later.",
+      });
     } finally {
       await harness.close();
     }
