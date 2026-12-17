@@ -13,16 +13,21 @@ export async function reserveLinkedInPost(
   prisma: PrismaClient,
   account: { id: string; tenantId: string; agentId: string },
   idempotencyKey: string,
-): Promise<"reserved" | "sent" | "conflict" | "unavailable"> {
+): Promise<"reserved" | "sent" | "rate_limited" | "conflict" | "unavailable"> {
   const where = { channelAccountId_idempotencyKey: { channelAccountId: account.id, idempotencyKey } };
   try {
     const prior = await prisma.outboundDelivery.findUnique({ where });
     if (prior?.externalMessageId) return prior.status === "SENT" ? "sent" : "conflict";
+    if (prior?.retryAfterAt && prior.retryAfterAt.getTime() > Date.now()) return "rate_limited";
     if (prior) {
       if (prior.status !== "FAILED") return "conflict";
       const claimed = await prisma.outboundDelivery.updateMany({
-        where: { id: prior.id, status: "FAILED" },
-        data: { status: "PROCESSING", errorCode: null, externalMessageId: null },
+        where: {
+          id: prior.id,
+          status: "FAILED",
+          OR: [{ retryAfterAt: null }, { retryAfterAt: { lte: new Date() } }],
+        },
+        data: { status: "PROCESSING", errorCode: null, externalMessageId: null, retryAfterAt: null },
       });
       return claimed.count === 1 ? "reserved" : "conflict";
     }
@@ -417,6 +422,7 @@ export function createLinkedInRouter(
       }
     } catch (error) {
       if (error instanceof LinkedInApiError && ![400, 401, 403].includes(error.status)) {
+        if (error.status === 429 && error.retryAfterMs !== undefined) response.setHeader("Retry-After", String(Math.max(0, Math.ceil(error.retryAfterMs / 1000))));
         response.status(error.status === 429 ? 429 : 502).json({ error: error.status === 429 ? "LinkedIn is rate limiting requests. Please retry later." : "LinkedIn token refresh failed temporarily. Please retry." });
         return;
       }
@@ -442,6 +448,18 @@ export function createLinkedInRouter(
       response.json({ postId: prior?.externalMessageId, duplicate: true });
       return;
     }
+    if (reservation === "rate_limited") {
+      const prior = await prisma.outboundDelivery.findUnique({
+        where: { channelAccountId_idempotencyKey: { channelAccountId: account.id, idempotencyKey: parsed.data.idempotencyKey } },
+        select: { retryAfterAt: true },
+      });
+      const retryAfterSeconds = prior?.retryAfterAt
+        ? Math.max(1, Math.ceil((prior.retryAfterAt.getTime() - Date.now()) / 1000))
+        : 1;
+      response.setHeader("Retry-After", String(retryAfterSeconds));
+      response.status(429).json({ error: "LinkedIn requested a delay before retrying this post." });
+      return;
+    }
     if (reservation === "conflict") { response.status(409).json({ error: "This LinkedIn post request is already processing or has an unknown provider outcome; do not retry with this key." }); return; }
     if (reservation === "unavailable") { response.status(503).json({ error: "Could not reserve LinkedIn post delivery." }); return; }
     try {
@@ -461,6 +479,26 @@ export function createLinkedInRouter(
       }).catch(() => { console.error("LinkedIn post was published but audit log persistence failed"); });
       response.status(201).json({ postId: result.postId, acceptedAt: result.acceptedAt });
     } catch (error) {
+      if (error instanceof LinkedInApiError && error.status === 429) {
+        const retryAfterAt = error.retryAfterMs === undefined ? null : new Date(Date.now() + error.retryAfterMs);
+        await prisma.outboundDelivery.updateMany({
+          where: { channelAccountId: account.id, idempotencyKey: parsed.data.idempotencyKey, status: "PROCESSING" },
+          data: { status: "FAILED", errorCode: "PROVIDER_RATE_LIMITED", retryAfterAt },
+        }).catch(() => undefined);
+        if (error.retryAfterMs !== undefined) response.setHeader("Retry-After", String(Math.max(0, Math.ceil(error.retryAfterMs / 1000))));
+        response.status(429).json({ error: "LinkedIn is rate limiting requests. Please retry later." });
+        return;
+      }
+      if (error instanceof LinkedInApiError && error.status === 429) {
+        const retryAfterAt = error.retryAfterMs === undefined ? null : new Date(Date.now() + error.retryAfterMs);
+        await prisma.outboundDelivery.updateMany({
+          where: { channelAccountId: account.id, idempotencyKey: parsed.data.idempotencyKey, status: "PROCESSING" },
+          data: { status: "FAILED", errorCode: "PROVIDER_RATE_LIMITED", retryAfterAt },
+        }).catch(() => undefined);
+        if (error.retryAfterMs !== undefined) response.setHeader("Retry-After", String(Math.max(0, Math.ceil(error.retryAfterMs / 1000))));
+        response.status(429).json({ error: "LinkedIn is rate limiting requests. Please retry later." });
+        return;
+      }
       const definitiveRejection = error instanceof LinkedInApiError && [400, 401, 403].includes(error.status);
       if (definitiveRejection) {
         await prisma.outboundDelivery.updateMany({
