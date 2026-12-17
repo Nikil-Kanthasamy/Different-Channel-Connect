@@ -1,4 +1,4 @@
-import { readProviderResponseBody } from "../email/http-response.js";
+import { ProviderRateLimitError, readProviderResponseBody } from "../email/http-response.js";
 
 const TELEGRAM_RESPONSE_LIMIT = 1024 * 1024;
 
