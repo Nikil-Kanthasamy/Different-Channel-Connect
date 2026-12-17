@@ -4,6 +4,7 @@ import { createServer, type Server } from "node:http";
 import type { PrismaClient } from "@prisma/client";
 import { describe, it } from "node:test";
 import { createWhatsAppUploadRouter } from "../src/channels/whatsapp-upload-routes.js";
+import { encryptSecret } from "../src/security/token-crypto.js";
 
 describe("WhatsApp workspace upload route", () => {
   it("scopes upload account lookup to the authenticated tenant and agent", async () => {
@@ -84,6 +85,56 @@ describe("WhatsApp workspace upload route", () => {
       assert.equal(accountLookups, 0);
     } finally {
       await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    }
+  });
+
+
+  it("forwards Meta's Retry-After header when a media upload is rate limited", async () => {
+    const previousKey = process.env.TOKEN_ENCRYPTION_KEY;
+    const previousKeyId = process.env.TOKEN_ENCRYPTION_KEY_ID;
+    const previousVersion = process.env.WHATSAPP_GRAPH_API_VERSION;
+    process.env.TOKEN_ENCRYPTION_KEY = Buffer.alloc(32, 9).toString("base64");
+    process.env.TOKEN_ENCRYPTION_KEY_ID = "test-key";
+    process.env.WHATSAPP_GRAPH_API_VERSION = "v23.0";
+    const encrypted = encryptSecret("whatsapp-access-token", Buffer.alloc(32, 9), "test-key");
+    const accessTokenCipher = Buffer.from(JSON.stringify(encrypted));
+    const prisma = {
+      channelAccount: {
+        findFirst: async () => ({ id: "account-1", externalAccountId: "phone-number-1" }),
+      },
+      encryptedCredential: {
+        findUnique: async () => ({ accessTokenCipher }),
+      },
+    } as unknown as PrismaClient;
+    const requireAuth: RequestHandler = (request, _response, next) => {
+      request.auth = { tenantId: "tenant-1", userId: "user-1", sessionId: "session-1", email: "test@example.test" };
+      next();
+    };
+    const app = express();
+    app.use(createWhatsAppUploadRouter(prisma, requireAuth, async () =>
+      new Response(JSON.stringify({ error: { message: "Rate limit" } }), { status: 429, headers: { "Retry-After": "42" } }),
+    ));
+    const server: Server = createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const address = server.address();
+      assert.ok(address && typeof address !== "string");
+      const response = await fetch(`http://127.0.0.1:${address.port}/agents/agent-1/channels/account-1/media`, {
+        method: "POST",
+        headers: { "content-type": "application/octet-stream", "x-media-type": "image/jpeg", "x-file-name": "photo.jpg" },
+        body: Buffer.from("image-bytes"),
+      });
+      assert.equal(response.status, 429);
+      assert.equal(response.headers.get("retry-after"), "42");
+      assert.deepEqual(await response.json(), { error: "WhatsApp is rate limiting media uploads. Please retry later." });
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+      if (previousKey === undefined) delete process.env.TOKEN_ENCRYPTION_KEY;
+      else process.env.TOKEN_ENCRYPTION_KEY = previousKey;
+      if (previousKeyId === undefined) delete process.env.TOKEN_ENCRYPTION_KEY_ID;
+      else process.env.TOKEN_ENCRYPTION_KEY_ID = previousKeyId;
+      if (previousVersion === undefined) delete process.env.WHATSAPP_GRAPH_API_VERSION;
+      else process.env.WHATSAPP_GRAPH_API_VERSION = previousVersion;
     }
   });
 
