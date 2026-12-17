@@ -17,7 +17,7 @@ export async function reserveLinkedInPost(
   const where = { channelAccountId_idempotencyKey: { channelAccountId: account.id, idempotencyKey } };
   try {
     const prior = await prisma.outboundDelivery.findUnique({ where });
-    if (prior?.status === "SENT" && prior.externalMessageId) return "sent";
+    if (prior?.externalMessageId) return prior.status === "SENT" ? "sent" : "conflict";
     if (prior) {
       if (prior.status !== "FAILED") return "conflict";
       const claimed = await prisma.outboundDelivery.updateMany({
