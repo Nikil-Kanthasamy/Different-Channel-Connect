@@ -224,6 +224,7 @@ model OutboundDelivery {
   externalMessageId String?
   status            String
   errorCode         String?
+  retryAfterAt      DateTime?
   statusUpdatedAt   DateTime?
   createdAt         DateTime @default(now())
   updatedAt         DateTime @updatedAt
