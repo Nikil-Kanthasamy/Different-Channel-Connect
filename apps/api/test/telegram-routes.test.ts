@@ -225,3 +225,40 @@ describe("Telegram account connection lifecycle", () => {
   });
 
 });
+
+describe("Telegram connection verification rate limits", () => {
+  it("returns HTTP 429 and the Telegram retry_after value when getMe is throttled", async () => {
+    const prisma = {
+      agent: { findFirst: async () => ({ id: "agent-1" }) },
+    } as unknown as PrismaClient;
+    const auth: RequestHandler = (request, _response, next) => {
+      request.auth = { tenantId: "tenant-1", userId: "user-1", sessionId: "session-1", email: "test@example.test" };
+      next();
+    };
+    const app = express();
+    app.use(express.json());
+    app.use(createTelegramRouter(prisma, auth, async () =>
+      new Response(JSON.stringify({
+        ok: false, description: "Too Many Requests", parameters: { retry_after: 23 },
+      }), { status: 429 }),
+    ));
+    const server: Server = createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const address = server.address();
+      assert.ok(address && typeof address !== "string");
+      const response = await fetch(`http://127.0.0.1:${address.port}/agents/agent-1/providers/telegram/connect`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ botToken: "12345678901234567890:abcdefghijklmnop" }),
+      });
+      assert.equal(response.status, 429);
+      assert.equal(response.headers.get("retry-after"), "23");
+      assert.deepEqual(await response.json(), {
+        error: "Telegram is rate limiting bot verification. Please retry later.",
+      });
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    }
+  });
+});
