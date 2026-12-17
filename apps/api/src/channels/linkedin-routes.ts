@@ -577,6 +577,7 @@ export function createLinkedInRouter(
           id: account.id, tenantId: account.tenantId, agentId: account.agentId,
         });
       }
+      if (error instanceof LinkedInApiError && error.status === 429 && error.retryAfterMs !== undefined) response.setHeader("Retry-After", String(Math.max(0, Math.ceil(error.retryAfterMs / 1000))));
       response.status(status).json({ error: error instanceof LinkedInApiError && error.status === 429 ? "LinkedIn is rate limiting requests. Please retry later." : "LinkedIn image upload failed. Check the image and account permissions." });
     }
   });
