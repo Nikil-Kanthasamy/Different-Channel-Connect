@@ -145,7 +145,7 @@ export function createEmailOAuthRouter(prisma: PrismaClient, requireAuth: Reques
         tokens = providerId === "gmail"
           ? await exchangeGoogleCode({ code, codeVerifier: verifier })
           : await exchangeMicrosoftCode({ code, codeVerifier: verifier });
-        await prisma.oAuthAttempt.updateMany({
+        const savedTokens = await prisma.oAuthAttempt.updateMany({
           where: { id: attempt.id, usedAt: { not: null }, accessTokenCipher: null },
           data: {
             accessTokenCipher: seal(tokens.access_token),
@@ -154,6 +154,7 @@ export function createEmailOAuthRouter(prisma: PrismaClient, requireAuth: Reques
             tokenScopes: (tokens.scope ?? "").split(" ").filter(Boolean),
           },
         });
+        if (savedTokens.count !== 1) throw new Error("Could not persist OAuth tokens for mailbox profile lookup");
       }
 
       let profile: {
@@ -261,6 +262,10 @@ export function createEmailOAuthRouter(prisma: PrismaClient, requireAuth: Reques
           },
         });
         return saved;
+      });
+      await prisma.oAuthAttempt.updateMany({
+        where: { id: attempt.id },
+        data: { accessTokenCipher: null, refreshTokenCipher: null, tokenExpiresAt: null, tokenScopes: [] },
       });
       const appUrl = new URL("/", process.env.APP_BASE_URL || "http://localhost:5173");
       appUrl.searchParams.set("connected", providerId);
