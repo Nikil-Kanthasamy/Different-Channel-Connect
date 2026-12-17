@@ -9,7 +9,7 @@ import { decodeActiveEncryptionKey, decodeEncryptionKeyring, decryptSecret, encr
 
 const linkedinIdempotencyKeySchema = z.string().min(8).max(128);
 
-async function reserveLinkedInPost(
+export async function reserveLinkedInPost(
   prisma: PrismaClient,
   account: { id: string; tenantId: string; agentId: string },
   idempotencyKey: string,
@@ -39,7 +39,7 @@ async function reserveLinkedInPost(
   }
 }
 
-async function markLinkedInPostOutcomeUnknown(
+export async function markLinkedInPostOutcomeUnknown(
   prisma: PrismaClient,
   accountId: string,
   idempotencyKey: string,
@@ -50,7 +50,7 @@ async function markLinkedInPostOutcomeUnknown(
   }).catch(() => undefined);
 }
 
-async function markLinkedInPostAccepted(
+export async function markLinkedInPostAccepted(
   prisma: PrismaClient,
   accountId: string,
   idempotencyKey: string,
