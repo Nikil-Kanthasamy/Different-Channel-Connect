@@ -229,3 +229,51 @@ describe("Instagram reconnect capacity serialization", () => {
     }
   });
 });
+
+
+describe("Instagram reaction audit persistence failure", () => {
+  it("returns the accepted reaction result when audit logging fails after provider acceptance", async () => {
+    process.env.TOKEN_ENCRYPTION_KEY = key.toString("base64");
+    process.env.TOKEN_ENCRYPTION_KEY_ID = "test-key";
+    process.env.INSTAGRAM_GRAPH_API_VERSION = "v23.0";
+    const cipher = Buffer.from(JSON.stringify(encryptSecret("instagram-access-token", key, "test-key")));
+    let providerCalls = 0;
+    const prisma = {
+      channelAccount: {
+        findFirst: async () => ({ id: "account-a", externalAccountId: "17841400000000001", agentId: "agent-a" }),
+      },
+      conversation: { findFirst: async () => ({ id: "conversation-a" }) },
+      message: {
+        findFirst: async () => ({ id: "message-a", externalMessageId: "igmid.customer-message", senderExternalId: "1234567890123" }),
+      },
+      encryptedCredential: { findUnique: async () => ({ accessTokenCipher: cipher }) },
+      auditLog: { create: async () => { throw new Error("simulated audit database failure"); } },
+    } as unknown as PrismaClient;
+    const auth: RequestHandler = (request, _response, next) => {
+      Object.assign(request, { auth: authContext });
+      next();
+    };
+    const app = express();
+    app.use(express.json());
+    app.use(createInstagramRouter(prisma, auth, async () => {
+      providerCalls += 1;
+      return new Response(JSON.stringify({ recipient_id: "1234567890123" }));
+    }));
+    const server: Server = createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const address = server.address();
+      assert.ok(address && typeof address !== "string");
+      const response = await fetch(
+        `http://127.0.0.1:${address.port}/agents/agent-a/providers/instagram/account-a/conversations/conversation-a/messages/message-a/reaction`,
+        { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "react", emoji: "❤️" }) },
+      );
+      assert.equal(response.status, 200);
+      assert.ok(Number.isFinite(Date.parse((await response.json() as { acceptedAt: string }).acceptedAt)));
+      assert.equal(providerCalls, 1);
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+      delete process.env.INSTAGRAM_GRAPH_API_VERSION;
+    }
+  });
+});
