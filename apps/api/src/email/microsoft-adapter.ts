@@ -1,5 +1,5 @@
 import type { ConnectedAccount } from "../channels/adapter.js";
-import { readProviderErrorDetail, readProviderResponseJson } from "./http-response.js";
+import { ProviderRateLimitError, readProviderErrorDetail, readProviderResponseJson } from "./http-response.js";
 import type {
   EmailAddress,
   EmailComposeInput,
@@ -131,6 +131,7 @@ export class MicrosoftGraphAdapter implements EmailProviderAdapter {
     });
     if (!response.ok) {
       const detail = await readProviderErrorDetail(response);
+      if (response.status === 429) throw new ProviderRateLimitError("Microsoft Graph", response.headers.get("retry-after"), detail);
       throw new Error("Microsoft Graph " + response.status + ": " + detail.slice(0, 500));
     }
     if (response.status === 204 || response.status === 202) return undefined as T;
