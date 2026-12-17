@@ -261,4 +261,11 @@ describe("WhatsApp Cloud API primitives", () => {
     assert.equal(statuses[0]?.errorTitle, "Message undeliverable");
   });
 
+  it("preserves Retry-After for WhatsApp send throttling", async () => {
+    await assert.rejects(() => sendWhatsAppText({
+      phoneNumberId: "123456789", accessToken: "token", recipient: "+15551234567", text: "hello", graphApiVersion: "v23.0",
+    }, async () => new Response(JSON.stringify({ error: { message: "Rate limit" } }), { status: 429, headers: { "Retry-After": "60" } })),
+    (error: unknown) => error instanceof Error && error.name === "ProviderRateLimitError" && "retryAfterMs" in error && error.retryAfterMs === 60_000);
+  });
+
 });
