@@ -119,8 +119,9 @@ describe("LinkedIn native member posting", () => {
     (error: unknown) => error instanceof LinkedInApiError && error.status === 403 && /Not enough permissions/.test(error.message));
     await assert.rejects(() => createLinkedInMemberPost({
       accessToken: "token", memberId: "abc123", text: "post", version: "202612",
-    }, async () => new Response(JSON.stringify({ message: "Resource level throttle limit reached" }), { status: 429 })),
-    (error: unknown) => error instanceof LinkedInApiError && error.status === 429 && /throttle limit/.test(error.message));
+    }, async () => new Response(JSON.stringify({ message: "Resource level throttle limit reached" }), { status: 429, headers: { "Retry-After": "55" } })),
+    (error: unknown) => error instanceof LinkedInApiError && error.status === 429
+      && error.retryAfterMs === 55_000 && /throttle limit/.test(error.message));
   });
 });
 
