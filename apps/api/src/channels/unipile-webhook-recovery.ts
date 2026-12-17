@@ -34,29 +34,38 @@ export async function recoverUnprocessedUnipileWebhooks(
   const batchSize = Math.min(Math.max(options.batchSize ?? 25, 1), 100);
   const minimumAgeMs = Math.max(options.minimumAgeMs ?? 30_000, 0);
   const now = (options.now ?? (() => new Date()))();
-  const receipts = await prisma.providerEvent.findMany({
-    where: {
-      processedAt: null,
-      receivedAt: { lt: new Date(now.getTime() - minimumAgeMs) },
-      provider: {
-        in: [Provider.WHATSAPP, Provider.INSTAGRAM, Provider.LINKEDIN, Provider.TELEGRAM, Provider.IMAP_SMTP],
-      },
-      // ProviderEvent is shared by native and Unipile integrations. Native
-      // WhatsApp/Instagram/Telegram receipts have their own recovery workers;
-      // selecting them here would repeatedly consume the Unipile batch without
-      // ever passing their provider-specific payloads to the Unipile handler.
-      eventType: {
-        notIn: [
-          "message.received",
-          "message.status",
-          "message.reaction_added",
-          "message.reaction_removed",
-          "message.edited",
-          "callback_query.received",
-        ],
-      },
+  const where = {
+    processedAt: null,
+    receivedAt: { lt: new Date(now.getTime() - minimumAgeMs) },
+    provider: {
+      in: [Provider.WHATSAPP, Provider.INSTAGRAM, Provider.LINKEDIN, Provider.TELEGRAM, Provider.IMAP_SMTP],
     },
-    orderBy: { receivedAt: "asc" },
+    // ProviderEvent is shared by native and Unipile integrations. Native
+    // WhatsApp/Instagram/Telegram receipts have their own recovery workers;
+    // selecting them here would repeatedly consume the Unipile batch without
+    // ever passing their provider-specific payloads to the Unipile handler.
+    eventType: {
+      notIn: [
+        "message.received",
+        "message.status",
+        "message.reaction_added",
+        "message.reaction_removed",
+        "message.edited",
+        "callback_query.received",
+      ],
+    },
+  };
+  const dueCount = await prisma.providerEvent.count({ where });
+  if (dueCount === 0) return { examined: 0, recovered: 0, failed: 0 };
+  const pollIntervalMs = Math.max(options.pollIntervalMs ?? 30_000, 5_000);
+  // Rotate through pending receipts so a repeatedly failing oldest batch cannot starve later events.
+  const offset = dueCount > batchSize
+    ? (Math.floor(now.getTime() / pollIntervalMs) * batchSize) % dueCount
+    : 0;
+  const receipts = await prisma.providerEvent.findMany({
+    where,
+    orderBy: [{ receivedAt: "asc" }, { id: "asc" }],
+    skip: offset,
     take: batchSize,
     select: { id: true, provider: true, externalEventId: true, payload: true },
   });
