@@ -38,8 +38,8 @@ export function isOutlookDeltaCursorExpired(error: unknown): boolean {
   return /^Microsoft Graph 410:/.test(error instanceof Error ? error.message : String(error));
 }
 
-export function assertThreadPaginationComplete(nextCursor: string | undefined): void {
-  if (nextCursor !== undefined) {
+export function assertThreadPaginationComplete(hasMorePages: boolean): void {
+  if (hasMorePages) {
     throw new Error("Email provider exceeded the 10-page message pagination limit for a thread");
   }
 }
@@ -170,6 +170,7 @@ async function persistThreadPage(
     });
     let messageCursor: string | undefined;
     const seenMessageCursors = new Set<string>();
+    let hasMoreMessagePages = false;
     for (let messagePage = 0; messagePage < 10; messagePage += 1) {
       throwIfLeaseLost(signal);
       const page = await adapter.listThreadMessages({
@@ -231,14 +232,15 @@ async function persistThreadPage(
         });
       }
       }
-      if (!page.nextCursor) break;
-      if (seenMessageCursors.has(page.nextCursor)) {
+      hasMoreMessagePages = Boolean(page.nextCursor);
+      if (!hasMoreMessagePages) break;
+      if (seenMessageCursors.has(page.nextCursor!)) {
         throw new Error("Email provider repeated a message pagination cursor");
       }
-      seenMessageCursors.add(page.nextCursor);
+      seenMessageCursors.add(page.nextCursor!);
       messageCursor = page.nextCursor;
     }
-    assertThreadPaginationComplete(messageCursor);
+    assertThreadPaginationComplete(hasMoreMessagePages);
   }
 }
 
