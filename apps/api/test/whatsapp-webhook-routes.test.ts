@@ -266,11 +266,15 @@ describe("WhatsApp webhook recovery query isolation", () => {
   it("does not let a recovered stale status overwrite newer message or delivery state", async () => {
     const incomingTimestamp = new Date("2025-10-09T08:53:20.000Z");
     const newerTimestamp = new Date("2025-10-09T09:00:00.000Z");
+    let queryArgs: Record<string, unknown> | undefined;
     let messageUpdateCalls = 0;
     let deliveryUpdateArgs: Record<string, unknown> | undefined;
     const prisma = {
       providerEvent: {
-        findMany: async () => [{
+        count: async () => 250,
+        findMany: async (args: Record<string, unknown>) => {
+          queryArgs = args;
+          return [{
           id: "receipt-1",
           channelAccountId: "account-1",
           eventType: "message.status",
@@ -282,7 +286,8 @@ describe("WhatsApp webhook recovery query isolation", () => {
             errorCode: "E1",
           },
           receivedAt: new Date("2025-10-09T08:54:00.000Z"),
-        }],
+        }];
+        },
         updateMany: async () => ({ count: 1 }),
       },
       $transaction: async (callback: (tx: unknown) => Promise<void>) => callback({
@@ -309,6 +314,7 @@ describe("WhatsApp webhook recovery query isolation", () => {
       now: () => new Date("2026-01-01T00:00:00.000Z"),
     });
     assert.deepEqual(result, { examined: 1, recovered: 1, failed: 0 });
+    assert.equal(queryArgs?.skip, (Math.floor(new Date("2026-01-01T00:00:00.000Z").getTime() / 30_000) * 25) % 250);
     assert.equal(messageUpdateCalls, 0);
     assert.deepEqual((deliveryUpdateArgs?.where as Record<string, unknown>)?.OR, [
       { statusUpdatedAt: null },
@@ -325,6 +331,7 @@ describe("WhatsApp webhook recovery query isolation", () => {
     let query: Record<string, unknown> | undefined;
     const prisma = {
       providerEvent: {
+        count: async () => 1,
         findMany: async (args: Record<string, unknown>) => { query = args; return []; },
       },
     } as unknown as PrismaClient;
