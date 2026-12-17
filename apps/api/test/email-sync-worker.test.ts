@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { assertThreadPaginationComplete, buildSyncedAttachmentId, getEmailSyncRetryDelayMs, isGmailHistoryMessageNotFound, isOutlookDeltaCursorExpired, parseEmailSyncProgress, reconcileImapFolderExpunges, resetImapAccountForUidValidityChange } from "../src/email/sync-worker.js";
+import { parseRetryAfterMs, ProviderRateLimitError } from "../src/email/http-response.js";
 
 describe("email thread pagination bounds", () => {
   it("fails the sync rather than silently accepting a truncated tenth message page", () => {
@@ -19,12 +20,28 @@ describe("email sync retry backoff", () => {
     assert.equal(getEmailSyncRetryDelayMs(3), 240_000);
     assert.equal(getEmailSyncRetryDelayMs(10), 30 * 60_000);
     assert.equal(getEmailSyncRetryDelayMs(50), 30 * 60_000);
+    assert.equal(getEmailSyncRetryDelayMs(1, 5 * 60_000), 5 * 60_000);
   });
 
   it("rejects invalid retry attempt counts", () => {
     assert.throws(() => getEmailSyncRetryDelayMs(0), /positive safe integer/);
     assert.throws(() => getEmailSyncRetryDelayMs(1.5), /positive safe integer/);
     assert.throws(() => getEmailSyncRetryDelayMs(Number.MAX_SAFE_INTEGER + 1), /positive safe integer/);
+    assert.throws(() => getEmailSyncRetryDelayMs(1, -1), /non-negative finite duration/);
+  });
+});
+
+describe("provider Retry-After handling", () => {
+  it("parses delta-seconds and HTTP-date values without shortening the provider delay", () => {
+    const now = Date.parse("2026-12-17T00:00:00.000Z");
+    assert.equal(parseRetryAfterMs("120", now), 120_000);
+    assert.equal(parseRetryAfterMs("Thu, 17 Dec 2026 00:05:00 GMT", now), 300_000);
+    assert.equal(parseRetryAfterMs("invalid", now), undefined);
+    assert.equal(parseRetryAfterMs("-1", now), undefined);
+    assert.equal(parseRetryAfterMs(null, now), undefined);
+    const error = new ProviderRateLimitError("Gmail API", "90", "rate limit", now);
+    assert.equal(error.retryAfterMs, 90_000);
+    assert.match(error.message, /^Gmail API 429:/);
   });
 });
 
