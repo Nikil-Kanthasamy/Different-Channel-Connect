@@ -56,10 +56,11 @@ export async function markLinkedInPostAccepted(
   idempotencyKey: string,
   postId: string,
 ): Promise<void> {
-  await prisma.outboundDelivery.updateMany({
+  const updated = await prisma.outboundDelivery.updateMany({
     where: { channelAccountId: accountId, idempotencyKey, status: "PROCESSING" },
     data: { status: "SENT", externalMessageId: postId, errorCode: null, statusUpdatedAt: new Date() },
   });
+  if (updated.count !== 1) throw new Error("LinkedIn post was accepted but its delivery reservation could not be finalized");
 }
 
 function seal(token: string): Uint8Array<ArrayBuffer> {
@@ -374,7 +375,7 @@ export function createLinkedInRouter(
     const auth = request.auth;
     if (!auth) { response.status(401).json({ error: "Authentication required" }); return; }
     const parsed = z.object({ text: z.string().trim().min(1).max(3000), idempotencyKey: linkedinIdempotencyKeySchema }).safeParse(request.body);
-    if (!parsed.success) { response.status(400).json({ error: "Post text must contain between 1 and 3000 characters" }); return; }
+    if (!parsed.success) { response.status(400).json({ error: "Post text must contain 1–3000 characters and idempotencyKey must contain 8–128 characters" }); return; }
     const account = await prisma.channelAccount.findFirst({
       where: {
         id: String(request.params.accountId), agentId: String(request.params.agentId),
