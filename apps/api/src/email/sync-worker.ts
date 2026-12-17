@@ -7,6 +7,7 @@ import { markEmailReconnectRequired, resolveEmailAccessToken, resolveNativeImapS
 import type { EmailProviderAdapter, EmailThread } from "./types.js";
 import { runWithRedisLease, type RedisLeaseClient } from "./distributed-lease.js";
 import { findMissingImapMessageIds, parseNativeImapUidCheckpoint } from "./native-imap-smtp-adapter.js";
+import { ProviderRateLimitError } from "./http-response.js";
 import {
   recordEmailSyncAccountConsidered,
   recordEmailSyncAccountRunFailure,
@@ -44,10 +45,12 @@ export function assertThreadPaginationComplete(hasMorePages: boolean): void {
   }
 }
 
-export function getEmailSyncRetryDelayMs(attempts: number): number {
+export function getEmailSyncRetryDelayMs(attempts: number, retryAfterMs = 0): number {
   if (!Number.isSafeInteger(attempts) || attempts < 1) throw new Error("Retry attempts must be a positive safe integer");
+  if (!Number.isFinite(retryAfterMs) || retryAfterMs < 0) throw new Error("Retry-After must be a non-negative finite duration");
   const boundedAttempts = Math.min(attempts, 10);
-  return Math.min(60_000 * (2 ** (boundedAttempts - 1)), 30 * 60_000);
+  const exponentialDelay = Math.min(60_000 * (2 ** (boundedAttempts - 1)), 30 * 60_000);
+  return Math.max(exponentialDelay, retryAfterMs);
 }
 
 export function parseEmailSyncProgress(value: string | null | undefined): AccountProgress {
@@ -815,7 +818,8 @@ export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWor
             }).catch(() => false);
           } else {
             const attempts = Math.min(account.syncRetryAttempts + 1, 10);
-            const delayMs = getEmailSyncRetryDelayMs(attempts);
+            const providerRetryAfterMs = error instanceof ProviderRateLimitError ? error.retryAfterMs ?? 0 : 0;
+            const delayMs = getEmailSyncRetryDelayMs(attempts, providerRetryAfterMs);
             await prisma.channelAccount.updateMany({
               where: { id: account.id, status: "CONNECTED" },
               data: { syncRetryAttempts: attempts, syncRetryAt: new Date(Date.now() + delayMs) },
