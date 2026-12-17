@@ -237,3 +237,41 @@ describe("WhatsApp connection verification", () => {
   });
 
 });
+
+describe("WhatsApp connection verification rate limits", () => {
+  it("returns HTTP 429 and Retry-After when Meta throttles account verification", async () => {
+    process.env.WHATSAPP_GRAPH_API_VERSION = "v23.0";
+    const prisma = {
+      agent: { findFirst: async () => ({ id: "agent-a" }) },
+    } as unknown as PrismaClient;
+    const auth: RequestHandler = (request, _response, next) => {
+      request.auth = { tenantId: "tenant-a", userId: "user-a", sessionId: "session-a", email: "a@example.test" };
+      next();
+    };
+    const app = express();
+    app.use(express.json());
+    app.use(createWhatsAppRouter(prisma, auth, async () =>
+      new Response(JSON.stringify({ error: { message: "User request limit reached" } }), {
+        status: 429, headers: { "Retry-After": "41" },
+      }),
+    ));
+    const server: Server = createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const address = server.address();
+      assert.ok(address && typeof address !== "string");
+      const response = await fetch(`http://127.0.0.1:${address.port}/agents/agent-a/providers/whatsapp/connect`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ phoneNumberId: "123456789", accessToken: "test-whatsapp-access-token-long-enough" }),
+      });
+      assert.equal(response.status, 429);
+      assert.equal(response.headers.get("retry-after"), "41");
+      assert.deepEqual(await response.json(), {
+        error: "Meta is rate limiting WhatsApp connection verification. Please retry later.",
+      });
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    }
+  });
+});
