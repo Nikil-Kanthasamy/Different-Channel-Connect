@@ -329,3 +329,42 @@ describe("Instagram reaction provider rate limits", () => {
     }
   });
 });
+
+
+describe("Instagram token refresh rate limits", () => {
+  it("returns HTTP 429 and Retry-After when Meta throttles token refresh", async () => {
+    const cipher = Buffer.from(JSON.stringify(encryptSecret("instagram-access-token", key, "test-key")));
+    process.env.TOKEN_ENCRYPTION_KEY = key.toString("base64");
+    process.env.TOKEN_ENCRYPTION_KEY_ID = "test-key";
+    const prisma = {
+      channelAccount: { findFirst: async () => ({ id: "account-a", tenantId: "tenant-a", agentId: "agent-a" }) },
+      encryptedCredential: { findUnique: async () => ({ accessTokenCipher: cipher }) },
+    } as unknown as PrismaClient;
+    const auth: RequestHandler = (request, _response, next) => {
+      Object.assign(request, { auth: authContext });
+      next();
+    };
+    const app = express();
+    app.use(express.json());
+    app.use(createInstagramRouter(prisma, auth, async () =>
+      new Response(JSON.stringify({ error: { message: "User request limit reached" } }), {
+        status: 429, headers: { "Retry-After": "37" },
+      }),
+    ));
+    const server: Server = createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const address = server.address();
+      assert.ok(address && typeof address !== "string");
+      const response = await fetch(
+        `http://127.0.0.1:${address.port}/agents/agent-a/providers/instagram/account-a/refresh`,
+        { method: "POST" },
+      );
+      assert.equal(response.status, 429);
+      assert.equal(response.headers.get("retry-after"), "37");
+      assert.deepEqual(await response.json(), { error: "Instagram is rate limiting token refresh. Please retry later." });
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    }
+  });
+});
