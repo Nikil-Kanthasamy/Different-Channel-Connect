@@ -62,6 +62,17 @@ export function normalizeTelegramUpdate(payload: unknown): TelegramInbound | und
   };
 }
 
+/** Computes a stable rotating offset so repeatedly failing old receipts cannot starve later Telegram updates. */
+export function getTelegramWebhookRecoveryBatchOffset(
+  now: Date,
+  dueCount: number,
+  batchSize: number,
+  pollIntervalMs: number,
+): number {
+  if (!Number.isSafeInteger(dueCount) || dueCount <= batchSize || batchSize <= 0 || pollIntervalMs <= 0) return 0;
+  return (Math.floor(now.getTime() / pollIntervalMs) * batchSize) % dueCount;
+}
+
 function secretFromCipher(cipher: Uint8Array | null): string {
   if (!cipher) throw new Error("Telegram webhook secret is not configured");
   return decryptWebhookCredential(cipher);
@@ -264,14 +275,25 @@ export async function recoverUnprocessedTelegramWebhooks(
   prisma: PrismaClient,
   options: RecoveryOptions = {},
 ): Promise<{ examined: number; recovered: number; failed: number }> {
+  const batchSize = Math.min(Math.max(options.batchSize ?? 25, 1), 100);
+  const minimumAgeMs = Math.max(options.minimumAgeMs ?? 30_000, 0);
+  const now = new Date();
+  const where = {
+    provider: Provider.TELEGRAM,
+    processedAt: null,
+    channelAccountId: { not: null },
+    eventType: { in: ["message.received", "message.edited", "callback_query.received"] },
+    receivedAt: { lt: new Date(now.getTime() - minimumAgeMs) },
+  };
+  const dueCount = await prisma.providerEvent.count({ where });
+  if (dueCount === 0) return { examined: 0, recovered: 0, failed: 0 };
+  const pollIntervalMs = Math.max(options.pollIntervalMs ?? 30_000, 5_000);
+  const offset = getTelegramWebhookRecoveryBatchOffset(now, dueCount, batchSize, pollIntervalMs);
   const receipts = await prisma.providerEvent.findMany({
-    where: {
-      provider: Provider.TELEGRAM, processedAt: null, channelAccountId: { not: null },
-      eventType: { in: ["message.received", "message.edited", "callback_query.received"] },
-      receivedAt: { lt: new Date(Date.now() - Math.max(options.minimumAgeMs ?? 30_000, 0)) },
-    },
-    orderBy: { receivedAt: "asc" },
-    take: Math.min(Math.max(options.batchSize ?? 25, 1), 100),
+    where,
+    orderBy: [{ receivedAt: "asc" }, { id: "asc" }],
+    skip: offset,
+    take: batchSize,
     select: { id: true },
   });
   let recovered = 0;
