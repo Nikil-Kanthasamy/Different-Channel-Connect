@@ -7,6 +7,12 @@ const REFRESH_WINDOW_MS = 14 * 24 * 60 * 60 * 1000;
 const REFRESH_BATCH_SIZE = 100;
 const POLL_INTERVAL_MS = 6 * 60 * 60 * 1000;
 
+export function getInstagramTokenRefreshBatchOffset(now: Date, dueCount: number): number {
+  if (!Number.isSafeInteger(dueCount) || dueCount <= REFRESH_BATCH_SIZE) return 0;
+  const pollWindow = Math.floor(now.getTime() / POLL_INTERVAL_MS);
+  return (pollWindow * REFRESH_BATCH_SIZE) % dueCount;
+}
+
 function sealToken(token: string): Uint8Array<ArrayBuffer> {
   const encrypted = encryptSecret(token, decodeActiveEncryptionKey(), process.env.TOKEN_ENCRYPTION_KEY_ID || "local-v1");
   const bytes = Buffer.from(JSON.stringify(encrypted), "utf8");
@@ -37,13 +43,19 @@ export async function refreshDueInstagramTokens(
     select: { id: true, tenantId: true, agentId: true },
   });
   if (accounts.length === 0) return { examined: 0, refreshed: 0, failed: 0 };
+  const dueWhere = {
+    channelAccountId: { in: accounts.map((account) => account.id) },
+    expiresAt: { gt: now, lte: new Date(now.getTime() + REFRESH_WINDOW_MS) },
+  };
+  const dueCount = await prisma.encryptedCredential.count({ where: dueWhere });
+  if (dueCount === 0) return { examined: 0, refreshed: 0, failed: 0 };
+  // Rotate through a stable account-ID ordering on each poll. A repeatedly
+  // failing early-expiry batch must not permanently starve later accounts.
   const credentials = await prisma.encryptedCredential.findMany({
-    where: {
-      channelAccountId: { in: accounts.map((account) => account.id) },
-      expiresAt: { gt: now, lte: new Date(now.getTime() + REFRESH_WINDOW_MS) },
-    },
+    where: dueWhere,
     select: { channelAccountId: true, accessTokenCipher: true },
-    orderBy: { expiresAt: "asc" },
+    orderBy: { channelAccountId: "asc" },
+    skip: getInstagramTokenRefreshBatchOffset(now, dueCount),
     take: REFRESH_BATCH_SIZE,
   });
   const accountById = new Map(accounts.map((account) => [account.id, account]));
