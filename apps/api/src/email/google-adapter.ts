@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { readProviderErrorDetail, readProviderResponseJson } from "./http-response.js";
+import { ProviderRateLimitError, readProviderErrorDetail, readProviderResponseJson } from "./http-response.js";
 import type { ConnectedAccount } from "../channels/adapter.js";
 import type {
   EmailAddress,
@@ -125,6 +125,7 @@ export class GmailAdapter implements EmailProviderAdapter {
     });
     if (!response.ok) {
       const detail = await readProviderErrorDetail(response);
+      if (response.status === 429) throw new ProviderRateLimitError("Gmail API", response.headers.get("retry-after"), detail);
       throw new Error("Gmail API " + response.status + ": " + detail.slice(0, 500));
     }
     if (response.status === 204) return undefined as T;
@@ -264,6 +265,7 @@ export class GmailAdapter implements EmailProviderAdapter {
     );
     if (!response.ok) {
       const detail = await readProviderErrorDetail(response);
+      if (response.status === 429) throw new ProviderRateLimitError("Gmail API", response.headers.get("retry-after"), detail);
       throw new Error("Gmail API " + response.status + ": " + detail);
     }
     const maxResponseBytes = 14 * 1024 * 1024;
