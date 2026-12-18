@@ -162,6 +162,10 @@ for i = 1, count do
     elseif current > 0 then
       local retainedFraction = math.max(0, math.min(1, (limit - cost) / current))
       waitMs = (windowMs - elapsed) + (windowMs * (1 - retainedFraction))
+    elseif previous > 0 then
+      -- With no current usage and a full-limit request, the previous bucket
+      -- remains visible throughout the next window and must decay to zero.
+      waitMs = (windowMs - elapsed) + windowMs
     end
     if waitMs > retryAfter then
       retryAfter = math.max(1, math.ceil(waitMs))
