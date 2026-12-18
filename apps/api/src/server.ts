@@ -108,6 +108,9 @@ if ((providerQuotaService.requiresScope("whatsapp", "application") || providerQu
 if (providerQuotaService.requiresScope("telegram", "application") && !process.env.TELEGRAM_QUOTA_APPLICATION_ID?.trim()) {
   throw new Error("TELEGRAM_QUOTA_APPLICATION_ID is required for enabled Telegram application-scope quota policies");
 }
+if (providerQuotaService.requiresScope("linkedin", "application") && !process.env.LINKEDIN_CLIENT_ID?.trim()) {
+  throw new Error("LINKEDIN_CLIENT_ID is required for enabled LinkedIn application-scope quota policies");
+}
 if (providerQuotaService.requiresScope("unipile", "application") && !process.env.UNIPILE_DSN?.trim()) {
   throw new Error("UNIPILE_DSN is required for enabled Unipile application-scope quota policies");
 }
@@ -334,7 +337,7 @@ const requireAuth: express.RequestHandler = (request, response, next) => {
 // Connection initiation and account-management routes authenticate inside their routers.
 // All of these routes remain covered by the source-IP API limiter registered above.
 app.use("/api/v1", createUnipileRouter(prisma, requireAuth));
-app.use("/api/v1", createLinkedInRouter(prisma, requireAuth));
+app.use("/api/v1", createLinkedInRouter(prisma, requireAuth, fetch, messagingQuotaGate));
 app.use("/api/v1", createEmailOAuthRouter(prisma, requireAuth));
 const tenantRateLimitPerMinute = configuredPositiveInteger("TENANT_API_RATE_LIMIT_PER_MINUTE", 600);
 const tenantApiRateLimit = redis
