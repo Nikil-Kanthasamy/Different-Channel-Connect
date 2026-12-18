@@ -95,9 +95,9 @@ describe("Redis provider quota consumption", () => {
     const redisKeys = (captured?.args ?? []).slice(0, 2).map(String);
     assert.ok(redisKeys.every((key) => key.includes("{gmail}")));
     assert.match(captured?.script ?? "", /redis.call\("TIME"\)/);
-    assert.match(captured?.script ?? "", /ZADD/);
-    assert.match(captured?.script ?? "", /ZREMRANGEBYSCORE/);
-    assert.equal(captured?.args.length, 10);
+    assert.match(captured?.script ?? "", /INCRBY/);
+    assert.match(captured?.script ?? "", /previous \* \(windowMs - elapsed\) \/ windowMs/);
+    assert.equal(captured?.args.length, 8);
     assert.ok(!captured?.args.some((arg) => arg === "private-cloud-project" || arg === "private-mailbox"));
   });
 
