@@ -11,6 +11,13 @@ export interface NativeImapSmtpCredentials {
   smtp: { host: string; port: number; secure: boolean; username: string; password: string };
 }
 
+export type NativeEmailQuotaGate = (
+  provider: "imap" | "smtp",
+  operation: string,
+  account: ConnectedAccount,
+  serverHost: string,
+) => Promise<void>;
+
 type ParsedEmail = Awaited<ReturnType<typeof PostalMime.parse>>;
 export async function parseNativeEmailSource(source: Uint8Array): Promise<ParsedEmail> {
   return PostalMime.parse(source, {
@@ -153,10 +160,14 @@ function parseMessageId(value: string): { folder: string; uid: number } {
 }
 
 export class NativeImapSmtpAdapter implements EmailProviderAdapter {
-  constructor(private readonly resolveCredentials: (account: ConnectedAccount) => Promise<NativeImapSmtpCredentials>) {}
+  constructor(
+    private readonly resolveCredentials: (account: ConnectedAccount) => Promise<NativeImapSmtpCredentials>,
+    private readonly quotaGate?: NativeEmailQuotaGate,
+  ) {}
 
-  private async withImap<T>(account: ConnectedAccount, action: (client: ImapFlow) => Promise<T>): Promise<T> {
+  private async withImap<T>(account: ConnectedAccount, operation: string, action: (client: ImapFlow) => Promise<T>): Promise<T> {
     const credentials = await this.resolveCredentials(account);
+    await this.quotaGate?.("imap", operation, account, credentials.imap.host);
     const imapTarget = await resolvePublicMailHost(credentials.imap.host);
     const client = new ImapFlow({
       host: imapTarget.address,
@@ -225,7 +236,7 @@ export class NativeImapSmtpAdapter implements EmailProviderAdapter {
   }
 
   async listFolders(account: ConnectedAccount): Promise<EmailFolder[]> {
-    return this.withImap(account, async (client) => {
+    return this.withImap(account, "folders.list", async (client) => {
       const folders = await client.list({ statusQuery: { messages: true, unseen: true } });
       return folders
         .filter((folder) => !folder.flags.has("\\Noselect"))
@@ -239,7 +250,7 @@ export class NativeImapSmtpAdapter implements EmailProviderAdapter {
   }
 
   async getFolderUidCheckpoint(input: { account: ConnectedAccount; folderId: string }): Promise<string> {
-    return this.withImap(input.account, async (client) => {
+    return this.withImap(input.account, "messages.checkpoint", async (client) => {
       const lock = await client.getMailboxLock(input.folderId);
       try {
         const status = await client.status(input.folderId, { uidValidity: true });
@@ -258,7 +269,7 @@ export class NativeImapSmtpAdapter implements EmailProviderAdapter {
   }
 
   async getFolderUidInventory(input: { account: ConnectedAccount; folderId: string }): Promise<{ uidValidity: string; uids: number[] }> {
-    return this.withImap(input.account, async (client) => {
+    return this.withImap(input.account, "messages.inventory", async (client) => {
       const lock = await client.getMailboxLock(input.folderId);
       try {
         const status = await client.status(input.folderId, { uidValidity: true });
@@ -284,7 +295,7 @@ export class NativeImapSmtpAdapter implements EmailProviderAdapter {
     const checkpoint = parseNativeImapUidCheckpoint(input.afterUid);
     const afterUid = Number(checkpoint.uid);
     if (!Number.isSafeInteger(afterUid) || afterUid > 0xffff_ffff) throw new Error("Invalid IMAP UID checkpoint");
-    return this.withImap(input.account, async (client) => {
+    return this.withImap(input.account, "messages.delta", async (client) => {
       const status = await client.status(input.folderId, { uidValidity: true });
       if (!status) throw new Error("IMAP UIDVALIDITY status request failed");
       const currentUidValidity = String(status.uidValidity ?? "");
@@ -327,7 +338,7 @@ export class NativeImapSmtpAdapter implements EmailProviderAdapter {
 
   async listThreads(input: { account: ConnectedAccount; folderId?: string; query?: string; cursor?: string; limit: number }) {
     const folder = input.folderId || "INBOX";
-    return this.withImap(input.account, async (client) => {
+    return this.withImap(input.account, "messages.list", async (client) => {
       const pageSize = Math.min(input.limit * 5, 50);
       const beforeUid = parseImapCursor(input.cursor);
       const page = await this.readMessages(client, folder, pageSize, beforeUid);
@@ -373,7 +384,7 @@ export class NativeImapSmtpAdapter implements EmailProviderAdapter {
 
   async listThreadMessages(input: { account: ConnectedAccount; threadId: string; cursor?: string; limit: number }) {
     const { folder, key } = parseThreadId(input.threadId);
-    return this.withImap(input.account, async (client) => {
+    return this.withImap(input.account, "messages.list", async (client) => {
       const pageSize = Math.min(Math.max(input.limit, 1), 50);
       const beforeUid = parseImapCursor(input.cursor);
       const page = await this.readMessages(client, folder, pageSize, beforeUid);
@@ -413,9 +424,9 @@ export class NativeImapSmtpAdapter implements EmailProviderAdapter {
     });
   }
 
-  private async getParsedMessage(account: ConnectedAccount, messageId: string): Promise<ParsedEmail> {
+  private async getParsedMessage(account: ConnectedAccount, messageId: string, operation = "messages.get"): Promise<ParsedEmail> {
     const { folder, uid } = parseMessageId(messageId);
-    return this.withImap(account, async (client) => {
+    return this.withImap(account, operation, async (client) => {
       const lock = await client.getMailboxLock(folder);
       try {
         const metadata = await client.fetchOne(uid, { size: true }, { uid: true });
@@ -434,12 +445,13 @@ export class NativeImapSmtpAdapter implements EmailProviderAdapter {
   }
 
   async getAttachment(input: { account: ConnectedAccount; messageId: string; attachmentId: string }) {
-    const parsed = await this.getParsedMessage(input.account, input.messageId);
+    const parsed = await this.getParsedMessage(input.account, input.messageId, "attachments.get");
     return extractNativeAttachment(parsed, input.attachmentId);
   }
 
   async sendEmail(input: EmailComposeInput) {
     const credentials = await this.resolveCredentials(input.account);
+    await this.quotaGate?.("smtp", "messages.send", input.account, credentials.smtp.host);
     const smtpTarget = await resolvePublicMailHost(credentials.smtp.host);
     const transporter = nodemailer.createTransport({
       host: smtpTarget.address,
@@ -547,7 +559,7 @@ export class NativeImapSmtpAdapter implements EmailProviderAdapter {
 
   async markRead(input: { account: ConnectedAccount; messageIds: string[]; read: boolean }) {
     const parsed = input.messageIds.map(parseMessageId);
-    await this.withImap(input.account, async (client) => {
+    await this.withImap(input.account, "messages.modify", async (client) => {
       const folders = [...new Set(parsed.map((item) => item.folder))];
       for (const folder of folders) {
         const uids = parsed.filter((item) => item.folder === folder).map((item) => item.uid);
@@ -564,7 +576,7 @@ export class NativeImapSmtpAdapter implements EmailProviderAdapter {
 
   async archive(input: { account: ConnectedAccount; threadIds: string[] }) {
     const threads = input.threadIds.map((id) => parseThreadId(id));
-    await this.withImap(input.account, async (client) => {
+    await this.withImap(input.account, "messages.archive", async (client) => {
       const folders = await client.list();
       const archive = folders.find((folder) => folder.specialUse === "\\Archive") ??
         folders.find((folder) => /^(archive|all mail)$/i.test(folder.name));
