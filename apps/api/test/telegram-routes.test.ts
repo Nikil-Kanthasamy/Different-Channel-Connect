@@ -111,6 +111,9 @@ async function createHarness(options: HarnessOptions = {}) {
       return new Response(JSON.stringify({ ok: true, result: true }), { status: 200 });
     }
     throw new Error("Unexpected Telegram API URL: " + url);
+  }, async (operation, identity) => {
+    quotaCalls.push({ operation, identity });
+    await options.quotaGate?.(operation, identity);
   }));
   const server: Server = createServer(app);
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
