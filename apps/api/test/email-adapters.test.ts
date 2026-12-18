@@ -80,6 +80,20 @@ describe("GmailAdapter", () => {
     assert.ok(requestSignal);
     assert.equal(requestSignal.aborted, false);
   });
+  it("treats Gmail quota-exceeded HTTP 403 as retryable throttling", async () => {
+    const adapter = new GmailAdapter(async () => "test-token", async () =>
+      new Response(JSON.stringify({ error: { code: 403, message: "User rate limit exceeded", errors: [{ reason: "userRateLimitExceeded" }] } }), { status: 403 }));
+    await assert.rejects(adapter.getCurrentHistoryId(account), (error: unknown) =>
+      error instanceof ProviderRateLimitError && error.status === 403 && error.retryAfterMs === undefined);
+  });
+
+  it("does not retry Gmail authorization 403 responses as quota exhaustion", async () => {
+    const adapter = new GmailAdapter(async () => "test-token", async () =>
+      new Response(JSON.stringify({ error: { code: 403, message: "Insufficient Permission", errors: [{ reason: "insufficientPermissions" }] } }), { status: 403 }));
+    await assert.rejects(adapter.getCurrentHistoryId(account), (error: unknown) =>
+      error instanceof Error && !(error instanceof ProviderRateLimitError) && /Gmail API 403/.test(error.message));
+  });
+
   it("preserves Gmail Retry-After on API throttling responses", async () => {
     const adapter = new GmailAdapter(async () => "test-token", async () =>
       new Response("rate limited", { status: 429, headers: { "Retry-After": "120" } }));
