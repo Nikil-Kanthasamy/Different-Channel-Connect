@@ -221,6 +221,10 @@ const requireAuth: express.RequestHandler = (request, response, next) => {
   }
   void sessionAuthentication(request, response, next);
 };
+// OAuth initiation is authenticated inside its router; provider callbacks must remain public
+// because the provider's top-level browser redirect does not carry our bearer token.
+// Both paths are still covered by the source-IP API limiter registered above.
+app.use("/api/v1", createEmailOAuthRouter(prisma, requireAuth));
 const tenantRateLimitPerMinute = configuredPositiveInteger("TENANT_API_RATE_LIMIT_PER_MINUTE", 600);
 const tenantApiRateLimit = redis
   ? createRedisTenantApiRateLimit(redis, { maxRequests: tenantRateLimitPerMinute })
@@ -240,7 +244,6 @@ app.use("/api/v1", createTelegramRouter(prisma, requireAuth));
 app.use("/api/v1", createMessagingRouter(prisma, requireAuth, createLegacyMessagingAdapterRegistry(prisma)));
 app.use("/api/v1", createSenderRuleRouter(prisma, requireAuth));
 app.use("/api/v1", createNativeImapRouter(prisma, requireAuth));
-app.use("/api/v1", createEmailOAuthRouter(prisma, requireAuth));
 app.use("/api/v1", createEmailInboxRouter(prisma, requireAuth));
 app.get("/api/v1/auth/me", requireAuth, async (request, response) => {
   response.json({ user: { id: request.auth!.userId, email: request.auth!.email }, tenantId: request.auth!.tenantId });
