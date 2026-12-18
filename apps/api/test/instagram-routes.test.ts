@@ -210,6 +210,48 @@ describe("Instagram reaction quota enforcement", () => {
   });
 });
 
+describe("Instagram connection verification quota enforcement", () => {
+  it("denies profile verification before calling Meta", async () => {
+    let providerCalls = 0;
+    let quotaArgs: unknown[] = [];
+    const prisma = {
+      agent: { findFirst: async () => ({ id: "agent-a" }) },
+    } as unknown as PrismaClient;
+    const auth: RequestHandler = (request, _response, next) => {
+      Object.assign(request, { auth: authContext });
+      next();
+    };
+    const app = express();
+    app.use(express.json());
+    app.use(createInstagramRouter(
+      prisma,
+      auth,
+      async () => { providerCalls += 1; return new Response("{}", { status: 200 }); },
+      async (...args) => {
+        quotaArgs = args;
+        throw new ProviderRateLimitError("Instagram", "23", "Configured quota exceeded");
+      },
+    ));
+    const server: Server = createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const address = server.address();
+      assert.ok(address && typeof address !== "string");
+      const response = await fetch("http://127.0.0.1:" + address.port + "/agents/agent-a/providers/instagram/connect", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ accessToken: "instagram-test-access-token-value" }),
+      });
+      assert.equal(response.status, 429);
+      assert.equal(response.headers.get("retry-after"), "23");
+      assert.deepEqual(quotaArgs.slice(0, 2), ["instagram", "profile.verify"]);
+      assert.equal(providerCalls, 0);
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    }
+  });
+});
+
 describe("Instagram reconnect capacity serialization", () => {
   it("rechecks a disconnected account after acquiring the provider lock", async () => {
     process.env.TOKEN_ENCRYPTION_KEY = key.toString("base64");
