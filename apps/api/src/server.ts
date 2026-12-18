@@ -225,6 +225,8 @@ const requireAuth: express.RequestHandler = (request, response, next) => {
 // because the provider's top-level browser redirect does not carry our bearer token.
 // Both paths are still covered by the source-IP API limiter registered above.
 app.use("/api/v1", createEmailOAuthRouter(prisma, requireAuth));
+app.use("/api/v1", createUnipileRouter(prisma, requireAuth));
+app.use("/api/v1", createLinkedInRouter(prisma, requireAuth));
 const tenantRateLimitPerMinute = configuredPositiveInteger("TENANT_API_RATE_LIMIT_PER_MINUTE", 600);
 const tenantApiRateLimit = redis
   ? createRedisTenantApiRateLimit(redis, { maxRequests: tenantRateLimitPerMinute })
@@ -236,10 +238,10 @@ app.use("/api/v1", createWhatsAppUploadRouter(prisma, requireAuth));
 app.use("/api/v1", createTelegramMediaRouter(prisma, requireAuth));
 app.use("/api/v1", createWhatsAppMediaRouter(prisma, requireAuth));
 app.use("/api/v1", createInstagramMediaRouter(prisma, requireAuth));
-app.use("/api/v1", createUnipileRouter(prisma, requireAuth));
+
 app.use("/api/v1", createWhatsAppRouter(prisma, requireAuth));
 app.use("/api/v1", createInstagramRouter(prisma, requireAuth));
-app.use("/api/v1", createLinkedInRouter(prisma, requireAuth));
+
 app.use("/api/v1", createTelegramRouter(prisma, requireAuth));
 app.use("/api/v1", createMessagingRouter(prisma, requireAuth, createLegacyMessagingAdapterRegistry(prisma)));
 app.use("/api/v1", createSenderRuleRouter(prisma, requireAuth));
