@@ -60,10 +60,12 @@ export async function readProviderResponseJson<T>(response: Response, maxBytes: 
 /** Carries a provider's throttling window into the durable sync retry scheduler. */
 export class ProviderRateLimitError extends Error {
   readonly retryAfterMs?: number;
+  readonly status: 429 | 403;
 
-  constructor(provider: string, retryAfter: string | null, detail: string, now = Date.now()) {
-    super(provider + " 429: " + detail.slice(0, 500));
+  constructor(provider: string, retryAfter: string | null, detail: string, now = Date.now(), status: 429 | 403 = 429) {
+    super(provider + " " + status + ": " + detail.slice(0, 500));
     this.name = "ProviderRateLimitError";
+    this.status = status;
     this.retryAfterMs = parseRetryAfterMs(retryAfter, now);
   }
 }
