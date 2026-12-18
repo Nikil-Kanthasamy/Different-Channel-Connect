@@ -107,6 +107,17 @@ describe("UnipileEmailAdapter", () => {
     assert.equal(result.byteSize, expected.byteLength);
   });
 
+  it("preserves Retry-After when Unipile attachment downloads are throttled", async () => {
+    process.env.UNIPILE_DSN = "api.unipile.com";
+    process.env.UNIPILE_ACCESS_TOKEN = "test-key";
+    const adapter = new UnipileEmailAdapter(async () => new Response("rate limited", {
+      status: 429,
+      headers: { "Retry-After": "30" },
+    }));
+    await assert.rejects(adapter.getAttachment({ account, messageId: "email-1", attachmentId: "throttled" }), (error: unknown) =>
+      error instanceof ProviderRateLimitError && error.retryAfterMs === 30_000);
+  });
+
   it("cancels Unipile attachment responses rejected by declared Content-Length", async () => {
     process.env.UNIPILE_DSN = "api.unipile.com";
     process.env.UNIPILE_ACCESS_TOKEN = "test-key";
