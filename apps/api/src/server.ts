@@ -42,7 +42,7 @@ import { parseAllowedOrigins, parseTrustedProxyAddresses } from "./security/http
 import { startSessionCleanupWorker } from "./security/session-cleanup-worker.js";
 import { isEncryptionKeyringConfigured } from "./security/token-crypto.js";
 import { isWhatsAppProviderConfigured } from "./provider-readiness.js";
-import { createProviderQuotaService, consumeProviderQuotaFailClosed } from "./security/provider-quota.js";
+import { createProviderQuotaService, consumeProviderQuotaFailClosed, parseProviderQuotaMode, type ProviderQuotaDecision, type ProviderQuotaProvider } from "./security/provider-quota.js";
 import { ProviderRateLimitError } from "./email/http-response.js";
 
 const app = express();
@@ -55,7 +55,15 @@ const redis = process.env.REDIS_URL
   ? new Redis(process.env.REDIS_URL, { lazyConnect: true, maxRetriesPerRequest: 1, enableOfflineQueue: false })
   : undefined;
 // Validate explicit provider quota policy before accepting traffic; enabled policies require shared Redis.
-const providerQuotaService = createProviderQuotaService(redis, process.env.PROVIDER_QUOTA_POLICIES_JSON);
+const providerQuotaMode = parseProviderQuotaMode(process.env.PROVIDER_QUOTA_MODE);
+const providerQuotaService = createProviderQuotaService(redis, process.env.PROVIDER_QUOTA_POLICIES_JSON, providerQuotaMode);
+function logProviderQuotaShadowLimit(provider: ProviderQuotaProvider, operation: string, decision: ProviderQuotaDecision): boolean {
+  if (decision.status !== "shadow_limited") return false;
+  console.warn("Provider quota shadow limit observed", {
+    provider, operation, scope: decision.scope, retryAfterMs: decision.retryAfterMs,
+  });
+  return true;
+}
 if (providerQuotaService.requiresScope("gmail", "application") && !process.env.GOOGLE_CLOUD_PROJECT_ID?.trim()) {
   throw new Error("GOOGLE_CLOUD_PROJECT_ID is required for enabled Gmail application-scope quota policies");
 }
@@ -69,6 +77,11 @@ const gmailQuotaGate = async (operation: string, account: import("./channels/ada
     account: account.externalAccountId,
     resource: account.externalAccountId,
   });
+  if (logProviderQuotaShadowLimit("gmail", operation, decision)) return;
+  if (logProviderQuotaShadowLimit("microsoft_graph", operation, decision)) return;
+  if (logProviderQuotaShadowLimit("unipile", operation, decision)) return;
+  if (logProviderQuotaShadowLimit(provider, operation, decision)) return;
+  if (logProviderQuotaShadowLimit(provider, operation, decision)) return;
   if (decision.status === "limited") {
     throw new ProviderRateLimitError(
       "Gmail API",
@@ -247,6 +260,7 @@ app.get("/api/v1/providers/readiness", (_request, response) => {
       imap_smtp_unipile: unipile,
     },
     proactiveQuotaPoliciesConfigured: providerQuotaService.configuredPolicyCount > 0,
+      proactiveQuotaMode: providerQuotaService.mode,
     note: "Readiness indicates valid configuration presence only; it does not verify credentials or provider connectivity.",
   });
 });
