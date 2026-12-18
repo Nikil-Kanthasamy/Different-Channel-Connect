@@ -7,8 +7,7 @@ export type ProviderQuotaMetricOutcome =
   | "limited"
   | "shadow_limited"
   | "shadow_unavailable"
-  | "unavailable"
-  | "configuration_error";
+  | "unavailable";
 
 export interface ProviderQuotaMetricsRedis {
   hincrby(key: string, field: string, increment: number): Promise<number>;
