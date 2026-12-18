@@ -92,6 +92,8 @@ describe("Redis provider quota consumption", () => {
     });
     assert.deepEqual(result, { status: "allowed" });
     assert.equal(captured?.numberOfKeys, 2);
+    const redisKeys = (captured?.args ?? []).slice(0, 2).map(String);
+    assert.ok(redisKeys.every((key) => key.includes("{gmail}")));
     assert.match(captured?.script ?? "", /redis.call\("TIME"\)/);
     assert.match(captured?.script ?? "", /ZADD/);
     assert.match(captured?.script ?? "", /ZREMRANGEBYSCORE/);
