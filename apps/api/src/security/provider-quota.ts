@@ -233,6 +233,7 @@ export async function consumeProviderQuota(input: {
 
 export interface ProviderQuotaService {
   configuredPolicyCount: number;
+  requiresScope(provider: ProviderQuotaProvider, scope: ProviderQuotaScope): boolean;
   consume(
     provider: ProviderQuotaProvider,
     operation: string,
@@ -257,6 +258,9 @@ export function createProviderQuotaService(
   const registry = new Map(policies.map((policy) => [policy.provider + ":" + policy.operation, policy]));
   return {
     configuredPolicyCount: enabledPolicies.length,
+    requiresScope(provider, scope) {
+      return enabledPolicies.some((policy) => policy.provider === provider && policy.dimensions.some((dimension) => dimension.scope === scope));
+    },
     async consume(provider, operation, identity) {
       const policy = registry.get(provider + ":" + operation);
       if (!policy) return { status: "unconfigured" };
