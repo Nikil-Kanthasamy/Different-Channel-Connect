@@ -1,5 +1,5 @@
 import type { ConnectedAccount, NormalizedMessage } from "../channels/adapter.js";
-import { readProviderErrorDetail } from "./http-response.js";
+import { ProviderRateLimitError, readProviderErrorDetail } from "./http-response.js";
 import { unipileApiKey, unipileOrigin, unipileRequest } from "../channels/unipile-client.js";
 import type {
   EmailAddress,
@@ -168,6 +168,7 @@ export class UnipileEmailAdapter implements EmailProviderAdapter {
     });
     if (!response.ok) {
       const detail = await readProviderErrorDetail(response);
+      if (response.status === 429) throw new ProviderRateLimitError("Unipile", response.headers.get("retry-after"), detail);
       throw new Error("Unipile API " + response.status + ": " + detail);
     }
     const maxResponseBytes = 10 * 1024 * 1024;
