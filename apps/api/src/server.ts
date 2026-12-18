@@ -42,6 +42,7 @@ import { parseAllowedOrigins, parseTrustedProxyAddresses } from "./security/http
 import { startSessionCleanupWorker } from "./security/session-cleanup-worker.js";
 import { isEncryptionKeyringConfigured } from "./security/token-crypto.js";
 import { isWhatsAppProviderConfigured } from "./provider-readiness.js";
+import { createProviderQuotaService } from "./security/provider-quota.js";
 
 const app = express();
 // Forwarded client addresses are trusted only from explicitly configured proxy IPs/CIDRs.
@@ -52,6 +53,8 @@ const credentialEncryptionConfigured = isEncryptionKeyringConfigured();
 const redis = process.env.REDIS_URL
   ? new Redis(process.env.REDIS_URL, { lazyConnect: true, maxRetriesPerRequest: 1, enableOfflineQueue: false })
   : undefined;
+// Validate explicit provider quota policy before accepting traffic; enabled policies require shared Redis.
+const providerQuotaService = createProviderQuotaService(redis, process.env.PROVIDER_QUOTA_POLICIES_JSON);
 if (redis) {
   configureRedisEmailSyncTelemetry({
     hincrby: (key, field, increment) => redis.hincrby(key, field, increment),
@@ -127,6 +130,7 @@ app.get("/api/v1/providers/readiness", (_request, response) => {
       imap_smtp_native: credentialEncryptionConfigured,
       imap_smtp_unipile: unipile,
     },
+    proactiveQuotaPoliciesConfigured: providerQuotaService.configuredPolicyCount > 0,
     note: "Readiness indicates valid configuration presence only; it does not verify credentials or provider connectivity.",
   });
 });
