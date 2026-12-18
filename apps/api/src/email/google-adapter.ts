@@ -17,16 +17,19 @@ function isGmailQuotaExceeded(detail: string): boolean {
   return /user rate limit exceeded|ratelimitexceeded|quotaexceeded|dailylimitexceeded/i.test(detail);
 }
 
-function gmailQuotaOperation(path: string, method = "GET"): string {
+export function gmailQuotaOperation(path: string, method = "GET"): string {
+  const query = path.includes("?") ? path.slice(path.indexOf("?") + 1) : "";
+  const requestedFormat = new URLSearchParams(query).get("format")?.toLowerCase();
+  const readCostTier = requestedFormat === "metadata" || requestedFormat === "minimal" ? "metadata" : "full";
   if (path === "/labels") return "labels.list";
   if (path.startsWith("/history?")) return "history.list";
   if (path === "/profile") return "profile.get";
   if (path.startsWith("/threads?")) return "threads.list";
   if (path.startsWith("/threads/") && path.endsWith("/modify")) return "threads.modify";
-  if (path.startsWith("/threads/")) return "threads.get";
+  if (path.startsWith("/threads/")) return "threads.get." + readCostTier;
   if (path === "/messages/send" && method.toUpperCase() === "POST") return "messages.send";
   if (path.startsWith("/messages/") && path.endsWith("/modify")) return "messages.modify";
-  if (path.startsWith("/messages/")) return "messages.get";
+  if (path.startsWith("/messages/")) return "messages.get." + readCostTier;
   throw new Error("Unmapped Gmail API quota operation");
 }
 type GmailMessage = {
