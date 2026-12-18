@@ -39,6 +39,12 @@ export function isOutlookDeltaCursorExpired(error: unknown): boolean {
   return /^Microsoft Graph 410:/.test(error instanceof Error ? error.message : String(error));
 }
 
+/** Quota 403s are retryable throttles; other provider 401/403 responses require reconnect. */
+export function isEmailAuthorizationFailure(error: unknown): boolean {
+  if (error instanceof ProviderRateLimitError) return false;
+  return /^(?:Gmail API|Microsoft Graph) (?:401|403):/.test(error instanceof Error ? error.message : String(error));
+}
+
 export function assertThreadPaginationComplete(hasMorePages: boolean): void {
   if (hasMorePages) {
     throw new Error("Email provider exceeded the 10-page message pagination limit for a thread");
@@ -811,7 +817,7 @@ export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWor
             continue;
           }
           const message = error instanceof Error ? error.message : String(error);
-          if (/^(?:Gmail API|Microsoft Graph) 401:/.test(message)) {
+          if (isEmailAuthorizationFailure(error)) {
             await markEmailReconnectRequired(prisma, {
               id: account.id, tenantId: account.tenantId, agentId: account.agentId,
               provider: account.provider as "GMAIL" | "OUTLOOK",
