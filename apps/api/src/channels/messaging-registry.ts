@@ -47,6 +47,18 @@ export function createMessagingAdapterRegistry(
       const quotaProvider: ProviderQuotaProvider = unipileAdapter ? "unipile" : nativeQuotaProvider!;
       return new Proxy(adapter, {
         get(target, property) {
+          if (unipileAdapter && property === "listConversations") {
+            return async (input: Parameters<ProviderAdapter["listConversations"]>[0]) => {
+              await quotaGate("unipile", "chats.list", input.account, input.account.externalAccountId);
+              return target.listConversations(input);
+            };
+          }
+          if (unipileAdapter && property === "listMessages") {
+            return async (input: Parameters<ProviderAdapter["listMessages"]>[0]) => {
+              await quotaGate("unipile", "messages.list", input.account, input.externalThreadId);
+              return target.listMessages(input);
+            };
+          }
           if (property === "sendMessage") {
             return async (input: Parameters<ProviderAdapter["sendMessage"]>[0]) => {
               await quotaGate(
