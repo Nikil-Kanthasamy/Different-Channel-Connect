@@ -76,6 +76,9 @@ export function emailAttachmentErrorResponse(error: unknown): { status: number; 
 }
 
 export function isDefinitiveEmailSendRejection(error: unknown): boolean {
+  // Typed quota errors are raised before provider I/O or represent an explicit
+  // provider throttle response; neither can have accepted the outbound message.
+  if (error instanceof ProviderRateLimitError) return true;
   if (typeof error === "object" && error !== null) {
     const detail = error as { code?: unknown; responseCode?: unknown };
     if (typeof detail.responseCode === "number" && detail.responseCode >= 400 && detail.responseCode <= 599) {
