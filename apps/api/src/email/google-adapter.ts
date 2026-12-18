@@ -13,6 +13,10 @@ type GmailHeader = { name?: string; value?: string };
 
 export type GmailQuotaGate = (operation: string, account: ConnectedAccount) => Promise<void>;
 
+function isGmailQuotaExceeded(detail: string): boolean {
+  return /user rate limit exceeded|ratelimitexceeded|quotaexceeded|dailylimitexceeded/i.test(detail);
+}
+
 function gmailQuotaOperation(path: string, method = "GET"): string {
   if (path === "/labels") return "labels.list";
   if (path.startsWith("/history?")) return "history.list";
@@ -144,7 +148,7 @@ export class GmailAdapter implements EmailProviderAdapter {
       const detail = await readProviderErrorDetail(response, response.status === 403 ? 4096 : 500);
       if (response.status === 429) throw new ProviderRateLimitError("Gmail API", response.headers.get("retry-after"), detail);
       // Gmail reports quota exhaustion as HTTP 403 with a quota reason, unlike ordinary throttling.
-      if (response.status === 403 && /user rate limit exceeded|ratelimitexceeded|quotaexceeded|dailylimitexceeded/i.test(detail)) {
+      if (response.status === 403 && isGmailQuotaExceeded(detail)) {
         throw new ProviderRateLimitError("Gmail API", response.headers.get("retry-after"), detail, Date.now(), 403);
       }
       throw new Error("Gmail API " + response.status + ": " + detail.slice(0, 500));
@@ -286,9 +290,12 @@ export class GmailAdapter implements EmailProviderAdapter {
       },
     );
     if (!response.ok) {
-      const detail = await readProviderErrorDetail(response);
+      const detail = await readProviderErrorDetail(response, response.status === 403 ? 4096 : 500);
       if (response.status === 429) throw new ProviderRateLimitError("Gmail API", response.headers.get("retry-after"), detail);
-      throw new Error("Gmail API " + response.status + ": " + detail);
+      if (response.status === 403 && isGmailQuotaExceeded(detail)) {
+        throw new ProviderRateLimitError("Gmail API", response.headers.get("retry-after"), detail, Date.now(), 403);
+      }
+      throw new Error("Gmail API " + response.status + ": " + detail.slice(0, 500));
     }
     const maxResponseBytes = 14 * 1024 * 1024;
     const declaredLength = Number(response.headers.get("content-length"));
