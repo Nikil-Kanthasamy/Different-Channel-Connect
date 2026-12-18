@@ -188,7 +188,7 @@ const messagingQuotaGate: MessagingQuotaGate = async (provider, operation, accou
         : provider === "linkedin"
           ? process.env.LINKEDIN_CLIENT_ID
           : undefined;
-  const decision = await consumeProviderQuotaForGate(providerQuotaService, provider, operation, {
+  const decision = await consumeAndRecordProviderQuota(provider, operation, {
     application,
     tenant: typeof tenantId === "string" ? tenantId : undefined,
     account: account.externalAccountId,
