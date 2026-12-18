@@ -12,6 +12,7 @@ export type ProviderQuotaProvider =
   | "smtp";
 
 export type ProviderQuotaScope = "application" | "tenant" | "account" | "resource";
+export type ProviderQuotaMode = "enforce" | "shadow";
 
 export interface ProviderQuotaDimension {
   scope: ProviderQuotaScope;
@@ -44,7 +45,7 @@ export interface ProviderQuotaRedisClient {
 export type ProviderQuotaDecision =
   | { status: "unconfigured" | "disabled" }
   | { status: "allowed" }
-  | { status: "limited"; scope: ProviderQuotaScope; retryAfterMs: number }
+  | { status: "limited" | "shadow_limited"; scope: ProviderQuotaScope; retryAfterMs: number }
   | { status: "configuration_error"; message: string };
 
 const PROVIDERS = new Set<ProviderQuotaProvider>([
@@ -166,6 +167,18 @@ for i = 1, count do
 end
 
 if limitedIndex > 0 then
+  local shadow = tonumber(ARGV[count * 3 + 1]) or 0
+  if shadow == 1 then
+    for i = 1, count do
+      local offset = ((i - 1) * 3)
+      local windowMs = tonumber(ARGV[offset + 1])
+      local cost = tonumber(ARGV[offset + 3])
+      local windowStart = math.floor(now / windowMs) * windowMs
+      local currentKey = KEYS[i] .. ":" .. tostring(windowStart)
+      redis.call("INCRBY", currentKey, cost)
+      redis.call("PEXPIRE", currentKey, math.max(windowMs * 2, 1000))
+    end
+  end
   return {0, limitedIndex, retryAfter}
 end
 
@@ -183,14 +196,16 @@ return {1, 0, 0}
 `;
 
 /**
- * Atomically consumes every configured scope in Redis. A denial consumes none
- * of the other scopes. Redis errors intentionally propagate so callers can fail closed.
+ * Atomically consumes every configured scope in Redis. In shadow mode, denied
+ * attempts are still counted so observed usage reflects real traffic.
+ * Redis errors intentionally propagate so callers can fail closed.
  */
 export async function consumeProviderQuota(input: {
   redis: ProviderQuotaRedisClient;
   policy: ProviderQuotaPolicy | undefined;
   identity: ProviderQuotaIdentity;
   keyPrefix?: string;
+  shadow?: boolean;
 }): Promise<ProviderQuotaDecision> {
   const { policy } = input;
   if (!policy) return { status: "unconfigured" };
@@ -209,6 +224,7 @@ export async function consumeProviderQuota(input: {
     args.push(dimension.windowMs, dimension.limit, dimension.cost);
   }
 
+  args.push(input.shadow ? 1 : 0);
   const result = await input.redis.eval(REDIS_PROVIDER_QUOTA_SCRIPT, keys.length, ...keys, ...args);
   if (!Array.isArray(result) || result.length < 3) throw new Error("Unexpected Redis provider quota response");
   const allowed = Number(result[0]);
@@ -224,7 +240,7 @@ export async function consumeProviderQuota(input: {
   const limitedDimension = policy.dimensions[limitedIndex - 1];
   if (!limitedDimension) throw new Error("Invalid Redis provider quota dimension index");
   return {
-    status: "limited",
+    status: input.shadow ? "shadow_limited" : "limited",
     scope: limitedDimension.scope,
     retryAfterMs,
   };
@@ -233,6 +249,7 @@ export async function consumeProviderQuota(input: {
 
 export interface ProviderQuotaService {
   configuredPolicyCount: number;
+  mode: ProviderQuotaMode;
   requiresScope(provider: ProviderQuotaProvider, scope: ProviderQuotaScope): boolean;
   consume(
     provider: ProviderQuotaProvider,
@@ -245,9 +262,16 @@ export interface ProviderQuotaService {
  * Loads explicit operator policy and creates the shared quota service.
  * Enabled policies require Redis at startup; no guessed defaults are added.
  */
+export function parseProviderQuotaMode(value: string | undefined): ProviderQuotaMode {
+  const mode = value?.trim().toLowerCase() || "enforce";
+  if (mode !== "enforce" && mode !== "shadow") throw new Error("PROVIDER_QUOTA_MODE must be either enforce or shadow");
+  return mode;
+}
+
 export function createProviderQuotaService(
   redis: ProviderQuotaRedisClient | undefined,
   serializedPolicies: string | undefined,
+  mode: ProviderQuotaMode = "enforce",
 ): ProviderQuotaService {
   const serialized = serializedPolicies?.trim();
   const policies = serialized ? parseProviderQuotaPolicies(serialized) : [];
@@ -258,6 +282,7 @@ export function createProviderQuotaService(
   const registry = new Map(policies.map((policy) => [policy.provider + ":" + policy.operation, policy]));
   return {
     configuredPolicyCount: enabledPolicies.length,
+    mode,
     requiresScope(provider, scope) {
       return enabledPolicies.some((policy) => policy.provider === provider && policy.dimensions.some((dimension) => dimension.scope === scope));
     },
@@ -266,7 +291,7 @@ export function createProviderQuotaService(
       if (!policy) return { status: "unconfigured" };
       if (!policy.enabled) return { status: "disabled" };
       if (!redis) throw new Error("Provider quota Redis client is unavailable");
-      return consumeProviderQuota({ redis, policy, identity });
+      return consumeProviderQuota({ redis, policy, identity, shadow: mode === "shadow" });
     },
   };
 }
