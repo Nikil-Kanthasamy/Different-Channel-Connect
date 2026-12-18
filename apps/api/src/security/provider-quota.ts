@@ -49,6 +49,7 @@ const PROVIDERS = new Set<ProviderQuotaProvider>([
   "gmail", "microsoft_graph", "whatsapp", "instagram", "telegram", "linkedin", "unipile", "imap", "smtp",
 ]);
 const SCOPES = new Set<ProviderQuotaScope>(["application", "tenant", "account", "resource"]);
+const MAX_QUOTA_WINDOW_MS = 366 * 24 * 60 * 60 * 1000;
 
 function positiveInteger(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
@@ -96,7 +97,7 @@ export function parseProviderQuotaPolicies(serialized: string): ProviderQuotaPol
       }
       if (dimensionScopes.has(dimension.scope)) throw new Error(`Provider quota policy ${identity} repeats scope ${dimension.scope}`);
       dimensionScopes.add(dimension.scope);
-      if (!positiveInteger(dimension.limit) || !positiveInteger(dimension.windowMs)) {
+      if (!positiveInteger(dimension.limit) || !positiveInteger(dimension.windowMs) || dimension.windowMs > MAX_QUOTA_WINDOW_MS) {
         throw new Error(`Provider quota policy ${identity} requires positive integer limit and windowMs values`);
       }
       const cost = dimension.cost === undefined ? 1 : dimension.cost;
