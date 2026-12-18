@@ -167,6 +167,17 @@ describe("Redis provider quota consumption", () => {
         identity: { application: "project-1" },
       });
       assert.deepEqual(sharedProjectBudget, { status: "allowed" });
+
+      const concurrent = await Promise.all(Array.from({ length: 30 }, () => consumeProviderQuota({
+        redis,
+        keyPrefix: prefix,
+        policy: { provider: "gmail", operation: "concurrent", enabled: true, dimensions: [
+          { scope: "application", limit: 10, windowMs: 60_000, cost: 1, bucket: "concurrency" },
+        ] },
+        identity: { application: "same-project" },
+      })));
+      assert.equal(concurrent.filter((decision) => decision.status === "allowed").length, 10);
+      assert.equal(concurrent.filter((decision) => decision.status === "limited").length, 20);
     } finally {
       await redis.quit();
     }
