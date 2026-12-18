@@ -65,6 +65,12 @@ describe("provider quota service configuration", () => {
     assert.equal(service.requiresScope("gmail", "account"), true);
     assert.equal(service.requiresScope("gmail", "tenant"), false);
     assert.equal(service.requiresScope("microsoft_graph", "application"), false);
+    const graphPolicy: ProviderQuotaPolicy = {
+      provider: "microsoft_graph", operation: "messages.list", enabled: true,
+      dimensions: [{ scope: "application", limit: 50, windowMs: 60_000, cost: 1, bucket: "graph-app-minute" }],
+    };
+    const graphService = createProviderQuotaService({ async eval() { return [1, 0, 0]; } }, JSON.stringify([graphPolicy]));
+    assert.equal(graphService.requiresScope("microsoft_graph", "application"), true);
   });
 
   it("registers explicitly disabled policies without requiring Redis", async () => {
