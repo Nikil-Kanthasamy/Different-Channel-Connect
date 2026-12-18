@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 
 export type ProviderQuotaProvider =
   | "gmail"
@@ -118,21 +118,34 @@ const REDIS_PROVIDER_QUOTA_SCRIPT = `
 local time = redis.call("TIME")
 local now = (tonumber(time[1]) * 1000) + math.floor(tonumber(time[2]) / 1000)
 local count = #KEYS
-local bucketKeys = {}
 local retryAfter = 0
 local limitedIndex = 0
 
 for i = 1, count do
-  local offset = ((i - 1) * 3)
+  local offset = ((i - 1) * 4)
   local windowMs = tonumber(ARGV[offset + 1])
   local limit = tonumber(ARGV[offset + 2])
   local cost = tonumber(ARGV[offset + 3])
-  local windowStart = math.floor(now / windowMs) * windowMs
-  local bucketKey = KEYS[i] .. ":" .. tostring(windowStart)
-  bucketKeys[i] = bucketKey
-  local current = tonumber(redis.call("GET", bucketKey) or "0")
-  if current + cost > limit then
-    local waitMs = windowStart + windowMs - now
+  local nonce = ARGV[offset + 4]
+  redis.call("ZREMRANGEBYSCORE", KEYS[i], "-inf", now - windowMs)
+  local entries = redis.call("ZRANGE", KEYS[i], 0, -1, "WITHSCORES")
+  local used = 0
+  for j = 1, #entries, 2 do
+    local entryCost = tonumber(string.match(entries[j], ":(%d+)$")) or 0
+    used = used + entryCost
+  end
+  if used + cost > limit then
+    local requiredRelease = used + cost - limit
+    local released = 0
+    local waitMs = windowMs
+    for j = 1, #entries, 2 do
+      local entryCost = tonumber(string.match(entries[j], ":(%d+)$")) or 0
+      released = released + entryCost
+      if released >= requiredRelease then
+        waitMs = math.max(1, tonumber(entries[j + 1]) + windowMs - now)
+        break
+      end
+    end
     if waitMs > retryAfter then
       retryAfter = waitMs
       limitedIndex = i
@@ -145,11 +158,12 @@ if limitedIndex > 0 then
 end
 
 for i = 1, count do
-  local offset = ((i - 1) * 3)
+  local offset = ((i - 1) * 4)
   local windowMs = tonumber(ARGV[offset + 1])
   local cost = tonumber(ARGV[offset + 3])
-  redis.call("INCRBY", bucketKeys[i], cost)
-  redis.call("PEXPIRE", bucketKeys[i], math.max(windowMs * 2, 1000))
+  local nonce = ARGV[offset + 4]
+  redis.call("ZADD", KEYS[i], now, nonce .. ":" .. tostring(cost))
+  redis.call("PEXPIRE", KEYS[i], math.max(windowMs * 2, 1000))
 end
 
 return {1, 0, 0}
@@ -179,7 +193,7 @@ export async function consumeProviderQuota(input: {
     }
     const digest = createHash("sha256").update(rawIdentity).digest("hex");
     keys.push(prefix + policy.provider + ":" + policy.operation + ":" + dimension.scope + ":" + digest);
-    args.push(dimension.windowMs, dimension.limit, dimension.cost);
+    args.push(dimension.windowMs, dimension.limit, dimension.cost, randomUUID());
   }
 
   const result = await input.redis.eval(REDIS_PROVIDER_QUOTA_SCRIPT, keys.length, ...keys, ...args);
