@@ -9,6 +9,19 @@ import type {
   EmailThread,
 } from "./types.js";
 
+export type UnipileEmailQuotaGate = (operation: string, account: ConnectedAccount) => Promise<void>;
+
+function unipileEmailQuotaOperation(path: string, method = "GET"): string {
+  const pathname = path.split("?")[0] ?? path;
+  const verb = method.toUpperCase();
+  if (/^\/v2\/[^/]+\/folders$/.test(pathname) && verb === "GET") return "folders.list";
+  if (/^\/v2\/[^/]+\/folders\/[^/]+\/emails$/.test(pathname) && verb === "GET") return "emails.list";
+  if (/^\/v2\/[^/]+\/emails\/send$/.test(pathname) && verb === "POST") return "emails.send";
+  if (/^\/v2\/[^/]+\/emails\/[^/]+\/(?:read|unread|modify)$/.test(pathname) && verb === "POST") return "emails.modify";
+  if (/^\/v2\/[^/]+\/emails\/[^/]+$/.test(pathname) && verb === "GET") return "emails.get";
+  throw new Error("Unmapped Unipile email quota operation");
+}
+
 type Page<T> = { items?: T[]; data?: T[]; next_cursor?: string | null; cursor?: string | null };
 type UnipileFolder = { id: string; name?: string; role?: string; unread_count?: number; total_count?: number };
 type UnipileEmail = {
@@ -42,9 +55,13 @@ function header(email: UnipileEmail, name: string): string | undefined {
 }
 
 export class UnipileEmailAdapter implements EmailProviderAdapter {
-  constructor(private readonly fetcher: typeof fetch = fetch) {}
+  constructor(
+    private readonly fetcher: typeof fetch = fetch,
+    private readonly quotaGate?: UnipileEmailQuotaGate,
+  ) {}
 
-  private request<T>(path: string, init: RequestInit = {}) {
+  private async request<T>(account: ConnectedAccount, path: string, init: RequestInit = {}) {
+    await this.quotaGate?.(unipileEmailQuotaOperation(path, init.method), account);
     return unipileRequest<T>(path, init, this.fetcher);
   }
   private folderEmailsPath(account: ConnectedAccount, folderId: string, query: URLSearchParams) {
@@ -53,7 +70,7 @@ export class UnipileEmailAdapter implements EmailProviderAdapter {
   }
 
   async listFolders(account: ConnectedAccount): Promise<EmailFolder[]> {
-    const page = await this.request<Page<UnipileFolder>>(
+    const page = await this.request<Page<UnipileFolder>>(account,
       "/v2/" + encodeURIComponent(account.externalAccountId) + "/folders?limit=100",
     );
     return rows(page).map((folder) => ({
@@ -71,7 +88,7 @@ export class UnipileEmailAdapter implements EmailProviderAdapter {
     const params = new URLSearchParams({ limit: String(Math.min(Math.max(input.limit, 1), 100)) });
     if (input.cursor) params.set("cursor", input.cursor);
     if (input.query) params.set("search", input.query);
-    const page = await this.request<Page<UnipileEmail>>(this.folderEmailsPath(input.account, folderId, params));
+    const page = await this.request<Page<UnipileEmail>>(input.account, this.folderEmailsPath(input.account, folderId, params));
     const grouped = new Map<string, EmailThread>();
     for (const email of rows(page)) {
       const threadId = email.thread_id ?? email.id;
@@ -110,6 +127,7 @@ export class UnipileEmailAdapter implements EmailProviderAdapter {
     });
     if (input.cursor) params.set("cursor", input.cursor);
     const page = await this.request<Page<UnipileEmail>>(
+      input.account,
       this.folderEmailsPath(input.account, selectedFolder, params),
     );
     const owner = input.account.address?.toLowerCase();
@@ -139,6 +157,7 @@ export class UnipileEmailAdapter implements EmailProviderAdapter {
   }
 
   async getAttachment(input: { account: ConnectedAccount; messageId: string; attachmentId: string }) {
+    await this.quotaGate?.("attachments.get", input.account);
     const url = unipileOrigin() + "/v2/" + encodeURIComponent(input.account.externalAccountId) +
       "/emails/" + encodeURIComponent(input.messageId) +
       "/attachments/" + encodeURIComponent(input.attachmentId);
@@ -226,6 +245,7 @@ export class UnipileEmailAdapter implements EmailProviderAdapter {
       body = form;
     }
     const result = await this.request<{ id?: string; thread_id?: string; date?: string }>(
+      input.account,
       "/v2/" + encodeURIComponent(input.account.externalAccountId) + "/emails/send",
       {
         method: "POST",
@@ -247,6 +267,7 @@ export class UnipileEmailAdapter implements EmailProviderAdapter {
 
   async reply(input: EmailComposeInput & { inReplyTo: string }) {
     const original = await this.request<UnipileEmail>(
+      input.account,
       "/v2/" + encodeURIComponent(input.account.externalAccountId) + "/emails/" + encodeURIComponent(input.inReplyTo),
     );
     const messageId = header(original, "Message-ID") ?? input.inReplyTo;
@@ -331,6 +352,7 @@ export class UnipileEmailAdapter implements EmailProviderAdapter {
 
   async markRead(input: { account: ConnectedAccount; messageIds: string[]; read: boolean }) {
     await Promise.all(input.messageIds.map((id) => this.request(
+      input.account,
       "/v2/" + encodeURIComponent(input.account.externalAccountId) + "/emails/" + encodeURIComponent(id) + (input.read ? "/read" : "/unread"),
       { method: "POST" },
     )));
@@ -347,6 +369,7 @@ export class UnipileEmailAdapter implements EmailProviderAdapter {
         limit: 100,
       });
       await Promise.all(messages.items.map((message) => this.request(
+        input.account,
         "/v2/" + encodeURIComponent(input.account.externalAccountId) + "/emails/" + encodeURIComponent(message.externalMessageId) + "/modify",
         { method: "POST", body: JSON.stringify({ folders_ids: [archiveFolder.id] }) },
       )));
