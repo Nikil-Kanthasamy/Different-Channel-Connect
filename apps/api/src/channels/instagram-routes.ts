@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { Router, type RequestHandler } from "express";
 import { Prisma, PrismaClient, Provider } from "@prisma/client";
 import { z } from "zod";
@@ -5,6 +6,7 @@ import { configuredProviderAccountMaximum, evaluateAccountCapacity, ProviderAcco
 import { getInstagramProfile, refreshInstagramLongLivedToken, sendInstagramReaction } from "./instagram-cloud.js";
 import { decodeActiveEncryptionKey, decodeEncryptionKeyring, decryptSecret, encryptSecret } from "../security/token-crypto.js";
 import { ProviderRateLimitError } from "../email/http-response.js";
+import { ProviderQuotaUnavailableError } from "../security/provider-quota.js";
 import type { ConnectedAccount } from "./adapter.js";
 import type { MessagingQuotaGate } from "./messaging-registry.js";
 
@@ -20,6 +22,15 @@ const connectSchema = z.object({
   accessToken: z.string().trim().min(20).max(4096),
   displayName: z.string().trim().min(1).max(200).optional(),
 });
+
+function quotaAccount(tenantId: string, externalAccountId: string): ConnectedAccount {
+  return {
+    provider: "instagram",
+    externalAccountId,
+    capabilities: [],
+    metadata: { tenantId },
+  };
+}
 
 function openAccessToken(cipher: Uint8Array | null): string {
   if (!cipher) throw new Error("Instagram access token is not configured for this account");
@@ -54,11 +65,16 @@ export function createInstagramRouter(
     });
     let refreshed;
     try {
+      await quotaGate?.("instagram", "token.refresh", quotaAccount(account.tenantId, account.id), account.id);
       refreshed = await refreshInstagramLongLivedToken(openAccessToken(credential?.accessTokenCipher ?? null), fetcher);
     } catch (error) {
       if (error instanceof ProviderRateLimitError) {
         if (error.retryAfterMs !== undefined) response.setHeader("Retry-After", String(Math.max(0, Math.ceil(error.retryAfterMs / 1000))));
         response.status(429).json({ error: "Instagram is rate limiting token refresh. Please retry later." });
+        return;
+      }
+      if (error instanceof ProviderQuotaUnavailableError) {
+        response.status(503).json({ error: "Instagram quota service is temporarily unavailable. Retry token refresh later." });
         return;
       }
       response.status(400).json({ error: "Instagram token refresh failed. Reconnect the account or verify its permissions." });
@@ -108,11 +124,17 @@ export function createInstagramRouter(
     const version = process.env.INSTAGRAM_GRAPH_API_VERSION || "";
     let profile;
     try {
+      const tokenIdentity = createHash("sha256").update(parsed.data.accessToken).digest("hex");
+      await quotaGate?.("instagram", "profile.verify", quotaAccount(auth.tenantId, tokenIdentity), tokenIdentity);
       profile = await getInstagramProfile(parsed.data.accessToken, version, fetcher);
     } catch (error) {
       if (error instanceof ProviderRateLimitError) {
         if (error.retryAfterMs !== undefined) response.setHeader("Retry-After", String(Math.max(0, Math.ceil(error.retryAfterMs / 1000))));
         response.status(429).json({ error: "Instagram is rate limiting connection verification. Please retry later." });
+        return;
+      }
+      if (error instanceof ProviderQuotaUnavailableError) {
+        response.status(503).json({ error: "Instagram quota service is temporarily unavailable. Retry connection verification later." });
         return;
       }
       response.status(400).json({ error: "Instagram token verification failed. Check the access token and permissions." });
