@@ -321,3 +321,33 @@ export async function consumeProviderQuotaFailClosed(
   if (decision.status === "configuration_error") throw new ProviderQuotaUnavailableError(provider);
   return decision;
 }
+
+
+/**
+ * Gate behavior follows rollout mode: enforce fails closed, while shadow never
+ * blocks provider traffic when Redis or an identity is temporarily unavailable.
+ * Shadow failures are warned without emitting raw tenant/account/resource IDs.
+ */
+export async function consumeProviderQuotaForGate(
+  service: ProviderQuotaService,
+  provider: ProviderQuotaProvider,
+  operation: string,
+  identity: ProviderQuotaIdentity,
+): Promise<ProviderQuotaDecision> {
+  try {
+    const decision = await service.consume(provider, operation, identity);
+    if (decision.status === "configuration_error" && service.mode === "shadow") {
+      console.warn("Provider quota shadow evaluation skipped because a configured identity is missing", { provider, operation });
+      return { status: "allowed" };
+    }
+    if (decision.status === "configuration_error") throw new ProviderQuotaUnavailableError(provider);
+    return decision;
+  } catch (error) {
+    if (service.mode === "shadow") {
+      console.warn("Provider quota shadow evaluation unavailable; allowing provider request", { provider, operation });
+      return { status: "allowed" };
+    }
+    if (error instanceof ProviderQuotaUnavailableError) throw error;
+    throw new ProviderQuotaUnavailableError(provider);
+  }
+}
