@@ -43,6 +43,7 @@ import { startSessionCleanupWorker } from "./security/session-cleanup-worker.js"
 import { isEncryptionKeyringConfigured } from "./security/token-crypto.js";
 import { isWhatsAppProviderConfigured } from "./provider-readiness.js";
 import { createProviderQuotaService, consumeProviderQuotaForGate, parseProviderQuotaMode, type ProviderQuotaDecision, type ProviderQuotaProvider } from "./security/provider-quota.js";
+import { createProviderQuotaTelemetry } from "./security/provider-quota-telemetry.js";
 import { ProviderRateLimitError } from "./email/http-response.js";
 
 const app = express();
@@ -57,12 +58,31 @@ const redis = process.env.REDIS_URL
 // Validate explicit provider quota policy before accepting traffic; enabled policies require shared Redis.
 const providerQuotaMode = parseProviderQuotaMode(process.env.PROVIDER_QUOTA_MODE);
 const providerQuotaService = createProviderQuotaService(redis, process.env.PROVIDER_QUOTA_POLICIES_JSON, providerQuotaMode);
+const providerQuotaTelemetry = createProviderQuotaTelemetry(redis);
 function logProviderQuotaShadowLimit(provider: ProviderQuotaProvider, operation: string, decision: ProviderQuotaDecision): boolean {
+  if (decision.status === "limited") {
+    console.warn("Provider quota limit reached", { provider, operation, scope: decision.scope, retryAfterMs: decision.retryAfterMs });
+    return false;
+  }
   if (decision.status !== "shadow_limited") return false;
   console.warn("Provider quota shadow limit observed", {
     provider, operation, scope: decision.scope, retryAfterMs: decision.retryAfterMs,
   });
   return true;
+}
+async function consumeAndRecordProviderQuota(
+  provider: ProviderQuotaProvider,
+  operation: string,
+  identity: import("./security/provider-quota.js").ProviderQuotaIdentity,
+): Promise<ProviderQuotaDecision> {
+  try {
+    const decision = await consumeProviderQuotaForGate(providerQuotaService, provider, operation, identity);
+    await providerQuotaTelemetry.record(provider, operation, decision.status);
+    return decision;
+  } catch (error) {
+    await providerQuotaTelemetry.record(provider, operation, "unavailable");
+    throw error;
+  }
 }
 if (providerQuotaService.requiresScope("gmail", "application") && !process.env.GOOGLE_CLOUD_PROJECT_ID?.trim()) {
   throw new Error("GOOGLE_CLOUD_PROJECT_ID is required for enabled Gmail application-scope quota policies");
@@ -71,7 +91,7 @@ if (providerQuotaService.requiresScope("gmail", "application") && !process.env.G
 // Limits and operation costs come only from operator-supplied policy; this code invents no provider defaults.
 const gmailQuotaGate = async (operation: string, account: import("./channels/adapter.js").ConnectedAccount) => {
   const tenantId = account.metadata?.tenantId;
-  const decision = await consumeProviderQuotaForGate(providerQuotaService, "gmail", operation, {
+  const decision = await consumeAndRecordProviderQuota("gmail", operation, {
     application: process.env.GOOGLE_CLOUD_PROJECT_ID,
     tenant: typeof tenantId === "string" ? tenantId : undefined,
     account: account.externalAccountId,
@@ -91,7 +111,7 @@ if (providerQuotaService.requiresScope("microsoft_graph", "application") && !pro
 }
 const microsoftGraphQuotaGate = async (operation: string, account: import("./channels/adapter.js").ConnectedAccount) => {
   const tenantId = account.metadata?.tenantId;
-  const decision = await consumeProviderQuotaForGate(providerQuotaService, "microsoft_graph", operation, {
+  const decision = await consumeAndRecordProviderQuota("microsoft_graph", operation, {
     application: process.env.MICROSOFT_CLIENT_ID,
     tenant: typeof tenantId === "string" ? tenantId : undefined,
     account: account.externalAccountId,
@@ -120,7 +140,7 @@ if (providerQuotaService.requiresScope("unipile", "application") && !process.env
 }
 const unipileEmailQuotaGate = async (operation: string, account: import("./channels/adapter.js").ConnectedAccount) => {
   const tenantId = account.metadata?.tenantId;
-  const decision = await consumeProviderQuotaForGate(providerQuotaService, "unipile", operation, {
+  const decision = await consumeAndRecordProviderQuota("unipile", operation, {
     application: process.env.UNIPILE_DSN,
     tenant: typeof tenantId === "string" ? tenantId : undefined,
     account: account.externalAccountId,
@@ -142,7 +162,7 @@ const nativeEmailQuotaGate = async (
   serverHost: string,
 ) => {
   const tenantId = account.metadata?.tenantId;
-  const decision = await consumeProviderQuotaForGate(providerQuotaService, provider, operation, {
+  const decision = await consumeAndRecordProviderQuota(provider, operation, {
     application: serverHost,
     tenant: typeof tenantId === "string" ? tenantId : undefined,
     account: account.externalAccountId,
@@ -261,6 +281,7 @@ app.get("/api/v1/providers/readiness", (_request, response) => {
     },
     proactiveQuotaPoliciesConfigured: providerQuotaService.configuredPolicyCount > 0,
       proactiveQuotaMode: providerQuotaService.mode,
+      quotaMetricsRetentionDays: 90,
     note: "Readiness indicates valid configuration presence only; it does not verify credentials or provider connectivity.",
   });
 });
