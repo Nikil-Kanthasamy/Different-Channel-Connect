@@ -49,6 +49,9 @@ export type ProviderQuotaDecision =
   | { status: "shadow_unavailable" }
   | { status: "configuration_error"; message: string };
 
+/** Decision shape exposed to adapter gates after configuration errors are normalized. */
+export type ProviderQuotaGateDecision = Exclude<ProviderQuotaDecision, { status: "configuration_error"; message: string }>;
+
 const PROVIDERS = new Set<ProviderQuotaProvider>([
   "gmail", "microsoft_graph", "whatsapp", "instagram", "telegram", "linkedin", "unipile", "imap", "smtp",
 ]);
@@ -334,7 +337,7 @@ export async function consumeProviderQuotaForGate(
   provider: ProviderQuotaProvider,
   operation: string,
   identity: ProviderQuotaIdentity,
-): Promise<ProviderQuotaDecision> {
+): Promise<ProviderQuotaGateDecision> {
   try {
     const decision = await service.consume(provider, operation, identity);
     if (decision.status === "configuration_error" && service.mode === "shadow") {
