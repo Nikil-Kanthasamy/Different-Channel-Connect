@@ -19,9 +19,9 @@ Do not add guessed global limits or treat a published example limit as a univers
 | Unipile | Method-level limits are configurable in the Unipile dashboard and apply per connected account and route; upstream providers also retain their own restrictions. | Treat the Unipile dashboard as the configuration source for the deployed plan. Distinguish Unipile method throttling from upstream provider throttling. |
 | Native IMAP/SMTP | Limits are determined by the mailbox host, server, account, connection policy, and operation. There is no cross-vendor quota. | Require operator-supplied host/vendor policy. Bound concurrent connections and operation rates per account/server; never infer a universal IMAP/SMTP quota. |
 
-## Implemented quota primitive and Gmail adapter integration
+## Implemented provider quota primitive and adapter integration
 
-The API now contains `apps/api/src/security/provider-quota.ts` and focused tests. This is an opt-in enforcement primitive integrated with Gmail, Microsoft Graph, and Unipile email operations, not a completed multi-provider rollout:
+The API now contains `apps/api/src/security/provider-quota.ts` and focused tests. This is an opt-in enforcement primitive wired to explicit operations across email, social messaging, and LinkedIn publishing; the call-site list and known exclusions below define its actual coverage:
 
 - Policies are parsed from explicit JSON supplied by a future configuration integration. Each provider/operation must explicitly set `enabled` and define one to four scope dimensions.
 - Each dimension supplies a positive integer `limit`, `windowMs`, and optional `cost` (default 1). `cost` supports provider-defined units such as Gmail quota units; it is not automatically inferred from an HTTP path or method. A `bucket` name lets distinct operations share a project/account quota; shared buckets must agree on limit and window.
@@ -50,11 +50,11 @@ A future proactive limiter should support all of the following without conflatin
 
 ## Rollout sequence
 
-1. Inventory every remaining native and social-channel adapter operation and its actual provider endpoint.
+1. Inventory remaining provider API operations and their actual endpoints, including OAuth/profile/webhook setup and inbound media retrieval.
 2. Collect the applicable limits from each provider application/dashboard and the connected-account tier; store their provenance and expiry/review date.
 3. Implement a pure policy parser/validator and unit tests before connecting it to provider calls.
 4. Add Redis atomic multi-dimensional budget consumption and deterministic tests for concurrency, window boundaries, reset behavior, missing policies, and Redis unavailability.
-5. Extend adapter-boundary enforcement to the remaining providers only after endpoint and operation identity are verified; ensure retries and idempotency reservations are not consumed twice.
+5. Add quota gates to remaining provider operations only after endpoint and operation identity are verified; ensure retries and idempotency reservations are not consumed twice.
 6. Run shadow mode and compare predicted throttles with provider response headers and actual 429s.
 7. Enable enforcement per provider and operation only after the operator reviews the measured impact and configured values.
 
