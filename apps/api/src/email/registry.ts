@@ -1,9 +1,8 @@
 import type { ConnectedAccount } from "../channels/adapter.js";
 import { GmailAdapter, type GmailQuotaGate } from "./google-adapter.js";
 import { MicrosoftGraphAdapter, type MicrosoftGraphQuotaGate } from "./microsoft-adapter.js";
-import { NativeImapSmtpAdapter } from "./native-imap-smtp-adapter.js";
 import { UnipileEmailAdapter, type UnipileEmailQuotaGate } from "./unipile-email-adapter.js";
-import type { NativeImapSmtpCredentials } from "./native-imap-smtp-adapter.js";
+import { NativeImapSmtpAdapter, type NativeEmailQuotaGate, type NativeImapSmtpCredentials } from "./native-imap-smtp-adapter.js";
 import type { EmailProviderAdapter } from "./types.js";
 
 export interface EmailAccessTokenResolver {
@@ -16,9 +15,10 @@ export function createEmailAdapterRegistry(
   gmailQuotaGate?: GmailQuotaGate,
   microsoftGraphQuotaGate?: MicrosoftGraphQuotaGate,
   unipileEmailQuotaGate?: UnipileEmailQuotaGate,
+  nativeEmailQuotaGate?: NativeEmailQuotaGate,
 ) {
   const unipile = new UnipileEmailAdapter(fetch, unipileEmailQuotaGate);
-  const native = resolveNativeCredentials ? new NativeImapSmtpAdapter(resolveNativeCredentials) : undefined;
+  const native = resolveNativeCredentials ? new NativeImapSmtpAdapter(resolveNativeCredentials, nativeEmailQuotaGate) : undefined;
   const adapters: Record<"gmail" | "outlook", EmailProviderAdapter> = {
     gmail: new GmailAdapter(resolveAccessToken, fetch, gmailQuotaGate),
     outlook: new MicrosoftGraphAdapter(resolveAccessToken, fetch, microsoftGraphQuotaGate),
