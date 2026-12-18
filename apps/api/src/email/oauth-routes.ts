@@ -12,6 +12,7 @@ import {
   exchangeGoogleCode,
   exchangeMicrosoftCode,
   fetchEmailOAuthProfile,
+  ProviderAuthorizationError,
   verifyOAuthState,
 } from "./oauth.js";
 
@@ -168,6 +169,16 @@ export function createEmailOAuthRouter(prisma: PrismaClient, requireAuth: Reques
         if (error instanceof ProviderRateLimitError) {
           if (error.retryAfterMs !== undefined) response.setHeader("Retry-After", String(Math.ceil(error.retryAfterMs / 1000)));
           response.status(429).json({ error: "Mailbox profile lookup was rate limited. Retry this callback; saved tokens will be reused." });
+          return;
+        }
+        if (error instanceof ProviderAuthorizationError) {
+          await prisma.oAuthAttempt.updateMany({
+            where: { id: attempt.id, accessTokenCipher: { not: null } },
+            data: { accessTokenCipher: null, refreshTokenCipher: null, tokenExpiresAt: null, tokenScopes: [] },
+          });
+          const appUrl = new URL("/", process.env.APP_BASE_URL || "http://localhost:5173");
+          appUrl.searchParams.set("error", "Mailbox authorization was rejected. Reconnect the mailbox and grant the requested permissions.");
+          response.redirect(303, appUrl.toString());
           return;
         }
         response.status(503).json({ error: "Mailbox profile lookup failed temporarily. Retry this callback; saved tokens will be reused." });
