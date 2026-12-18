@@ -2,6 +2,7 @@ import express, { Router, type RequestHandler } from "express";
 import { PrismaClient, Provider } from "@prisma/client";
 import { decodeEncryptionKeyring, decryptSecret } from "../security/token-crypto.js";
 import { ProviderRateLimitError } from "../email/http-response.js";
+import { ProviderQuotaUnavailableError } from "../security/provider-quota.js";
 import { uploadWhatsAppMedia } from "./whatsapp-cloud.js";
 import type { ConnectedAccount } from "./adapter.js";
 import type { MessagingQuotaGate } from "./messaging-registry.js";
@@ -77,6 +78,10 @@ export function createWhatsAppUploadRouter(
           byteSize: result.byteSize,
         });
       } catch (error) {
+        if (error instanceof ProviderQuotaUnavailableError) {
+          response.status(503).json({ error: "WhatsApp quota service is unavailable" });
+          return;
+        }
         if (error instanceof ProviderRateLimitError) {
           if (error.retryAfterMs !== undefined) response.setHeader("Retry-After", String(Math.max(0, Math.ceil(error.retryAfterMs / 1000))));
           response.status(429).json({ error: "WhatsApp is rate limiting media uploads. Please retry later." });
