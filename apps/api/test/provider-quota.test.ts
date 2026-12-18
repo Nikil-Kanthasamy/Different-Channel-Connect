@@ -19,7 +19,7 @@ describe("provider quota policy parsing", () => {
   });
 
   it("rejects malformed configuration and unsafe implicit defaults", () => {
-    for (const serialized of ["{", "{}", JSON.stringify([{ ...policy, enabled: undefined }]), JSON.stringify([{ ...policy, dimensions: [] }]), JSON.stringify([{ ...policy, dimensions: [{ scope: "account", limit: 0, windowMs: 1000 }] }])]) {
+    for (const serialized of ["{", "{}", JSON.stringify([{ ...policy, enabled: undefined }]), JSON.stringify([{ ...policy, dimensions: [] }]), JSON.stringify([{ ...policy, dimensions: [{ scope: "account", limit: 0, windowMs: 1000 }] }]), JSON.stringify([{ ...policy, dimensions: [{ scope: "account", limit: 1, windowMs: Number.MAX_SAFE_INTEGER }] }])]) {
       assert.throws(() => parseProviderQuotaPolicies(serialized));
     }
   });
