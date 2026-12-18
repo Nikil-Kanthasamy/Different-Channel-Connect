@@ -1,4 +1,4 @@
-import { Router, type RequestHandler } from "express";
+import { Router, type RequestHandler, type Response } from "express";
 import { Prisma, PrismaClient } from "@prisma/client";
 import { z } from "zod";
 import type { ConnectedAccount } from "./adapter.js";
@@ -13,6 +13,19 @@ import {
 import type { MessagingAdapterRegistry } from "./messaging-registry.js";
 
 const SOCIAL = ["WHATSAPP", "INSTAGRAM", "LINKEDIN", "TELEGRAM"] as const;
+
+function respondMessagingQuotaError(response: Response, error: unknown): boolean {
+  if (error instanceof ProviderQuotaUnavailableError) {
+    response.status(503).json({ error: "Messaging provider quota service is unavailable" });
+    return true;
+  }
+  if (error instanceof ProviderRateLimitError) {
+    if (error.retryAfterMs !== undefined) response.setHeader("Retry-After", String(Math.max(1, Math.ceil(error.retryAfterMs / 1000))));
+    response.status(429).json({ error: "The messaging provider is rate limiting requests", retryAfterMs: error.retryAfterMs });
+    return true;
+  }
+  return false;
+}
 
 export type MessagingProviderOperation = "conversations" | "messages" | "send";
 
@@ -87,6 +100,7 @@ export function createMessagingRouter(prisma: PrismaClient, requireAuth: Request
       });
       response.json(result);
     } catch (error) {
+      if (respondMessagingQuotaError(response, error)) return;
       const safeError = messagingProviderErrorResponse("conversations");
       response.status(safeError.status).json({ error: safeError.error });
     }
@@ -105,6 +119,7 @@ export function createMessagingRouter(prisma: PrismaClient, requireAuth: Request
       });
       response.json(result);
     } catch (error) {
+      if (respondMessagingQuotaError(response, error)) return;
       const safeError = messagingProviderErrorResponse("messages");
       response.status(safeError.status).json({ error: safeError.error });
     }
