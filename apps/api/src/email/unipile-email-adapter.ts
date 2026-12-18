@@ -276,6 +276,7 @@ export class UnipileEmailAdapter implements EmailProviderAdapter {
 
   async replyAll(input: EmailComposeInput & { inReplyTo: string }) {
     const original = await this.request<UnipileEmail>(
+      input.account,
       "/v2/" + encodeURIComponent(input.account.externalAccountId) + "/emails/" + encodeURIComponent(input.inReplyTo),
     );
     const sender = addresses(original.from_attendee ? [original.from_attendee] : []);
@@ -299,6 +300,7 @@ export class UnipileEmailAdapter implements EmailProviderAdapter {
 
   async forward(input: EmailComposeInput & { forwardedMessageId: string }) {
     const original = await this.request<UnipileEmail>(
+      input.account,
       "/v2/" + encodeURIComponent(input.account.externalAccountId) + "/emails/" + encodeURIComponent(input.forwardedMessageId),
     );
     const forwarded = [
