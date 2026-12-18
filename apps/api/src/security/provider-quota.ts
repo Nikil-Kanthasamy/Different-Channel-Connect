@@ -59,6 +59,7 @@ function positiveInteger(value: unknown): value is number {
 
 /** Parse explicit operator policy only. Missing configuration never creates an implicit provider limit. */
 export function parseProviderQuotaPolicies(serialized: string): ProviderQuotaPolicy[] {
+  if (serialized.length > 65_536) throw new Error("PROVIDER_QUOTA_POLICIES_JSON exceeds 64 KiB");
   let parsed: unknown;
   try {
     parsed = JSON.parse(serialized);
@@ -150,9 +151,12 @@ for i = 1, count do
   if effective + cost > limit then
     local remaining = limit - current - cost
     local waitMs = windowMs - elapsed
-    if previous > 0 and remaining > 0 then
+    if remaining > 0 and previous > 0 then
       local retainedFraction = remaining / previous
       waitMs = windowMs - elapsed - (windowMs * retainedFraction)
+    elseif current > 0 then
+      local retainedFraction = math.max(0, math.min(1, (limit - cost) / current))
+      waitMs = (windowMs - elapsed) + (windowMs * (1 - retainedFraction))
     end
     if waitMs > retryAfter then
       retryAfter = math.max(1, math.ceil(waitMs))
