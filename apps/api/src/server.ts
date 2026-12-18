@@ -32,7 +32,7 @@ import { createWhatsAppMediaRouter } from "./channels/whatsapp-media.js";
 import { createInstagramMediaRouter, startInstagramMediaRetentionWorker } from "./channels/instagram-media.js";
 import { createWhatsAppUploadRouter } from "./channels/whatsapp-upload-routes.js";
 import { startWhatsAppWebhookRecoveryWorker } from "./channels/whatsapp-webhook-recovery.js";
-import { createLegacyMessagingAdapterRegistry } from "./channels/messaging-registry.js";
+import { createLegacyMessagingAdapterRegistry, type MessagingQuotaGate } from "./channels/messaging-registry.js";
 import { createSenderRuleRouter } from "./channels/sender-rule-routes.js";
 import { handleUnipileWebhook, unipileWebhookErrorResponse } from "./channels/unipile-webhook.js";
 import { startUnipileWebhookRecoveryWorker } from "./channels/unipile-webhook-recovery.js";
@@ -102,6 +102,12 @@ const microsoftGraphQuotaGate = async (operation: string, account: import("./cha
     throw new Error("Microsoft Graph provider quota policy identity is incomplete: " + decision.message);
   }
 };
+if ((providerQuotaService.requiresScope("whatsapp", "application") || providerQuotaService.requiresScope("instagram", "application")) && !process.env.META_APP_ID?.trim()) {
+  throw new Error("META_APP_ID is required for enabled Meta messaging application-scope quota policies");
+}
+if (providerQuotaService.requiresScope("telegram", "application") && !process.env.TELEGRAM_QUOTA_APPLICATION_ID?.trim()) {
+  throw new Error("TELEGRAM_QUOTA_APPLICATION_ID is required for enabled Telegram application-scope quota policies");
+}
 if (providerQuotaService.requiresScope("unipile", "application") && !process.env.UNIPILE_DSN?.trim()) {
   throw new Error("UNIPILE_DSN is required for enabled Unipile application-scope quota policies");
 }
@@ -124,6 +130,35 @@ const unipileEmailQuotaGate = async (operation: string, account: import("./chann
     throw new Error("Unipile email quota policy identity is incomplete: " + decision.message);
   }
 };
+const messagingQuotaGate: MessagingQuotaGate = async (provider, operation, account, resource) => {
+  const tenantId = account.metadata?.tenantId;
+  const application = provider === "whatsapp" || provider === "instagram"
+    ? process.env.META_APP_ID
+    : provider === "telegram"
+      ? process.env.TELEGRAM_QUOTA_APPLICATION_ID
+      : provider === "unipile"
+        ? process.env.UNIPILE_DSN
+        : provider === "linkedin"
+          ? process.env.LINKEDIN_CLIENT_ID
+          : undefined;
+  const decision = await providerQuotaService.consume(provider, operation, {
+    application,
+    tenant: typeof tenantId === "string" ? tenantId : undefined,
+    account: account.externalAccountId,
+    resource: resource ?? account.externalAccountId,
+  });
+  if (decision.status === "limited") {
+    throw new ProviderRateLimitError(
+      provider.toUpperCase(),
+      String(Math.ceil(decision.retryAfterMs / 1000)),
+      "Configured application quota exceeded",
+    );
+  }
+  if (decision.status === "configuration_error") {
+    throw new Error(provider + " messaging quota policy identity is incomplete: " + decision.message);
+  }
+};
+
 if (redis) {
   configureRedisEmailSyncTelemetry({
     hincrby: (key, field, increment) => redis.hincrby(key, field, increment),
@@ -317,7 +352,7 @@ app.use("/api/v1", createWhatsAppRouter(prisma, requireAuth));
 app.use("/api/v1", createInstagramRouter(prisma, requireAuth));
 
 app.use("/api/v1", createTelegramRouter(prisma, requireAuth));
-app.use("/api/v1", createMessagingRouter(prisma, requireAuth, createLegacyMessagingAdapterRegistry(prisma)));
+app.use("/api/v1", createMessagingRouter(prisma, requireAuth, createLegacyMessagingAdapterRegistry(prisma, messagingQuotaGate)));
 app.use("/api/v1", createSenderRuleRouter(prisma, requireAuth));
 app.use("/api/v1", createNativeImapRouter(prisma, requireAuth));
 app.use("/api/v1", createEmailInboxRouter(prisma, requireAuth, gmailQuotaGate, microsoftGraphQuotaGate, unipileEmailQuotaGate));
