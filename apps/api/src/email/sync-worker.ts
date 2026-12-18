@@ -393,8 +393,6 @@ export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWor
       address: account.emailAddress ?? undefined,
       capabilities: definition.capabilities,
       metadata: {
-        channelAccountId: account.id,
-        tenantId: account.tenantId,
         ...(account.metadata && typeof account.metadata === "object" && !Array.isArray(account.metadata)
           ? account.metadata as Record<string, unknown>
           : {}),
