@@ -82,6 +82,29 @@ describe("provider quota service configuration", () => {
   });
 });
 
+describe("fail-closed provider quota service errors", () => {
+  it("converts Redis failures into a typed unavailable error", async () => {
+    const service = createProviderQuotaService({ async eval() { throw new Error("Redis connection reset"); } }, JSON.stringify([policy]));
+    await assert.rejects(
+      consumeProviderQuotaFailClosed(service, "gmail", policy.operation, { application: "project", account: "mailbox" }),
+      (error: unknown) => error instanceof ProviderQuotaUnavailableError,
+    );
+  });
+
+  it("converts incomplete configured identities into a typed unavailable error", async () => {
+    const service = createProviderQuotaService({ async eval() { return [1, 0, 0]; } }, JSON.stringify([policy]));
+    await assert.rejects(
+      consumeProviderQuotaFailClosed(service, "gmail", policy.operation, { application: "project" }),
+      (error: unknown) => error instanceof ProviderQuotaUnavailableError,
+    );
+  });
+
+  it("preserves explicit unconfigured and disabled decisions", async () => {
+    const service = createProviderQuotaService(undefined, "");
+    assert.deepEqual(await consumeProviderQuotaFailClosed(service, "gmail", policy.operation, {}), { status: "unconfigured" });
+  });
+});
+
 describe("Redis provider quota consumption", () => {
   it("does not enforce a guessed policy when none is configured", async () => {
     let calls = 0;
