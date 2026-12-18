@@ -51,6 +51,7 @@ describe("provider quota service configuration", () => {
   it("starts with no policies when the environment variable is absent", () => {
     const service = createProviderQuotaService(undefined, undefined);
     assert.equal(service.configuredPolicyCount, 0);
+    assert.equal(service.requiresScope("gmail", "application"), false);
   });
 
   it("validates policy JSON at construction and requires Redis for enabled policies", () => {
@@ -58,9 +59,18 @@ describe("provider quota service configuration", () => {
     assert.throws(() => createProviderQuotaService(undefined, JSON.stringify([policy])), /REDIS_URL/);
   });
 
+  it("reports enabled provider scopes so required project identity can be validated at startup", () => {
+    const service = createProviderQuotaService({ async eval() { return [1, 0, 0]; } }, JSON.stringify([policy]));
+    assert.equal(service.requiresScope("gmail", "application"), true);
+    assert.equal(service.requiresScope("gmail", "account"), true);
+    assert.equal(service.requiresScope("gmail", "tenant"), false);
+    assert.equal(service.requiresScope("microsoft_graph", "application"), false);
+  });
+
   it("registers explicitly disabled policies without requiring Redis", async () => {
     const service = createProviderQuotaService(undefined, JSON.stringify([{ ...policy, enabled: false }]));
     assert.equal(service.configuredPolicyCount, 0);
+    assert.equal(service.requiresScope("gmail", "application"), false);
     assert.deepEqual(await service.consume("gmail", policy.operation, { application: "p", account: "a" }), { status: "disabled" });
     assert.deepEqual(await service.consume("gmail", "unlisted.operation", {}), { status: "unconfigured" });
   });
