@@ -62,7 +62,7 @@ const gmailQuotaGate = async (operation: string, account: import("./channels/ada
   const accountId = account.metadata?.channelAccountId;
   const tenantId = account.metadata?.tenantId;
   const decision = await providerQuotaService.consume("gmail", operation, {
-    application: "different-channel-connect",
+    application: process.env.GOOGLE_CLOUD_PROJECT_ID,
     tenant: typeof tenantId === "string" ? tenantId : undefined,
     account: typeof accountId === "string" ? accountId : undefined,
     resource: typeof accountId === "string" ? accountId : undefined,
