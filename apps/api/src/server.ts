@@ -43,6 +43,7 @@ import { startSessionCleanupWorker } from "./security/session-cleanup-worker.js"
 import { isEncryptionKeyringConfigured } from "./security/token-crypto.js";
 import { isWhatsAppProviderConfigured } from "./provider-readiness.js";
 import { createProviderQuotaService } from "./security/provider-quota.js";
+import { ProviderRateLimitError } from "./email/http-response.js";
 
 const app = express();
 // Forwarded client addresses are trusted only from explicitly configured proxy IPs/CIDRs.
@@ -55,6 +56,28 @@ const redis = process.env.REDIS_URL
   : undefined;
 // Validate explicit provider quota policy before accepting traffic; enabled policies require shared Redis.
 const providerQuotaService = createProviderQuotaService(redis, process.env.PROVIDER_QUOTA_POLICIES_JSON);
+// Gmail's per-request quota gate is shared by interactive routes and the sync worker.
+// Limits and operation costs come only from operator-supplied policy; this code invents no provider defaults.
+const gmailQuotaGate = async (operation: string, account: import("./channels/adapter.js").ConnectedAccount) => {
+  const accountId = account.metadata?.channelAccountId;
+  const tenantId = account.metadata?.tenantId;
+  const decision = await providerQuotaService.consume("gmail", operation, {
+    application: "different-channel-connect",
+    tenant: typeof tenantId === "string" ? tenantId : undefined,
+    account: typeof accountId === "string" ? accountId : undefined,
+    resource: typeof accountId === "string" ? accountId : undefined,
+  });
+  if (decision.status === "limited") {
+    throw new ProviderRateLimitError(
+      "Gmail API",
+      String(Math.ceil(decision.retryAfterMs / 1000)),
+      "Configured application quota exceeded",
+    );
+  }
+  if (decision.status === "configuration_error") {
+    throw new Error("Gmail provider quota policy identity is incomplete: " + decision.message);
+  }
+};
 if (redis) {
   configureRedisEmailSyncTelemetry({
     hincrby: (key, field, increment) => redis.hincrby(key, field, increment),
@@ -251,7 +274,7 @@ app.use("/api/v1", createTelegramRouter(prisma, requireAuth));
 app.use("/api/v1", createMessagingRouter(prisma, requireAuth, createLegacyMessagingAdapterRegistry(prisma)));
 app.use("/api/v1", createSenderRuleRouter(prisma, requireAuth));
 app.use("/api/v1", createNativeImapRouter(prisma, requireAuth));
-app.use("/api/v1", createEmailInboxRouter(prisma, requireAuth));
+app.use("/api/v1", createEmailInboxRouter(prisma, requireAuth, gmailQuotaGate));
 app.get("/api/v1/auth/me", requireAuth, async (request, response) => {
   response.json({ user: { id: request.auth!.userId, email: request.auth!.email }, tenantId: request.auth!.tenantId });
 });
@@ -376,7 +399,7 @@ const recoveryWorkerOptions = emailSyncLeaseClient ? { leaseClient: emailSyncLea
 const stopWebhookRecovery = startUnipileWebhookRecoveryWorker(prisma, recoveryWorkerOptions);
 const stopWhatsAppWebhookRecovery = startWhatsAppWebhookRecoveryWorker(prisma, recoveryWorkerOptions);
 const stopTelegramWebhookRecovery = startTelegramWebhookRecoveryWorker(prisma, recoveryWorkerOptions);
-const stopEmailSync = startEmailSyncWorker(prisma, recoveryWorkerOptions);
+const stopEmailSync = startEmailSyncWorker(prisma, { ...recoveryWorkerOptions, gmailQuotaGate });
 const stopInstagramTokenRefresh = startInstagramTokenRefreshWorker(prisma, recoveryWorkerOptions);
 const stopInstagramMediaRetention = startInstagramMediaRetentionWorker(prisma, recoveryWorkerOptions);
 const stopSessionCleanup = startSessionCleanupWorker(prisma);
