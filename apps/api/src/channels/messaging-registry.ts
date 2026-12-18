@@ -41,12 +41,16 @@ export function createMessagingAdapterRegistry(
       const adapter = factory?.(account, capabilities);
       if (!adapter || !quotaGate || typeof adapter.sendMessage !== "function") return adapter;
       const unipileAdapter = adapter instanceof UnipileMessagingAdapter;
+      const nativeQuotaProvider = provider === "whatsapp" || provider === "instagram" || provider === "telegram" || provider === "linkedin"
+        ? provider : undefined;
+      if (!unipileAdapter && !nativeQuotaProvider) return adapter;
+      const quotaProvider: ProviderQuotaProvider = unipileAdapter ? "unipile" : nativeQuotaProvider!;
       return new Proxy(adapter, {
         get(target, property) {
           if (property === "sendMessage") {
             return async (input: Parameters<ProviderAdapter["sendMessage"]>[0]) => {
               await quotaGate(
-                unipileAdapter ? "unipile" : provider,
+                quotaProvider,
                 unipileAdapter ? "chats.send" : "messages.send",
                 input.account,
                 input.externalThreadId ?? input.recipient,
