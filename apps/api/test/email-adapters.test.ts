@@ -80,6 +80,47 @@ describe("GmailAdapter", () => {
     assert.ok(requestSignal);
     assert.equal(requestSignal.aborted, false);
   });
+  it("consumes the explicit Gmail operation quota before making provider requests", async () => {
+    const operations: string[] = [];
+    let fetchCalls = 0;
+    const adapter = new GmailAdapter(
+      async () => "test-token",
+      async () => { fetchCalls += 1; return new Response(JSON.stringify({ labels: [] }), { status: 200 }); },
+      async (operation, receivedAccount) => {
+        operations.push(operation);
+        assert.equal(receivedAccount.metadata?.channelAccountId, "mailbox-123");
+      },
+    );
+    await adapter.listFolders({ ...account, metadata: { channelAccountId: "mailbox-123", tenantId: "tenant-456" } });
+    assert.deepEqual(operations, ["labels.list"]);
+    assert.equal(fetchCalls, 1);
+  });
+
+  it("does not resolve credentials or call Gmail when the configured quota gate denies a request", async () => {
+    let tokenCalls = 0;
+    let fetchCalls = 0;
+    const adapter = new GmailAdapter(
+      async () => { tokenCalls += 1; return "test-token"; },
+      async () => { fetchCalls += 1; return new Response("{}", { status: 200 }); },
+      async (operation) => { assert.equal(operation, "profile.get"); throw new ProviderRateLimitError("Gmail API", "30", "Configured application quota exceeded"); },
+    );
+    await assert.rejects(adapter.getCurrentHistoryId(account), (error: unknown) =>
+      error instanceof ProviderRateLimitError && error.retryAfterMs === 30_000);
+    assert.equal(tokenCalls, 0);
+    assert.equal(fetchCalls, 0);
+  });
+
+  it("uses the attachment-specific Gmail quota operation", async () => {
+    const operations: string[] = [];
+    const adapter = new GmailAdapter(
+      async () => "test-token",
+      async () => new Response(JSON.stringify({ data: Buffer.from("file").toString("base64url"), size: 4 }), { status: 200 }),
+      async (operation) => { operations.push(operation); },
+    );
+    await adapter.getAttachment({ account, messageId: "message-1", attachmentId: "attachment-1" });
+    assert.deepEqual(operations, ["attachments.get"]);
+  });
+
   it("treats Gmail quota-exceeded HTTP 403 as retryable throttling", async () => {
     const adapter = new GmailAdapter(async () => "test-token", async () =>
       new Response(JSON.stringify({ error: { code: 403, message: "User rate limit exceeded", errors: [{ reason: "userRateLimitExceeded" }] } }), { status: 403 }));
