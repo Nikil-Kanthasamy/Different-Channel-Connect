@@ -592,6 +592,48 @@ describe("MicrosoftGraphAdapter", () => {
     assert.ok(requestSignal);
     assert.equal(requestSignal.aborted, false);
   });
+  it("consumes the explicit Microsoft Graph operation quota before making provider requests", async () => {
+    const operations: string[] = [];
+    let fetchCalls = 0;
+    const adapter = new MicrosoftGraphAdapter(
+      async () => "test-token",
+      async () => { fetchCalls += 1; return new Response(JSON.stringify({ value: [] }), { status: 200 }); },
+      async (operation, receivedAccount) => {
+        operations.push(operation);
+        assert.equal(receivedAccount.provider, "outlook");
+      },
+    );
+    await adapter.listFolders({ ...account, provider: "outlook" });
+    assert.deepEqual(operations, ["folders.list"]);
+    assert.equal(fetchCalls, 1);
+  });
+
+  it("blocks Microsoft Graph requests before token resolution when quota is denied", async () => {
+    let tokenCalls = 0;
+    let fetchCalls = 0;
+    const adapter = new MicrosoftGraphAdapter(
+      async () => { tokenCalls += 1; return "test-token"; },
+      async () => { fetchCalls += 1; return new Response("{}", { status: 200 }); },
+      async (operation) => { assert.equal(operation, "folders.list"); throw new ProviderRateLimitError("Microsoft Graph", "15", "Configured application quota exceeded"); },
+    );
+    await assert.rejects(adapter.listFolders({ ...account, provider: "outlook" }), (error: unknown) =>
+      error instanceof ProviderRateLimitError && error.retryAfterMs === 15_000);
+    assert.equal(tokenCalls, 0);
+    assert.equal(fetchCalls, 0);
+  });
+
+  it("uses a separate Microsoft Graph attachment-download quota operation", async () => {
+    const operations: string[] = [];
+    const adapter = new MicrosoftGraphAdapter(
+      async () => "test-token",
+      async () => new Response(new Uint8Array([1, 2, 3]), { status: 200 }),
+      async (operation) => { operations.push(operation); },
+    );
+    const result = await adapter.getAttachment({ account: { ...account, provider: "outlook" }, messageId: "m-1", attachmentId: "a-1" });
+    assert.deepEqual(operations, ["attachments.get"]);
+    assert.equal(result.byteSize, 3);
+  });
+
   it("preserves Microsoft Graph Retry-After on API throttling responses", async () => {
     const outlookAccount = { ...account, provider: "outlook" };
     const adapter = new MicrosoftGraphAdapter(async () => "test-token", async () =>
