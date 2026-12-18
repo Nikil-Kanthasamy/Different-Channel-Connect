@@ -4,6 +4,7 @@ import type { PrismaClient } from "@prisma/client";
 import { createServer, type Server } from "node:http";
 import { describe, it } from "node:test";
 import type { ProviderAdapter } from "../src/channels/adapter.js";
+import { UnipileMessagingAdapter } from "../src/channels/unipile-adapter.js";
 import { createMessagingAdapterRegistry } from "../src/channels/messaging-registry.js";
 import { createMessagingRouter } from "../src/channels/messaging-routes.js";
 import { ProviderRateLimitError } from "../src/email/http-response.js";
@@ -14,21 +15,25 @@ const authContext = { userId: "user-a", tenantId: "tenant-a", sessionId: "sessio
 describe("messaging quota identity metadata", () => {
   it("returns 503 without invoking the adapter when Redis quota enforcement is unavailable", async () => {
     let providerReads = 0;
+    const previousDsn = process.env.UNIPILE_DSN;
+    const previousToken = process.env.UNIPILE_ACCESS_TOKEN;
+    process.env.UNIPILE_DSN = "api.unipile.com";
+    process.env.UNIPILE_ACCESS_TOKEN = "test-key";
     const prisma = {
       channelAccount: {
         findFirst: async () => ({
-          id: "account-a", tenantId: "tenant-a", agentId: "agent-a", provider: "WHATSAPP",
-          externalAccountId: "phone-number-a", status: "CONNECTED", displayName: "Test", emailAddress: null, metadata: {},
+          id: "account-a", tenantId: "tenant-a", agentId: "agent-a", provider: "LINKEDIN",
+          externalAccountId: "unipile-account-a", status: "CONNECTED", displayName: "Test", emailAddress: null, metadata: {},
         }),
       },
     } as unknown as PrismaClient;
-    const adapter = {
-      provider: "whatsapp", getCapabilities: () => ["list_conversations"], listAccounts: async () => [],
-      listConversations: async () => { providerReads += 1; return { items: [] }; },
-      listMessages: async () => ({ items: [] }), sendMessage: async () => ({ externalMessageId: "sent", acceptedAt: new Date() }),
-    } as unknown as ProviderAdapter;
-    const registry = createMessagingAdapterRegistry({ whatsapp: () => adapter }, async () => {
-      throw new ProviderQuotaUnavailableError("whatsapp");
+    const registry = createMessagingAdapterRegistry({
+      linkedin: (account, capabilities) => new UnipileMessagingAdapter("linkedin", account, capabilities, async () => {
+        providerReads += 1;
+        return new Response(JSON.stringify({ items: [] }), { status: 200 });
+      }),
+    }, async () => {
+      throw new ProviderQuotaUnavailableError("unipile");
     });
     const auth: RequestHandler = (request, _response, next) => { Object.assign(request, { auth: authContext }); next(); };
     const app = express();
@@ -43,6 +48,8 @@ describe("messaging quota identity metadata", () => {
       assert.equal(providerReads, 0);
     } finally {
       await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+      if (previousDsn === undefined) delete process.env.UNIPILE_DSN; else process.env.UNIPILE_DSN = previousDsn;
+      if (previousToken === undefined) delete process.env.UNIPILE_ACCESS_TOKEN; else process.env.UNIPILE_ACCESS_TOKEN = previousToken;
     }
   });
 
