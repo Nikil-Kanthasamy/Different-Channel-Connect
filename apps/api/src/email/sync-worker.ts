@@ -367,6 +367,7 @@ export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWor
 
   async function syncAccount(account: {
     id: string;
+    tenantId: string;
     provider: Provider;
     externalAccountId: string;
     displayName: string | null;
