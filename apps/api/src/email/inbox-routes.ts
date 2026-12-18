@@ -10,6 +10,7 @@ import type { GmailQuotaGate } from "./google-adapter.js";
 import type { MicrosoftGraphQuotaGate } from "./microsoft-adapter.js";
 import type { UnipileEmailQuotaGate } from "./unipile-email-adapter.js";
 import type { NativeEmailQuotaGate } from "./native-imap-smtp-adapter.js";
+import { ProviderQuotaUnavailableError } from "../security/provider-quota.js";
 import { markEmailReconnectRequired, resolveEmailAccessToken, resolveNativeImapSmtpCredentials } from "./token-resolver.js";
 import type { EmailComposeInput, EmailProviderAdapter } from "./types.js";
 
@@ -53,6 +54,10 @@ const composeSchema = z.object({
 });
 
 function respondEmailProviderQuotaLimit(response: Parameters<RequestHandler>[1], error: unknown): boolean {
+  if (error instanceof ProviderQuotaUnavailableError) {
+    response.status(503).json({ error: "Email provider quota service is unavailable" });
+    return true;
+  }
   if (!(error instanceof ProviderRateLimitError)) return false;
   if (error.retryAfterMs !== undefined) {
     response.setHeader("Retry-After", String(Math.max(1, Math.ceil(error.retryAfterMs / 1000))));
@@ -432,6 +437,14 @@ export function createEmailInboxRouter(prisma: PrismaClient, requireAuth: Reques
     try {
       result = await action(input, mailbox.adapter);
     } catch (error) {
+      if (error instanceof ProviderQuotaUnavailableError) {
+        await prisma.outboundDelivery.updateMany({
+          where: { channelAccountId: mailbox.account.id, idempotencyKey: key, status: "PROCESSING" },
+          data: { status: "FAILED", errorCode: "QUOTA_SERVICE_UNAVAILABLE" },
+        }).catch(() => undefined);
+        response.status(503).json({ error: "Email provider quota service is unavailable", deliveryStatus: "FAILED" });
+        return;
+      }
       if (/^(?:Gmail API|Microsoft Graph) 401:/.test(error instanceof Error ? error.message : "")) {
         await markEmailReconnectRequired(prisma, {
           id: mailbox.account.id,
