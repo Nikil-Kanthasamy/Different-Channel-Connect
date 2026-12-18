@@ -6,6 +6,7 @@ import { createServer, type Server } from "node:http";
 import { afterEach, describe, it } from "node:test";
 import { createTelegramRouter } from "../src/channels/telegram-routes.js";
 import { ProviderRateLimitError } from "../src/email/http-response.js";
+import { ProviderQuotaUnavailableError } from "../src/security/provider-quota.js";
 
 const originalApiBaseUrl = process.env.API_BASE_URL;
 const originalEncryptionKey = process.env.TOKEN_ENCRYPTION_KEY;
@@ -307,6 +308,27 @@ describe("Telegram connection quota enforcement", () => {
         operation: "bot.profile",
         identity: { tenant: "tenant-1", account: "123456" },
       }]);
+      assert.equal(harness.events.includes("telegram-getMe"), false);
+      assert.equal(harness.events.includes("account-create"), false);
+    } finally {
+      await harness.close();
+    }
+  });
+});
+
+
+describe("Telegram quota service outage handling", () => {
+  it("fails closed with 503 before Telegram I/O when enforcement cannot evaluate quota", async () => {
+    const harness = await createHarness({
+      quotaGate: async () => {
+        throw new ProviderQuotaUnavailableError("telegram");
+      },
+    });
+    try {
+      assert.equal(harness.response.status, 503);
+      assert.deepEqual(await harness.response.json(), {
+        error: "Telegram quota verification is temporarily unavailable. Please retry later.",
+      });
       assert.equal(harness.events.includes("telegram-getMe"), false);
       assert.equal(harness.events.includes("account-create"), false);
     } finally {
