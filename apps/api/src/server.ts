@@ -343,13 +343,13 @@ const tenantApiRateLimit = redis
 // Every route registered below this point is authenticated; public readiness and auth endpoints are registered above.
 app.use("/api/v1", requireAuth, tenantApiRateLimit);
 app.use("/api/v1", createAccountManagementRouter(prisma, requireAuth));
-app.use("/api/v1", createWhatsAppUploadRouter(prisma, requireAuth));
+app.use("/api/v1", createWhatsAppUploadRouter(prisma, requireAuth, fetch, messagingQuotaGate));
 app.use("/api/v1", createTelegramMediaRouter(prisma, requireAuth));
 app.use("/api/v1", createWhatsAppMediaRouter(prisma, requireAuth));
 app.use("/api/v1", createInstagramMediaRouter(prisma, requireAuth));
 
 app.use("/api/v1", createWhatsAppRouter(prisma, requireAuth));
-app.use("/api/v1", createInstagramRouter(prisma, requireAuth));
+app.use("/api/v1", createInstagramRouter(prisma, requireAuth, fetch, messagingQuotaGate));
 
 app.use("/api/v1", createTelegramRouter(prisma, requireAuth));
 app.use("/api/v1", createMessagingRouter(prisma, requireAuth, createLegacyMessagingAdapterRegistry(prisma, messagingQuotaGate)));
