@@ -221,9 +221,11 @@ export async function consumeProviderQuota(input: {
   if (allowed !== 0 || !Number.isInteger(limitedIndex) || limitedIndex < 1 || limitedIndex > policy.dimensions.length || retryAfterMs < 0) {
     throw new Error("Invalid Redis provider quota decision");
   }
+  const limitedDimension = policy.dimensions[limitedIndex - 1];
+  if (!limitedDimension) throw new Error("Invalid Redis provider quota dimension index");
   return {
     status: "limited",
-    scope: policy.dimensions[limitedIndex - 1].scope,
+    scope: limitedDimension.scope,
     retryAfterMs,
   };
 }
