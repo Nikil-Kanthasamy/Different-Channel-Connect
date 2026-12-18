@@ -3,6 +3,7 @@ import { Prisma, PrismaClient, Provider } from "@prisma/client";
 import type { ConnectedAccount } from "../channels/adapter.js";
 import { getProvider } from "../channels/catalog.js";
 import { createEmailAdapterRegistry } from "./registry.js";
+import type { GmailQuotaGate } from "./google-adapter.js";
 import { markEmailReconnectRequired, resolveEmailAccessToken, resolveNativeImapSmtpCredentials } from "./token-resolver.js";
 import type { EmailProviderAdapter, EmailThread } from "./types.js";
 import { runWithRedisLease, type RedisLeaseClient } from "./distributed-lease.js";
@@ -352,6 +353,7 @@ export interface EmailSyncWorkerOptions {
   onError?: (accountId: string, error: unknown) => void;
   leaseClient?: RedisLeaseClient;
   leaseTtlMs?: number;
+  gmailQuotaGate?: GmailQuotaGate;
 }
 
 export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWorkerOptions = {}) {
@@ -392,14 +394,18 @@ export function startEmailSyncWorker(prisma: PrismaClient, options: EmailSyncWor
       capabilities: definition.capabilities,
       metadata: {
         channelAccountId: account.id,
+        tenantId: account.tenantId,
         ...(account.metadata && typeof account.metadata === "object" && !Array.isArray(account.metadata)
           ? account.metadata as Record<string, unknown>
           : {}),
+        channelAccountId: account.id,
+        tenantId: account.tenantId,
       },
     };
     const registry = createEmailAdapterRegistry(
       () => resolveEmailAccessToken(prisma, account.id),
       (nativeAccount) => resolveNativeImapSmtpCredentials(prisma, String(nativeAccount.metadata?.channelAccountId ?? "")),
+      options.gmailQuotaGate,
     );
     const adapter = registry.get(providerId, connected);
     if (!adapter) return;
