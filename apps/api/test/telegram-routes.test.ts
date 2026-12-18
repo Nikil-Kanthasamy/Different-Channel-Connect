@@ -5,6 +5,7 @@ import type { PrismaClient } from "@prisma/client";
 import { createServer, type Server } from "node:http";
 import { afterEach, describe, it } from "node:test";
 import { createTelegramRouter } from "../src/channels/telegram-routes.js";
+import { ProviderRateLimitError } from "../src/email/http-response.js";
 
 const originalApiBaseUrl = process.env.API_BASE_URL;
 const originalEncryptionKey = process.env.TOKEN_ENCRYPTION_KEY;
@@ -16,6 +17,7 @@ interface HarnessOptions {
   webhookRateLimited?: boolean;
   credentialSupersededOnWebhookFailure?: boolean;
   transactionStatus?: string | null;
+  quotaGate?: (operation: string, identity: { tenant: string; account: string }) => Promise<void>;
 }
 
 async function createHarness(options: HarnessOptions = {}) {
@@ -23,6 +25,7 @@ async function createHarness(options: HarnessOptions = {}) {
   process.env.TOKEN_ENCRYPTION_KEY = randomBytes(32).toString("base64");
   process.env.TOKEN_ENCRYPTION_KEY_ID = "test-key";
   const events: string[] = [];
+  const quotaCalls: Array<{ operation: string; identity: { tenant: string; account: string } }> = [];
   let credentialCurrent: { accessTokenCipher: Uint8Array; secretCipher: Uint8Array } | null = null;
   const account = {
     id: options.existing?.id ?? "account-1",
@@ -119,6 +122,7 @@ async function createHarness(options: HarnessOptions = {}) {
   });
   return {
     events,
+    quotaCalls,
     response,
     close: () => new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve())),
   };
@@ -283,6 +287,30 @@ describe("Telegram connection verification rate limits", () => {
       });
     } finally {
       await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    }
+  });
+});
+
+
+describe("Telegram connection quota enforcement", () => {
+  it("blocks bot verification before calling Telegram when the configured quota is exhausted", async () => {
+    const harness = await createHarness({
+      quotaGate: async (operation) => {
+        assert.equal(operation, "bot.profile");
+        throw new ProviderRateLimitError("Telegram", "29", "Configured quota exceeded");
+      },
+    });
+    try {
+      assert.equal(harness.response.status, 429);
+      assert.equal(harness.response.headers.get("retry-after"), "29");
+      assert.deepEqual(harness.quotaCalls, [{
+        operation: "bot.profile",
+        identity: { tenant: "tenant-1", account: "123456" },
+      }]);
+      assert.equal(harness.events.includes("telegram-getMe"), false);
+      assert.equal(harness.events.includes("account-create"), false);
+    } finally {
+      await harness.close();
     }
   });
 });
