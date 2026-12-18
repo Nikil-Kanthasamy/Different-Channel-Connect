@@ -215,7 +215,7 @@ describe("Redis provider quota consumption", () => {
     assert.match(captured?.script ?? "", /previous \* \(windowMs - elapsed\) \/ windowMs/);
     assert.match(captured?.script ?? "", /windowMs - elapsed - \(windowMs \* retainedFraction\)/);
     assert.match(captured?.script ?? "", /windowMs - elapsed\) \+ \(windowMs \* \(1 - retainedFraction\)\)/);
-    assert.equal(captured?.args.length, 8);
+    assert.equal(captured?.args.length, 9);
     assert.ok(!captured?.args.some((arg) => arg === "private-cloud-project" || arg === "private-mailbox"));
   });
 
