@@ -104,7 +104,7 @@ export function parseProviderQuotaPolicies(serialized: string): ProviderQuotaPol
       if (!positiveInteger(cost) || cost > dimension.limit) {
         throw new Error(`Provider quota policy ${identity} has an invalid operation cost`);
       }
-      return { scope: dimension.scope as ProviderQuotaScope, limit: dimension.limit, windowMs: dimension.windowMs, cost };
+      return { scope: dimension.scope as ProviderQuotaScope, limit: dimension.limit, windowMs: dimension.windowMs, cost, bucket };
     });
     return {
       provider: value.provider as ProviderQuotaProvider,
@@ -193,7 +193,7 @@ export async function consumeProviderQuota(input: {
       return { status: "configuration_error", message: `Missing identity for ${dimension.scope} quota scope` };
     }
     const digest = createHash("sha256").update(rawIdentity).digest("hex");
-    keys.push(prefix + policy.provider + ":" + policy.operation + ":" + dimension.scope + ":" + digest);
+    keys.push(prefix + policy.provider + ":" + dimension.bucket + ":" + dimension.scope + ":" + digest);
     args.push(dimension.windowMs, dimension.limit, dimension.cost, randomUUID());
   }
 
