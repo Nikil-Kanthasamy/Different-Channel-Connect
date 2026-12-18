@@ -1,0 +1,202 @@
+import { createHash } from "node:crypto";
+
+export type ProviderQuotaProvider =
+  | "gmail"
+  | "microsoft_graph"
+  | "whatsapp"
+  | "instagram"
+  | "telegram"
+  | "linkedin"
+  | "unipile"
+  | "imap"
+  | "smtp";
+
+export type ProviderQuotaScope = "application" | "tenant" | "account" | "resource";
+
+export interface ProviderQuotaDimension {
+  scope: ProviderQuotaScope;
+  limit: number;
+  windowMs: number;
+  /** Provider-defined units consumed by one operation. Defaults to one request. */
+  cost: number;
+}
+
+export interface ProviderQuotaPolicy {
+  provider: ProviderQuotaProvider;
+  operation: string;
+  enabled: boolean;
+  dimensions: ProviderQuotaDimension[];
+}
+
+export interface ProviderQuotaIdentity {
+  application?: string;
+  tenant?: string;
+  account?: string;
+  resource?: string;
+}
+
+export interface ProviderQuotaRedisClient {
+  eval(script: string, numberOfKeys: number, ...args: Array<string | number>): Promise<unknown>;
+}
+
+export type ProviderQuotaDecision =
+  | { status: "unconfigured" | "disabled" }
+  | { status: "allowed" }
+  | { status: "limited"; scope: ProviderQuotaScope; retryAfterMs: number }
+  | { status: "configuration_error"; message: string };
+
+const PROVIDERS = new Set<ProviderQuotaProvider>([
+  "gmail", "microsoft_graph", "whatsapp", "instagram", "telegram", "linkedin", "unipile", "imap", "smtp",
+]);
+const SCOPES = new Set<ProviderQuotaScope>(["application", "tenant", "account", "resource"]);
+
+function positiveInteger(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+}
+
+/** Parse explicit operator policy only. Missing configuration never creates an implicit provider limit. */
+export function parseProviderQuotaPolicies(serialized: string): ProviderQuotaPolicy[] {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(serialized);
+  } catch {
+    throw new Error("PROVIDER_QUOTA_POLICIES must be valid JSON");
+  }
+  if (!Array.isArray(parsed)) throw new Error("PROVIDER_QUOTA_POLICIES must be a JSON array");
+
+  const seen = new Set<string>();
+  return parsed.map((entry, index) => {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+      throw new Error(`Provider quota policy ${index} must be an object`);
+    }
+    const value = entry as Record<string, unknown>;
+    if (typeof value.provider !== "string" || !PROVIDERS.has(value.provider as ProviderQuotaProvider)) {
+      throw new Error(`Provider quota policy ${index} has an unsupported provider`);
+    }
+    if (typeof value.operation !== "string" || !/^[a-z][a-z0-9_.-]{0,79}$/.test(value.operation)) {
+      throw new Error(`Provider quota policy ${index} has an invalid operation`);
+    }
+    if (typeof value.enabled !== "boolean") {
+      throw new Error(`Provider quota policy ${index} must explicitly set enabled`);
+    }
+    const identity = value.provider + ":" + value.operation;
+    if (seen.has(identity)) throw new Error(`Duplicate provider quota policy: ${identity}`);
+    seen.add(identity);
+    if (!Array.isArray(value.dimensions) || value.dimensions.length < 1 || value.dimensions.length > 4) {
+      throw new Error(`Provider quota policy ${identity} must define between one and four dimensions`);
+    }
+    const dimensionScopes = new Set<string>();
+    const dimensions = value.dimensions.map((raw, dimensionIndex): ProviderQuotaDimension => {
+      if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+        throw new Error(`Provider quota policy ${identity} dimension ${dimensionIndex} must be an object`);
+      }
+      const dimension = raw as Record<string, unknown>;
+      if (typeof dimension.scope !== "string" || !SCOPES.has(dimension.scope as ProviderQuotaScope)) {
+        throw new Error(`Provider quota policy ${identity} has an unsupported scope`);
+      }
+      if (dimensionScopes.has(dimension.scope)) throw new Error(`Provider quota policy ${identity} repeats scope ${dimension.scope}`);
+      dimensionScopes.add(dimension.scope);
+      if (!positiveInteger(dimension.limit) || !positiveInteger(dimension.windowMs)) {
+        throw new Error(`Provider quota policy ${identity} requires positive integer limit and windowMs values`);
+      }
+      const cost = dimension.cost === undefined ? 1 : dimension.cost;
+      if (!positiveInteger(cost) || cost > dimension.limit) {
+        throw new Error(`Provider quota policy ${identity} has an invalid operation cost`);
+      }
+      return { scope: dimension.scope as ProviderQuotaScope, limit: dimension.limit, windowMs: dimension.windowMs, cost };
+    });
+    return {
+      provider: value.provider as ProviderQuotaProvider,
+      operation: value.operation,
+      enabled: value.enabled,
+      dimensions,
+    };
+  });
+}
+
+const REDIS_PROVIDER_QUOTA_SCRIPT = `
+local time = redis.call("TIME")
+local now = (tonumber(time[1]) * 1000) + math.floor(tonumber(time[2]) / 1000)
+local count = #KEYS
+local bucketKeys = {}
+local retryAfter = 0
+local limitedIndex = 0
+
+for i = 1, count do
+  local offset = ((i - 1) * 3)
+  local windowMs = tonumber(ARGV[offset + 1])
+  local limit = tonumber(ARGV[offset + 2])
+  local cost = tonumber(ARGV[offset + 3])
+  local windowStart = math.floor(now / windowMs) * windowMs
+  local bucketKey = KEYS[i] .. ":" .. tostring(windowStart)
+  bucketKeys[i] = bucketKey
+  local current = tonumber(redis.call("GET", bucketKey) or "0")
+  if current + cost > limit then
+    local waitMs = windowStart + windowMs - now
+    if waitMs > retryAfter then
+      retryAfter = waitMs
+      limitedIndex = i
+    end
+  end
+end
+
+if limitedIndex > 0 then
+  return {0, limitedIndex, retryAfter}
+end
+
+for i = 1, count do
+  local offset = ((i - 1) * 3)
+  local windowMs = tonumber(ARGV[offset + 1])
+  local cost = tonumber(ARGV[offset + 3])
+  redis.call("INCRBY", bucketKeys[i], cost)
+  redis.call("PEXPIRE", bucketKeys[i], math.max(windowMs * 2, 1000))
+end
+
+return {1, 0, 0}
+`;
+
+/**
+ * Atomically consumes every configured scope in Redis. A denial consumes none
+ * of the other scopes. Redis errors intentionally propagate so callers can fail closed.
+ */
+export async function consumeProviderQuota(input: {
+  redis: ProviderQuotaRedisClient;
+  policy: ProviderQuotaPolicy | undefined;
+  identity: ProviderQuotaIdentity;
+  keyPrefix?: string;
+}): Promise<ProviderQuotaDecision> {
+  const { policy } = input;
+  if (!policy) return { status: "unconfigured" };
+  if (!policy.enabled) return { status: "disabled" };
+
+  const prefix = input.keyPrefix ?? "dcc:provider-quota:";
+  const keys: string[] = [];
+  const args: Array<string | number> = [];
+  for (const dimension of policy.dimensions) {
+    const rawIdentity = input.identity[dimension.scope];
+    if (typeof rawIdentity !== "string" || rawIdentity.trim().length === 0) {
+      return { status: "configuration_error", message: `Missing identity for ${dimension.scope} quota scope` };
+    }
+    const digest = createHash("sha256").update(rawIdentity).digest("hex");
+    keys.push(prefix + policy.provider + ":" + policy.operation + ":" + dimension.scope + ":" + digest);
+    args.push(dimension.windowMs, dimension.limit, dimension.cost);
+  }
+
+  const result = await input.redis.eval(REDIS_PROVIDER_QUOTA_SCRIPT, keys.length, ...keys, ...args);
+  if (!Array.isArray(result) || result.length < 3) throw new Error("Unexpected Redis provider quota response");
+  const allowed = Number(result[0]);
+  const limitedIndex = Number(result[1]);
+  const retryAfterMs = Number(result[2]);
+  if (![allowed, limitedIndex, retryAfterMs].every(Number.isFinite)) {
+    throw new Error("Invalid Redis provider quota response");
+  }
+  if (allowed === 1) return { status: "allowed" };
+  if (allowed !== 0 || !Number.isInteger(limitedIndex) || limitedIndex < 1 || limitedIndex > policy.dimensions.length || retryAfterMs < 0) {
+    throw new Error("Invalid Redis provider quota decision");
+  }
+  return {
+    status: "limited",
+    scope: policy.dimensions[limitedIndex - 1].scope,
+    retryAfterMs,
+  };
+}
