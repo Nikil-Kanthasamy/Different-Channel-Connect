@@ -124,7 +124,7 @@ export class GmailAdapter implements EmailProviderAdapter {
       },
     });
     if (!response.ok) {
-      const detail = await readProviderErrorDetail(response);
+      const detail = await readProviderErrorDetail(response, response.status === 403 ? 4096 : 500);
       if (response.status === 429) throw new ProviderRateLimitError("Gmail API", response.headers.get("retry-after"), detail);
       // Gmail reports quota exhaustion as HTTP 403 with a quota reason, unlike ordinary throttling.
       if (response.status === 403 && /user rate limit exceeded|ratelimitexceeded|quotaexceeded|dailylimitexceeded/i.test(detail)) {
