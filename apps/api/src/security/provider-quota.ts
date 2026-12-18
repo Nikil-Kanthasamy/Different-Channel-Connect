@@ -46,6 +46,7 @@ export type ProviderQuotaDecision =
   | { status: "unconfigured" | "disabled" }
   | { status: "allowed" }
   | { status: "limited" | "shadow_limited"; scope: ProviderQuotaScope; retryAfterMs: number }
+  | { status: "shadow_unavailable" }
   | { status: "configuration_error"; message: string };
 
 const PROVIDERS = new Set<ProviderQuotaProvider>([
@@ -338,14 +339,14 @@ export async function consumeProviderQuotaForGate(
     const decision = await service.consume(provider, operation, identity);
     if (decision.status === "configuration_error" && service.mode === "shadow") {
       console.warn("Provider quota shadow evaluation skipped because a configured identity is missing", { provider, operation });
-      return { status: "allowed" };
+      return { status: "shadow_unavailable" };
     }
     if (decision.status === "configuration_error") throw new ProviderQuotaUnavailableError(provider);
     return decision;
   } catch (error) {
     if (service.mode === "shadow") {
       console.warn("Provider quota shadow evaluation unavailable; allowing provider request", { provider, operation });
-      return { status: "allowed" };
+      return { status: "shadow_unavailable" };
     }
     if (error instanceof ProviderQuotaUnavailableError) throw error;
     throw new ProviderQuotaUnavailableError(provider);
