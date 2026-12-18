@@ -25,10 +25,16 @@ function sealTelegramSecret(secret: string): Uint8Array<ArrayBuffer> {
   return output;
 }
 
+export type TelegramConnectionQuotaGate = (
+  operation: string,
+  identity: { tenant: string; account: string },
+) => Promise<void>;
+
 export function createTelegramRouter(
   prisma: PrismaClient,
   requireAuth: RequestHandler,
   fetcher: typeof fetch = fetch,
+  quotaGate?: TelegramConnectionQuotaGate,
 ): Router {
   const router = Router();
 
@@ -47,7 +53,10 @@ export function createTelegramRouter(
     if (!agent) { response.status(404).json({ error: "Agent not found" }); return; }
 
     let profile;
+    const tokenBotId = parsed.data.botToken.split(":", 1)[0] ?? "";
     try {
+      if (!/^\\d{1,20}$/.test(tokenBotId)) throw new Error("Invalid Telegram bot token");
+      await quotaGate?.("bot.profile", { tenant: auth.tenantId, account: tokenBotId });
       profile = await getTelegramBotProfile(parsed.data.botToken, fetcher);
     } catch (error) {
       if (error instanceof ProviderRateLimitError) {
@@ -147,6 +156,7 @@ export function createTelegramRouter(
         return saved;
       });
       try {
+        await quotaGate?.("webhook.set", { tenant: auth.tenantId, account: externalAccountId });
         await setTelegramWebhook({
           token: parsed.data.botToken,
           url: apiBaseUrl.replace(/\/$/, "") + "/api/v1/webhooks/telegram/" + externalAccountId,
