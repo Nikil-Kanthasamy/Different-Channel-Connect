@@ -136,4 +136,81 @@ describe("email OAuth profile retry", () => {
       await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
     }
   });
+
+  it("clears checkpointed tokens and requires reconnection after a permanent profile authorization rejection", async () => {
+    const stateSecret = "test-oauth-state-secret-with-more-than-thirty-two-characters";
+    const encryptionKey = Buffer.alloc(32, 8);
+    process.env.OAUTH_STATE_SECRET = stateSecret;
+    process.env.TOKEN_ENCRYPTION_KEY = encryptionKey.toString("base64");
+    process.env.TOKEN_ENCRYPTION_KEY_ID = "test-key";
+    process.env.GOOGLE_CLIENT_ID = "google-client";
+    process.env.GOOGLE_CLIENT_SECRET = "google-secret";
+    process.env.GOOGLE_REDIRECT_URI = "https://example.test/api/v1/oauth/google/callback";
+    process.env.APP_BASE_URL = "http://localhost:5173";
+
+    const { state } = createOAuthState({ tenantId: "tenant-a", agentId: "agent-a" }, stateSecret);
+    const attempt: Record<string, unknown> = {
+      id: "attempt-auth-rejected",
+      tenantId: "tenant-a",
+      agentId: "agent-a",
+      provider: "GMAIL",
+      codeVerifierCipher: Buffer.from(JSON.stringify(encryptSecret("test-pkce-verifier", encryptionKey, "test-key"))),
+      expiresAt: new Date(Date.now() + 60_000),
+      usedAt: new Date(),
+      accessTokenCipher: Buffer.from(JSON.stringify(encryptSecret("expired-access-token", encryptionKey, "test-key"))),
+      refreshTokenCipher: Buffer.from(JSON.stringify(encryptSecret("expired-refresh-token", encryptionKey, "test-key"))),
+      tokenExpiresAt: new Date(Date.now() + 60_000),
+      tokenScopes: ["gmail.readonly"],
+    };
+    let profileLookups = 0;
+    let tokenExchanges = 0;
+    const prisma = {
+      oAuthAttempt: {
+        findFirst: async () => attempt,
+        updateMany: async (args: { where: Record<string, unknown>; data: Record<string, unknown> }) => {
+          Object.assign(attempt, args.data);
+          return { count: 1 };
+        },
+      },
+      channelAccount: { findUnique: async () => null },
+    } as unknown as PrismaClient;
+
+    globalThis.fetch = async (input) => {
+      const url = String(input);
+      if (url === "https://oauth2.googleapis.com/token") {
+        tokenExchanges += 1;
+        return new Response(JSON.stringify({ access_token: "unexpected" }), { status: 200 });
+      }
+      if (url === "https://gmail.googleapis.com/gmail/v1/users/me/profile") {
+        profileLookups += 1;
+        return new Response(JSON.stringify({ error: "invalid credentials" }), { status: 401 });
+      }
+      return new Response("unexpected request", { status: 404 });
+    };
+
+    const app = express();
+    app.use(createEmailOAuthRouter(prisma, ((_request, _response, next) => next()) as RequestHandler));
+    const server: Server = createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const address = server.address();
+      assert.ok(address && typeof address !== "string");
+      const response = await originalFetch(
+        `http://127.0.0.1:${address.port}/oauth/google/callback?state=${encodeURIComponent(state)}&code=authorization-code`,
+        { redirect: "manual" },
+      );
+      assert.equal(response.status, 303);
+      const location = new URL(response.headers.get("location") ?? "http://localhost/");
+      assert.match(location.searchParams.get("error") ?? "", /Reconnect the mailbox/);
+      assert.equal(profileLookups, 1);
+      assert.equal(tokenExchanges, 0, "the consumed authorization code is not exchanged again");
+      assert.equal(attempt.accessTokenCipher, null);
+      assert.equal(attempt.refreshTokenCipher, null);
+      assert.equal(attempt.tokenExpiresAt, null);
+      assert.deepEqual(attempt.tokenScopes, []);
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    }
+  });
+
 });
