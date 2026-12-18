@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { Redis } from "ioredis";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { consumeProviderQuota, consumeProviderQuotaFailClosed, createProviderQuotaService, parseProviderQuotaPolicies, ProviderQuotaUnavailableError, type ProviderQuotaPolicy } from "../src/security/provider-quota.js";
+import { consumeProviderQuota, consumeProviderQuotaFailClosed, createProviderQuotaService, parseProviderQuotaPolicies, parseProviderQuotaMode, ProviderQuotaUnavailableError, type ProviderQuotaPolicy } from "../src/security/provider-quota.js";
 
 const policy: ProviderQuotaPolicy = {
   provider: "gmail",
@@ -13,6 +13,15 @@ const policy: ProviderQuotaPolicy = {
     { scope: "account", limit: 20, windowMs: 60_000, cost: 3, bucket: "gmail-user-minute" },
   ],
 };
+
+describe("provider quota rollout mode", () => {
+  it("defaults to enforce and rejects unknown rollout modes", () => {
+    assert.equal(parseProviderQuotaMode(undefined), "enforce");
+    assert.equal(parseProviderQuotaMode("shadow"), "shadow");
+    assert.equal(parseProviderQuotaMode("ENFORCE"), "enforce");
+    assert.throws(() => parseProviderQuotaMode("observe"), /enforce or shadow/);
+  });
+});
 
 describe("provider quota policy parsing", () => {
   it("requires explicit enabled state and explicit dimensions", () => {
@@ -180,6 +189,27 @@ describe("Redis provider quota consumption", () => {
         policy,
         identity: { application: "project", account: "mailbox" },
       }), /Invalid Redis provider quota decision/);
+    }
+  });
+
+  it("counts over-limit traffic without blocking in shadow mode", { skip: !process.env.REDIS_URL }, async () => {
+    const redis = new Redis(process.env.REDIS_URL!, { lazyConnect: true, maxRetriesPerRequest: 1, enableOfflineQueue: false });
+    await redis.connect();
+    const identity = "shadow-project-" + randomUUID();
+    const shadowPolicy: ProviderQuotaPolicy = {
+      provider: "gmail", operation: "shadow-test", enabled: true,
+      dimensions: [{ scope: "application", limit: 2, windowMs: 60_000, cost: 1, bucket: "shadow-test" }],
+    };
+    try {
+      const shadowService = createProviderQuotaService(redis, JSON.stringify([shadowPolicy]), "shadow");
+      const decisions = await Promise.all(Array.from({ length: 5 }, () => shadowService.consume("gmail", "shadow-test", { application: identity })));
+      assert.equal(shadowService.mode, "shadow");
+      assert.equal(decisions.filter((decision) => decision.status === "allowed").length, 2);
+      assert.equal(decisions.filter((decision) => decision.status === "shadow_limited").length, 3);
+      const enforceService = createProviderQuotaService(redis, JSON.stringify([shadowPolicy]), "enforce");
+      assert.equal((await enforceService.consume("gmail", "shadow-test", { application: identity })).status, "limited");
+    } finally {
+      await redis.quit();
     }
   });
 
