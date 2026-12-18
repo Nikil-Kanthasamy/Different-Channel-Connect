@@ -79,8 +79,9 @@ describe("Redis provider quota consumption", () => {
     assert.deepEqual(result, { status: "allowed" });
     assert.equal(captured?.numberOfKeys, 2);
     assert.match(captured?.script ?? "", /redis.call\("TIME"\)/);
-    assert.match(captured?.script ?? "", /INCRBY/);
-    assert.equal(captured?.args.length, 8);
+    assert.match(captured?.script ?? "", /ZADD/);
+    assert.match(captured?.script ?? "", /ZREMRANGEBYSCORE/);
+    assert.equal(captured?.args.length, 10);
     assert.ok(!captured?.args.some((arg) => arg === "private-cloud-project" || arg === "private-mailbox"));
   });
 
