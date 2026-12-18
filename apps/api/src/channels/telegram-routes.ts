@@ -6,6 +6,7 @@ import { configuredProviderAccountMaximum, evaluateAccountCapacity, ProviderAcco
 import { decodeActiveEncryptionKey, encryptSecret } from "../security/token-crypto.js";
 import { getTelegramBotProfile, setTelegramWebhook } from "./telegram-bot.js";
 import { ProviderRateLimitError } from "../email/http-response.js";
+import { ProviderQuotaUnavailableError } from "../security/provider-quota.js";
 
 function sealTelegramToken(token: string): Uint8Array<ArrayBuffer> {
   const encrypted = encryptSecret(token, decodeActiveEncryptionKey(), process.env.TOKEN_ENCRYPTION_KEY_ID || "local-v1");
@@ -62,6 +63,10 @@ export function createTelegramRouter(
       if (error instanceof ProviderRateLimitError) {
         if (error.retryAfterMs !== undefined) response.setHeader("Retry-After", String(Math.max(0, Math.ceil(error.retryAfterMs / 1000))));
         response.status(429).json({ error: "Telegram is rate limiting bot verification. Please retry later." });
+        return;
+      }
+      if (error instanceof ProviderQuotaUnavailableError) {
+        response.status(503).json({ error: "Telegram quota verification is temporarily unavailable. Please retry later." });
         return;
       }
       response.status(400).json({ error: "Telegram bot verification failed. Check the bot token and try again." });
@@ -176,8 +181,10 @@ export function createTelegramRouter(
             currentCredential?.secretCipher !== undefined &&
             Buffer.from(currentCredential.accessTokenCipher).equals(Buffer.from(accessTokenCipher)) &&
             Buffer.from(currentCredential.secretCipher).equals(Buffer.from(secretCipher));
-          if (isCurrentAttempt && error instanceof ProviderRateLimitError) {
-            // A 429 is a transient registration failure: retain credentials so the user can retry.
+          const retryableRegistrationFailure =
+            error instanceof ProviderRateLimitError || error instanceof ProviderQuotaUnavailableError;
+          if (isCurrentAttempt && retryableRegistrationFailure) {
+            // Provider throttles and quota-service outages are transient: retain credentials so the user can retry.
             await tx.channelAccount.updateMany({
               where: { id: account.id, tenantId: auth.tenantId, status: "CONNECTED" },
               data: { status: "PENDING" },
@@ -200,8 +207,12 @@ export function createTelegramRouter(
               resourceId: account.id,
               metadata: {
                 provider: "telegram",
-                reason: error instanceof ProviderRateLimitError ? "webhook_registration_rate_limited" : "webhook_registration_failed",
-                cleanupApplied: isCurrentAttempt && !(error instanceof ProviderRateLimitError),
+                reason: error instanceof ProviderRateLimitError
+                  ? "webhook_registration_rate_limited"
+                  : error instanceof ProviderQuotaUnavailableError
+                    ? "webhook_quota_unavailable"
+                    : "webhook_registration_failed",
+                cleanupApplied: isCurrentAttempt && !retryableRegistrationFailure,
               } as Prisma.InputJsonValue,
             },
           });
@@ -209,6 +220,10 @@ export function createTelegramRouter(
         if (error instanceof ProviderRateLimitError) {
           if (error.retryAfterMs !== undefined) response.setHeader("Retry-After", String(Math.max(0, Math.ceil(error.retryAfterMs / 1000))));
           response.status(429).json({ error: "Telegram is rate limiting webhook registration. Please retry later." });
+          return;
+        }
+        if (error instanceof ProviderQuotaUnavailableError) {
+          response.status(503).json({ error: "Telegram quota verification is temporarily unavailable. Please retry later." });
           return;
         }
         response.status(503).json({ error: "Could not register the Telegram webhook. Check the public HTTPS API URL and try again." });
