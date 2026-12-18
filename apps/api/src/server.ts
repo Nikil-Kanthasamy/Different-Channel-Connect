@@ -42,7 +42,7 @@ import { parseAllowedOrigins, parseTrustedProxyAddresses } from "./security/http
 import { startSessionCleanupWorker } from "./security/session-cleanup-worker.js";
 import { isEncryptionKeyringConfigured } from "./security/token-crypto.js";
 import { isWhatsAppProviderConfigured } from "./provider-readiness.js";
-import { createProviderQuotaService, consumeProviderQuotaFailClosed, parseProviderQuotaMode, type ProviderQuotaDecision, type ProviderQuotaProvider } from "./security/provider-quota.js";
+import { createProviderQuotaService, consumeProviderQuotaForGate, parseProviderQuotaMode, type ProviderQuotaDecision, type ProviderQuotaProvider } from "./security/provider-quota.js";
 import { ProviderRateLimitError } from "./email/http-response.js";
 
 const app = express();
@@ -71,7 +71,7 @@ if (providerQuotaService.requiresScope("gmail", "application") && !process.env.G
 // Limits and operation costs come only from operator-supplied policy; this code invents no provider defaults.
 const gmailQuotaGate = async (operation: string, account: import("./channels/adapter.js").ConnectedAccount) => {
   const tenantId = account.metadata?.tenantId;
-  const decision = await consumeProviderQuotaFailClosed(providerQuotaService, "gmail", operation, {
+  const decision = await consumeProviderQuotaForGate(providerQuotaService, "gmail", operation, {
     application: process.env.GOOGLE_CLOUD_PROJECT_ID,
     tenant: typeof tenantId === "string" ? tenantId : undefined,
     account: account.externalAccountId,
@@ -91,7 +91,7 @@ if (providerQuotaService.requiresScope("microsoft_graph", "application") && !pro
 }
 const microsoftGraphQuotaGate = async (operation: string, account: import("./channels/adapter.js").ConnectedAccount) => {
   const tenantId = account.metadata?.tenantId;
-  const decision = await consumeProviderQuotaFailClosed(providerQuotaService, "microsoft_graph", operation, {
+  const decision = await consumeProviderQuotaForGate(providerQuotaService, "microsoft_graph", operation, {
     application: process.env.MICROSOFT_CLIENT_ID,
     tenant: typeof tenantId === "string" ? tenantId : undefined,
     account: account.externalAccountId,
@@ -120,7 +120,7 @@ if (providerQuotaService.requiresScope("unipile", "application") && !process.env
 }
 const unipileEmailQuotaGate = async (operation: string, account: import("./channels/adapter.js").ConnectedAccount) => {
   const tenantId = account.metadata?.tenantId;
-  const decision = await consumeProviderQuotaFailClosed(providerQuotaService, "unipile", operation, {
+  const decision = await consumeProviderQuotaForGate(providerQuotaService, "unipile", operation, {
     application: process.env.UNIPILE_DSN,
     tenant: typeof tenantId === "string" ? tenantId : undefined,
     account: account.externalAccountId,
@@ -142,7 +142,7 @@ const nativeEmailQuotaGate = async (
   serverHost: string,
 ) => {
   const tenantId = account.metadata?.tenantId;
-  const decision = await consumeProviderQuotaFailClosed(providerQuotaService, provider, operation, {
+  const decision = await consumeProviderQuotaForGate(providerQuotaService, provider, operation, {
     application: serverHost,
     tenant: typeof tenantId === "string" ? tenantId : undefined,
     account: account.externalAccountId,
@@ -168,7 +168,7 @@ const messagingQuotaGate: MessagingQuotaGate = async (provider, operation, accou
         : provider === "linkedin"
           ? process.env.LINKEDIN_CLIENT_ID
           : undefined;
-  const decision = await consumeProviderQuotaFailClosed(providerQuotaService, provider, operation, {
+  const decision = await consumeProviderQuotaForGate(providerQuotaService, provider, operation, {
     application,
     tenant: typeof tenantId === "string" ? tenantId : undefined,
     account: account.externalAccountId,
