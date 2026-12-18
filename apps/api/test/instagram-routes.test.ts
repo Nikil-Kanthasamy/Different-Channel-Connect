@@ -5,6 +5,7 @@ import { createServer, type Server } from "node:http";
 import { afterEach, describe, it } from "node:test";
 import { decryptSecret, encryptSecret } from "../src/security/token-crypto.js";
 import { createInstagramRouter } from "../src/channels/instagram-routes.js";
+import { ProviderRateLimitError } from "../src/email/http-response.js";
 
 const originalEncryptionKey = process.env.TOKEN_ENCRYPTION_KEY;
 const originalKeyId = process.env.TOKEN_ENCRYPTION_KEY_ID;
@@ -167,6 +168,47 @@ describe("Instagram message reaction route", () => {
 });
 
 
+
+describe("Instagram reaction quota enforcement", () => {
+  it("denies a reaction before loading credentials or calling Meta", async () => {
+    let credentialLookups = 0;
+    let providerCalls = 0;
+    let quotaArgs: unknown[] = [];
+    const prisma = {
+      channelAccount: {
+        findFirst: async () => ({ id: "account-a", externalAccountId: "17841400000000001", agentId: "agent-a", tenantId: "tenant-a" }),
+      },
+      conversation: { findFirst: async () => ({ id: "conversation-a" }) },
+      message: { findFirst: async () => ({ id: "message-a", externalMessageId: "igmid.customer-message", senderExternalId: "1234567890123" }) },
+      encryptedCredential: { findUnique: async () => { credentialLookups += 1; return null; } },
+    } as unknown as PrismaClient;
+    const auth: RequestHandler = (request, _response, next) => { Object.assign(request, { auth: authContext }); next(); };
+    const app = express();
+    app.use(express.json());
+    app.use(createInstagramRouter(
+      prisma,
+      auth,
+      async () => { providerCalls += 1; return new Response("{}", { status: 200 }); },
+      async (...args) => { quotaArgs = args; throw new ProviderRateLimitError("Instagram", "18", "Configured quota exceeded"); },
+    ));
+    const server: Server = createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const address = server.address();
+      assert.ok(address && typeof address !== "string");
+      const response = await fetch("http://127.0.0.1:" + address.port + "/agents/agent-a/providers/instagram/account-a/conversations/conversation-a/messages/message-a/reaction", {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "react", emoji: "❤️" }),
+      });
+      assert.equal(response.status, 429);
+      assert.equal(response.headers.get("retry-after"), "18");
+      assert.deepEqual(quotaArgs.slice(0, 2), ["instagram", "messages.react"]);
+      assert.equal(credentialLookups, 0);
+      assert.equal(providerCalls, 0);
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    }
+  });
+});
 
 describe("Instagram reconnect capacity serialization", () => {
   it("rechecks a disconnected account after acquiring the provider lock", async () => {
