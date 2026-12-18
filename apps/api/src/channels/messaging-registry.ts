@@ -1,10 +1,18 @@
 import { PrismaClient } from "@prisma/client";
 import type { ConnectedAccount, ProviderAdapter } from "./adapter.js";
 import type { Capability, ProviderId } from "./catalog.js";
+import type { ProviderQuotaProvider } from "../security/provider-quota.js";
 import { UnipileMessagingAdapter } from "./unipile-adapter.js";
 import { WhatsAppCloudMessagingAdapter } from "./whatsapp-messaging-adapter.js";
 import { TelegramBotMessagingAdapter } from "./telegram-messaging-adapter.js";
 import { InstagramMessagingAdapter } from "./instagram-messaging-adapter.js";
+
+export type MessagingQuotaGate = (
+  provider: ProviderQuotaProvider,
+  operation: string,
+  account: ConnectedAccount,
+  resource?: string,
+) => Promise<void>;
 
 export type MessagingAdapterFactory = (
   account: ConnectedAccount,
@@ -25,17 +33,37 @@ export interface MessagingAdapterRegistry {
  */
 export function createMessagingAdapterRegistry(
   factories: Partial<Record<ProviderId, MessagingAdapterFactory>>,
+  quotaGate?: MessagingQuotaGate,
 ): MessagingAdapterRegistry {
   return {
     get(provider, account, capabilities) {
       const factory = factories[provider];
-      return factory?.(account, capabilities);
+      const adapter = factory?.(account, capabilities);
+      if (!adapter || !quotaGate || typeof adapter.sendMessage !== "function") return adapter;
+      const unipileAdapter = adapter instanceof UnipileMessagingAdapter;
+      return new Proxy(adapter, {
+        get(target, property) {
+          if (property === "sendMessage") {
+            return async (input: Parameters<ProviderAdapter["sendMessage"]>[0]) => {
+              await quotaGate(
+                unipileAdapter ? "unipile" : provider,
+                unipileAdapter ? "chats.send" : "messages.send",
+                input.account,
+                input.externalThreadId ?? input.recipient,
+              );
+              return target.sendMessage(input);
+            };
+          }
+          const value = Reflect.get(target, property, target) as unknown;
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      });
     },
   };
 }
 
 /** Transitional registry; replace these factories with first-party provider connectors. */
-export function createLegacyMessagingAdapterRegistry(prisma: PrismaClient): MessagingAdapterRegistry {
+export function createLegacyMessagingAdapterRegistry(prisma: PrismaClient, quotaGate?: MessagingQuotaGate): MessagingAdapterRegistry {
   const legacyFactory: MessagingAdapterFactory = (account, capabilities) =>
     new UnipileMessagingAdapter(account.provider, account, capabilities);
   return createMessagingAdapterRegistry({
@@ -45,5 +73,5 @@ export function createLegacyMessagingAdapterRegistry(prisma: PrismaClient): Mess
       : legacyFactory(account, capabilities),
     linkedin: (account, capabilities) => account.metadata?.authType === "linkedin_member_oauth" ? undefined : legacyFactory(account, capabilities),
     telegram: (account, capabilities) => new TelegramBotMessagingAdapter(prisma, account, capabilities),
-  });
+  }, quotaGate);
 }
