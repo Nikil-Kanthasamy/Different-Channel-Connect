@@ -5,6 +5,7 @@ import { configuredProviderAccountMaximum, evaluateAccountCapacity, ProviderAcco
 import { unipileOrigin, unipileRequest } from "./unipile-client.js";
 import { ProviderRateLimitError } from "../email/http-response.js";
 import type { ConnectedAccount } from "./adapter.js";
+import type { ProviderId } from "./catalog.js";
 import type { MessagingQuotaGate } from "./messaging-registry.js";
 
 const HOSTED_PROVIDERS = ["whatsapp", "instagram", "linkedin", "telegram", "imap_smtp"] as const;
@@ -91,7 +92,7 @@ export function createUnipileRouter(
 
     try {
       const quotaAccount: ConnectedAccount = {
-        provider: "unipile",
+        provider,
         externalAccountId: agent.id,
         capabilities: [],
         metadata: { tenantId: auth.tenantId },
@@ -167,7 +168,7 @@ export function createUnipileRouter(
         return;
       }
       const quotaAccount: ConnectedAccount = {
-        provider: "unipile",
+        provider: (attempt.provider === "IMAP_SMTP" ? "imap_smtp" : attempt.provider.toLowerCase()) as ProviderId,
         externalAccountId: attempt.id,
         capabilities: [],
         metadata: { tenantId: attempt.tenantId },
