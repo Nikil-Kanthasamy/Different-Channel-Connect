@@ -6,6 +6,7 @@ import { afterEach, describe, it } from "node:test";
 import { decryptSecret, encryptSecret } from "../src/security/token-crypto.js";
 import { createInstagramRouter } from "../src/channels/instagram-routes.js";
 import { ProviderRateLimitError } from "../src/email/http-response.js";
+import { ProviderQuotaUnavailableError } from "../src/security/provider-quota.js";
 
 const originalEncryptionKey = process.env.TOKEN_ENCRYPTION_KEY;
 const originalKeyId = process.env.TOKEN_ENCRYPTION_KEY_ID;
@@ -245,6 +246,42 @@ describe("Instagram connection verification quota enforcement", () => {
       assert.equal(response.status, 429);
       assert.equal(response.headers.get("retry-after"), "23");
       assert.deepEqual(quotaArgs.slice(0, 2), ["instagram", "profile.verify"]);
+      assert.equal(providerCalls, 0);
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    }
+  });
+});
+
+describe("Instagram quota infrastructure failure", () => {
+  it("fails closed with 503 before profile verification when quota evaluation is unavailable", async () => {
+    let providerCalls = 0;
+    const prisma = {
+      agent: { findFirst: async () => ({ id: "agent-a" }) },
+    } as unknown as PrismaClient;
+    const auth: RequestHandler = (request, _response, next) => {
+      Object.assign(request, { auth: authContext });
+      next();
+    };
+    const app = express();
+    app.use(express.json());
+    app.use(createInstagramRouter(
+      prisma,
+      auth,
+      async () => { providerCalls += 1; return new Response("{}", { status: 200 }); },
+      async () => { throw new ProviderQuotaUnavailableError("instagram"); },
+    ));
+    const server: Server = createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const address = server.address();
+      assert.ok(address && typeof address !== "string");
+      const response = await fetch("http://127.0.0.1:" + address.port + "/agents/agent-a/providers/instagram/connect", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ accessToken: "instagram-test-access-token-value" }),
+      });
+      assert.equal(response.status, 503);
       assert.equal(providerCalls, 0);
     } finally {
       await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
