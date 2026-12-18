@@ -21,7 +21,10 @@ describe("provider quota telemetry", () => {
       ["dcc:provider-quota:metrics:2026-12-19:gmail:messages.get", "allowed", 1],
       ["dcc:provider-quota:metrics:2026-12-19:gmail:messages.get", "shadow_limited", 1],
     ]);
-    assert.deepEqual(expiries, [["dcc:provider-quota:metrics:2026-12-19:gmail:messages.get", 90 * 24 * 60 * 60]]);
+    assert.deepEqual(expiries, [
+      ["dcc:provider-quota:metrics:2026-12-19:gmail:messages.get", 90 * 24 * 60 * 60],
+      ["dcc:provider-quota:metrics:2026-12-19:gmail:messages.get", 90 * 24 * 60 * 60],
+    ]);
     assert.ok(!increments.some(([key]) => key.includes("tenant") || key.includes("account@example")));
   });
 
