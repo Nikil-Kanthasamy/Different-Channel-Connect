@@ -4,6 +4,7 @@ import { z } from "zod";
 import type { ConnectedAccount } from "./adapter.js";
 import type { ProviderId } from "./catalog.js";
 import { ProviderRateLimitError } from "../email/http-response.js";
+import { ProviderQuotaUnavailableError } from "../security/provider-quota.js";
 import { getProvider } from "./catalog.js";
 import {
   whatsappDeliveryStatusTimestampWhere,
@@ -355,6 +356,14 @@ export function createMessagingRouter(prisma: PrismaClient, requireAuth: Request
       });
       response.status(202).json({ sent: true, ...sent });
     } catch (error) {
+      if (!providerAccepted && error instanceof ProviderQuotaUnavailableError) {
+        await prisma.outboundDelivery.updateMany({
+          where: { channelAccountId: context.account.id, idempotencyKey: key, status: "PROCESSING" },
+          data: { status: "FAILED", errorCode: "QUOTA_SERVICE_UNAVAILABLE", retryAfterAt: null },
+        }).catch(() => undefined);
+        response.status(503).json({ error: "Messaging provider quota service is unavailable" });
+        return;
+      }
       if (!providerAccepted && error instanceof ProviderRateLimitError) {
         const retryAfterAt = error.retryAfterMs === undefined
           ? null
