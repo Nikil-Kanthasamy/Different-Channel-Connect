@@ -15,9 +15,9 @@ describe("public provider callback routing", () => {
     };
     const app = express();
     app.use(express.json());
-    app.use(createEmailOAuthRouter(prisma, unauthorized));
     app.use(createUnipileRouter(prisma, unauthorized, async () => new Response("unexpected", { status: 500 })));
     app.use(createLinkedInRouter(prisma, unauthorized));
+    app.use(createEmailOAuthRouter(prisma, unauthorized));
     // Mirrors the API-wide bearer-auth middleware that follows the public callback routers.
     app.use(unauthorized);
 
