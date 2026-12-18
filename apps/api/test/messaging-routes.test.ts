@@ -7,10 +7,45 @@ import type { ProviderAdapter } from "../src/channels/adapter.js";
 import { createMessagingAdapterRegistry } from "../src/channels/messaging-registry.js";
 import { createMessagingRouter } from "../src/channels/messaging-routes.js";
 import { ProviderRateLimitError } from "../src/email/http-response.js";
+import { ProviderQuotaUnavailableError } from "../src/security/provider-quota.js";
 
 const authContext = { userId: "user-a", tenantId: "tenant-a", sessionId: "session-a", email: "a@example.test" };
 
 describe("messaging quota identity metadata", () => {
+  it("returns 503 without invoking the adapter when Redis quota enforcement is unavailable", async () => {
+    let providerReads = 0;
+    const prisma = {
+      channelAccount: {
+        findFirst: async () => ({
+          id: "account-a", tenantId: "tenant-a", agentId: "agent-a", provider: "WHATSAPP",
+          externalAccountId: "phone-number-a", status: "CONNECTED", displayName: "Test", emailAddress: null, metadata: {},
+        }),
+      },
+    } as unknown as PrismaClient;
+    const adapter = {
+      provider: "whatsapp", getCapabilities: () => ["list_conversations"], listAccounts: async () => [],
+      listConversations: async () => { providerReads += 1; return { items: [] }; },
+      listMessages: async () => ({ items: [] }), sendMessage: async () => ({ externalMessageId: "sent", acceptedAt: new Date() }),
+    } as unknown as ProviderAdapter;
+    const registry = createMessagingAdapterRegistry({ whatsapp: () => adapter }, async () => {
+      throw new ProviderQuotaUnavailableError("whatsapp");
+    });
+    const auth: RequestHandler = (request, _response, next) => { Object.assign(request, { auth: authContext }); next(); };
+    const app = express();
+    app.use(createMessagingRouter(prisma, auth, registry));
+    const server: Server = createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const address = server.address();
+      assert.ok(address && typeof address !== "string");
+      const response = await fetch("http://127.0.0.1:" + address.port + "/agents/agent-a/channels/account-a/conversations");
+      assert.equal(response.status, 503);
+      assert.equal(providerReads, 0);
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    }
+  });
+
   it("passes trusted database tenant and account identities after provider metadata", async () => {
     let receivedMetadata: Record<string, unknown> | undefined;
     const prisma = {
