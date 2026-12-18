@@ -1,0 +1,59 @@
+# Provider quota policy
+
+## Status
+
+This document defines the safe boundary for proactive provider throttling. It does **not** assert that this branch currently enforces provider quotas. The current implementation reacts to provider-issued throttling responses, preserves `Retry-After` where available, and schedules retries. Proactive provider budgets and tenant billing/usage quotas remain unimplemented.
+
+Do not add guessed global limits or treat a published example limit as a universal allowance. Provider limits can depend on the application, connected account, tenant, resource, operation, account tier, permissions, usage history, and current provider policy.
+
+## Verified provider models
+
+| Provider | Documented quota dimensions | Implementation consequence |
+| --- | --- | --- |
+| Gmail API | Quota units per minute per Cloud project and per user per project; method costs vary, and some read formats consume different quota units. | Budget by Google project and mailbox identity, and charge operation-specific quota units. A plain request counter is not equivalent to Gmail quota accounting. Read current project quota configuration before enabling enforcement. |
+| Microsoft Graph | Global and service-specific limits; scopes can include app, app/tenant, tenant, resource, and delegated user. Request type and workload affect throttling. | Model independent overlapping buckets. Do not use one global per-tenant or per-user request rate as a substitute for Graph's service-specific limits. Use response `Retry-After` and current Microsoft guidance. |
+| WhatsApp Cloud API | Throughput and messaging restrictions depend on the product and account/phone-number configuration; platform throughput is not a universal safe sending rate. | Resolve the connected business/phone-number tier and applicable endpoint policy before configuring a budget. Keep delivery pacing configurable per account and operation. |
+| Instagram Graph API | Limits depend on the API product, app, account, endpoint, and permission context; platform responses and usage headers are authoritative for the integration in use. | Do not transfer WhatsApp limits to Instagram. Configure and observe limits independently by app/account/endpoint where documented. |
+| Telegram Bot API | Distinct constraints exist for one chat, groups, and broadcasts; paid broadcasts are an explicit opt-in with billing implications. | Separate per-chat, per-group, and broadcast budgets. Paid broadcast must remain disabled unless the operator explicitly enables and funds it. |
+| LinkedIn API | Application-level and member-level daily limits; the applicable values are associated with the application/product access and can vary. | Require current application and member allowances from the LinkedIn developer portal or partner documentation. Do not hard-code a generic daily number. |
+| Unipile | Method-level limits are configurable in the Unipile dashboard and apply per connected account and route; upstream providers also retain their own restrictions. | Treat the Unipile dashboard as the configuration source for the deployed plan. Distinguish Unipile method throttling from upstream provider throttling. |
+| Native IMAP/SMTP | Limits are determined by the mailbox host, server, account, connection policy, and operation. There is no cross-vendor quota. | Require operator-supplied host/vendor policy. Bound concurrent connections and operation rates per account/server; never infer a universal IMAP/SMTP quota. |
+
+## Required policy model before enforcement
+
+A future proactive limiter should support all of the following without conflating them:
+
+1. **Provider identity:** native provider versus Unipile route; never apply a native-provider policy to a legacy Unipile adapter call by assumption.
+2. **Scope:** application/project, tenant, connected account/member, resource/chat/phone number, and endpoint/method as applicable.
+3. **Operation cost:** request count or provider-defined quota units. Gmail in particular cannot be represented faithfully by a single request counter.
+4. **Window semantics:** fixed, rolling, daily UTC reset, token bucket, or provider-defined burst plus sustained windows.
+5. **Configuration provenance:** operator-entered values, provider dashboard values, or explicitly versioned provider documentation, with source URL, last-verified date, and account/tier applicability.
+6. **Shared coordination:** Redis-backed atomic enforcement for multi-instance deployments. A process-local limiter is not sufficient for a distributed provider account.
+7. **Fail-safe behavior:** if a required policy is missing or invalid, do not silently substitute a guessed provider quota. Keep proactive enforcement disabled for that scope, surface the missing configuration operationally, and retain reactive 429 handling. If an operator explicitly enables a strict policy, malformed configuration must fail closed for the affected operation.
+8. **Retry behavior:** respect provider `Retry-After`; never shorten a provider-specified delay. Keep ambiguous outbound outcomes subject to existing idempotency/reconciliation rules.
+9. **Observability:** record aggregate throttling decisions by provider, scope class, and operation. Do not emit access tokens, message content, email addresses, phone numbers, or raw account identifiers as metric labels.
+10. **Cost and consent:** paid or billable higher-throughput modes (for example Telegram paid broadcasts) require explicit operator opt-in and must not be enabled automatically.
+
+## Rollout sequence
+
+1. Inventory every native and Unipile adapter operation and its actual provider endpoint.
+2. Collect the applicable limits from each provider application/dashboard and the connected-account tier; store their provenance and expiry/review date.
+3. Implement a pure policy parser/validator and unit tests before connecting it to provider calls.
+4. Add Redis atomic multi-dimensional budget consumption and deterministic tests for concurrency, window boundaries, reset behavior, missing policies, and Redis unavailability.
+5. Add operation-specific enforcement at adapter boundaries, ensuring retries and idempotency reservations are not consumed twice.
+6. Run shadow mode and compare predicted throttles with provider response headers and actual 429s.
+7. Enable enforcement per provider and operation only after the operator reviews the measured impact and configured values.
+
+## Official references
+
+- Gmail API quotas: https://developers.google.com/workspace/gmail/api/guides/quotas
+- Microsoft Graph throttling guidance: https://learn.microsoft.com/graph/throttling
+- Microsoft Graph service-specific limits: https://learn.microsoft.com/graph/throttling-limits
+- WhatsApp Cloud API overview and throughput context: https://developers.facebook.com/docs/whatsapp/cloud-api/overview
+- Telegram Bot FAQ: https://core.telegram.org/bots/faq
+- Telegram Bot API: https://core.telegram.org/bots/api
+- LinkedIn API rate limits: https://learn.microsoft.com/en-us/linkedin/shared/api-guide/concepts/rate-limits
+- Unipile rate limits: https://developer.unipile.com/docs/rate-limits
+- Unipile provider limits and restrictions: https://developer.unipile.com/docs/provider-limits-and-restrictions
+
+Provider documentation and dashboards change. Verify the current source and account-specific allowance before configuring or changing a production policy. This document is an architecture and operations guide, not a guarantee that any particular quota is available to this application.
