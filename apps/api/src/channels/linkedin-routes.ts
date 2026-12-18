@@ -7,6 +7,7 @@ import { buildLinkedInAuthorizationUrl, createLinkedInMemberPost, createLinkedIn
 import { createOAuthState, verifyOAuthState } from "../email/oauth.js";
 import { decodeActiveEncryptionKey, decodeEncryptionKeyring, decryptSecret, encryptSecret } from "../security/token-crypto.js";
 import { ProviderRateLimitError } from "../email/http-response.js";
+import { ProviderQuotaUnavailableError } from "../security/provider-quota.js";
 import type { ConnectedAccount } from "./adapter.js";
 import type { MessagingQuotaGate } from "./messaging-registry.js";
 
@@ -146,8 +147,22 @@ export function createLinkedInRouter(
     });
     if (!agent) { response.status(404).json({ error: "Agent not found" }); return; }
     let profile;
-    try { profile = await getLinkedInProfile(parsed.data.accessToken, fetcher); }
-    catch (error) {
+    try {
+      const tokenIdentity = createHash("sha256").update(parsed.data.accessToken).digest("hex");
+      await quotaGate?.("linkedin", "profile.verify", linkedInQuotaAccount({
+        id: tokenIdentity, tenantId: auth.tenantId, externalAccountId: tokenIdentity,
+      }), tokenIdentity);
+      profile = await getLinkedInProfile(parsed.data.accessToken, fetcher);
+    } catch (error) {
+      if (error instanceof ProviderRateLimitError) {
+        if (error.retryAfterMs !== undefined) response.setHeader("Retry-After", String(Math.max(0, Math.ceil(error.retryAfterMs / 1000))));
+        response.status(429).json({ error: "LinkedIn is rate limiting connection verification. Please retry later." });
+        return;
+      }
+      if (error instanceof ProviderQuotaUnavailableError) {
+        response.status(503).json({ error: "LinkedIn quota service is temporarily unavailable. Retry connection verification later." });
+        return;
+      }
       response.status(400).json({ error: "LinkedIn token verification failed. Check the access token and granted permissions." });
       return;
     }
