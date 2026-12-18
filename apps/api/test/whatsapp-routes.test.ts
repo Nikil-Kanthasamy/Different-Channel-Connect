@@ -4,6 +4,7 @@ import type { PrismaClient } from "@prisma/client";
 import { createServer, type Server } from "node:http";
 import { afterEach, describe, it } from "node:test";
 import { createWhatsAppRouter } from "../src/channels/whatsapp-routes.js";
+import { ProviderRateLimitError } from "../src/email/http-response.js";
 
 const originalGraphVersion = process.env.WHATSAPP_GRAPH_API_VERSION;
 const originalEncryptionKey = process.env.TOKEN_ENCRYPTION_KEY;
@@ -270,6 +271,59 @@ describe("WhatsApp connection verification rate limits", () => {
       assert.deepEqual(await response.json(), {
         error: "Meta is rate limiting WhatsApp connection verification. Please retry later.",
       });
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    }
+  });
+});
+
+
+describe("WhatsApp connection verification quota gate", () => {
+  it("rejects before calling Meta when the configured local quota is exhausted", async () => {
+    process.env.WHATSAPP_GRAPH_API_VERSION = "v23.0";
+    let providerFetchCalls = 0;
+    let gateIdentity: { tenant: string; account: string } | undefined;
+    const prisma = {
+      agent: { findFirst: async () => ({ id: "agent-a" }) },
+    } as unknown as PrismaClient;
+    const auth: RequestHandler = (request, _response, next) => {
+      request.auth = {
+        tenantId: "tenant-a", userId: "user-a", sessionId: "session-a", email: "a@example.test",
+      };
+      next();
+    };
+    const app = express();
+    app.use(express.json());
+    app.use(createWhatsAppRouter(
+      prisma,
+      auth,
+      async () => {
+        providerFetchCalls += 1;
+        return new Response(JSON.stringify({ id: "123456789" }), { status: 200 });
+      },
+      async (operation, identity) => {
+        assert.equal(operation, "phone_number.profile");
+        gateIdentity = identity;
+        throw new ProviderRateLimitError("WhatsApp", "37", "Configured quota exceeded");
+      },
+    ));
+    const server: Server = createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const address = server.address();
+      assert.ok(address && typeof address !== "string");
+      const response = await fetch(`http://127.0.0.1:${address.port}/agents/agent-a/providers/whatsapp/connect`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          phoneNumberId: "123456789",
+          accessToken: "test-whatsapp-access-token-long-enough",
+        }),
+      });
+      assert.equal(response.status, 429);
+      assert.equal(response.headers.get("retry-after"), "37");
+      assert.deepEqual(gateIdentity, { tenant: "tenant-a", account: "123456789" });
+      assert.equal(providerFetchCalls, 0);
     } finally {
       await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
     }
