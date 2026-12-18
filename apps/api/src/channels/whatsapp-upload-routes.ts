@@ -3,6 +3,8 @@ import { PrismaClient, Provider } from "@prisma/client";
 import { decodeEncryptionKeyring, decryptSecret } from "../security/token-crypto.js";
 import { ProviderRateLimitError } from "../email/http-response.js";
 import { uploadWhatsAppMedia } from "./whatsapp-cloud.js";
+import type { ConnectedAccount } from "./adapter.js";
+import type { MessagingQuotaGate } from "./messaging-registry.js";
 
 function accessTokenFromCipher(cipher: Uint8Array | null): string {
   if (!cipher) throw new Error("WhatsApp access token is not configured for this account");
@@ -14,6 +16,7 @@ export function createWhatsAppUploadRouter(
   prisma: PrismaClient,
   requireAuth: RequestHandler,
   fetcher: typeof fetch = fetch,
+  quotaGate?: MessagingQuotaGate,
 ): Router {
   const router = Router();
   router.post(
@@ -42,12 +45,19 @@ export function createWhatsAppUploadRouter(
             provider: Provider.WHATSAPP,
             status: "CONNECTED",
           },
-          select: { id: true, externalAccountId: true },
+          select: { id: true, externalAccountId: true, tenantId: true },
         });
         if (!account) {
           response.status(404).json({ error: "Connected WhatsApp account not found" });
           return;
         }
+        const connected: ConnectedAccount = {
+          provider: "whatsapp",
+          externalAccountId: account.externalAccountId,
+          capabilities: [],
+          metadata: { channelAccountId: account.id, tenantId: account.tenantId },
+        };
+        await quotaGate?.("whatsapp", "media.upload", connected, account.externalAccountId);
         const credential = await prisma.encryptedCredential.findUnique({
           where: { channelAccountId: account.id },
           select: { accessTokenCipher: true },
