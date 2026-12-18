@@ -123,7 +123,7 @@ describe("quota gate rollout-mode failure behavior", () => {
     );
     assert.deepEqual(
       await consumeProviderQuotaForGate(service, "gmail", policy.operation, { application: "project", account: "mailbox" }),
-      { status: "allowed" },
+      { status: "shadow_unavailable" },
     );
   });
 
@@ -135,7 +135,7 @@ describe("quota gate rollout-mode failure behavior", () => {
     );
     assert.deepEqual(
       await consumeProviderQuotaForGate(service, "gmail", policy.operation, { application: "project" }),
-      { status: "allowed" },
+      { status: "shadow_unavailable" },
     );
   });
 
