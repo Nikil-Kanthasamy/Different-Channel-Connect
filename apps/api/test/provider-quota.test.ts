@@ -21,6 +21,7 @@ describe("provider quota policy parsing", () => {
   });
 
   it("rejects malformed configuration and unsafe implicit defaults", () => {
+    assert.throws(() => parseProviderQuotaPolicies(" ".repeat(65_537)), /64 KiB/);
     for (const serialized of ["{", "{}", JSON.stringify([{ ...policy, enabled: undefined }]), JSON.stringify([{ ...policy, dimensions: [] }]), JSON.stringify([{ ...policy, dimensions: [{ scope: "account", limit: 0, windowMs: 1000 }] }]), JSON.stringify([{ ...policy, dimensions: [{ scope: "account", limit: 1, windowMs: Number.MAX_SAFE_INTEGER }] }])]) {
       assert.throws(() => parseProviderQuotaPolicies(serialized));
     }
@@ -119,6 +120,7 @@ describe("Redis provider quota consumption", () => {
     assert.match(captured?.script ?? "", /INCRBY/);
     assert.match(captured?.script ?? "", /previous \* \(windowMs - elapsed\) \/ windowMs/);
     assert.match(captured?.script ?? "", /windowMs - elapsed - \(windowMs \* retainedFraction\)/);
+    assert.match(captured?.script ?? "", /windowMs - elapsed\) \+ \(windowMs \* \(1 - retainedFraction\)\)/);
     assert.equal(captured?.args.length, 8);
     assert.ok(!captured?.args.some((arg) => arg === "private-cloud-project" || arg === "private-mailbox"));
   });
