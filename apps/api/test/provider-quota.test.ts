@@ -134,6 +134,16 @@ describe("Redis provider quota consumption", () => {
     assert.deepEqual(result, { status: "limited", scope: "account", retryAfterMs: 12_345 });
   });
 
+  it("rejects malformed Redis limit indexes instead of indexing outside the policy", async () => {
+    for (const response of [[0, 3, 100], [0, 1.5, 100], [0, 0, 100]]) {
+      await assert.rejects(() => consumeProviderQuota({
+        redis: { async eval() { return response; } },
+        policy,
+        identity: { application: "project", account: "mailbox" },
+      }), /Invalid Redis provider quota decision/);
+    }
+  });
+
   it("uses atomic Redis counters and does not partially debit a shared budget on denial", { skip: !process.env.REDIS_URL }, async () => {
     const redis = new Redis(process.env.REDIS_URL!, { lazyConnect: true, maxRetriesPerRequest: 1, enableOfflineQueue: false });
     await redis.connect();
