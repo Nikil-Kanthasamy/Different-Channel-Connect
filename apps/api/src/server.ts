@@ -195,6 +195,24 @@ const whatsappConnectionQuotaGate = async (
     );
   }
 };
+const telegramConnectionQuotaGate = async (
+  operation: string,
+  identity: { tenant: string; account: string },
+) => {
+  const decision = await consumeAndRecordProviderQuota("telegram", operation, {
+    application: process.env.TELEGRAM_QUOTA_APPLICATION_ID,
+    tenant: identity.tenant,
+    account: identity.account,
+  });
+  if (logProviderQuotaShadowLimit("telegram", operation, decision)) return;
+  if (decision.status === "limited") {
+    throw new ProviderRateLimitError(
+      "Telegram",
+      String(Math.ceil(decision.retryAfterMs / 1000)),
+      "Configured application quota exceeded",
+    );
+  }
+};
 const messagingQuotaGate: MessagingQuotaGate = async (provider, operation, account, resource) => {
   const tenantId = account.metadata?.tenantId;
   const application = provider === "whatsapp" || provider === "instagram"
@@ -416,7 +434,7 @@ app.use("/api/v1", createInstagramMediaRouter(prisma, requireAuth));
 app.use("/api/v1", createWhatsAppRouter(prisma, requireAuth, fetch, whatsappConnectionQuotaGate));
 app.use("/api/v1", createInstagramRouter(prisma, requireAuth, fetch, messagingQuotaGate));
 
-app.use("/api/v1", createTelegramRouter(prisma, requireAuth));
+app.use("/api/v1", createTelegramRouter(prisma, requireAuth, fetch, telegramConnectionQuotaGate));
 app.use("/api/v1", createMessagingRouter(prisma, requireAuth, createLegacyMessagingAdapterRegistry(prisma, messagingQuotaGate)));
 app.use("/api/v1", createSenderRuleRouter(prisma, requireAuth));
 app.use("/api/v1", createNativeImapRouter(prisma, requireAuth));
