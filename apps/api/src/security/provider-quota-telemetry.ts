@@ -28,8 +28,9 @@ export function createProviderQuotaTelemetry(
       const day = clock().toISOString().slice(0, 10);
       const key = "dcc:provider-quota:metrics:" + day + ":" + provider + ":" + operation;
       try {
-        const count = await redis.hincrby(key, outcome, 1);
-        if (count === 1) await redis.expire(key, METRIC_RETENTION_SECONDS);
+        await redis.hincrby(key, outcome, 1);
+        // Refresh retention on every write so a transient EXPIRE failure cannot leave a permanent key.
+        await redis.expire(key, METRIC_RETENTION_SECONDS);
       } catch {
         // Metrics must never change the allow/deny decision made by the quota service.
         console.warn("Provider quota metrics unavailable", { provider, operation, outcome });
