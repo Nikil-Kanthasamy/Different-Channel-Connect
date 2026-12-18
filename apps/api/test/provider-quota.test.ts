@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { Redis } from "ioredis";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { consumeProviderQuota, consumeProviderQuotaFailClosed, createProviderQuotaService, parseProviderQuotaPolicies, parseProviderQuotaMode, ProviderQuotaUnavailableError, type ProviderQuotaPolicy } from "../src/security/provider-quota.js";
+import { consumeProviderQuota, consumeProviderQuotaFailClosed, consumeProviderQuotaForGate, createProviderQuotaService, parseProviderQuotaPolicies, parseProviderQuotaMode, ProviderQuotaUnavailableError, type ProviderQuotaPolicy } from "../src/security/provider-quota.js";
 
 const policy: ProviderQuotaPolicy = {
   provider: "gmail",
@@ -111,6 +111,52 @@ describe("fail-closed provider quota service errors", () => {
   it("preserves explicit unconfigured and disabled decisions", async () => {
     const service = createProviderQuotaService(undefined, "");
     assert.deepEqual(await consumeProviderQuotaFailClosed(service, "gmail", policy.operation, {}), { status: "unconfigured" });
+  });
+});
+
+describe("quota gate rollout-mode failure behavior", () => {
+  it("keeps shadow mode non-blocking when Redis is unavailable", async () => {
+    const service = createProviderQuotaService(
+      { async eval() { throw new Error("Redis connection reset"); } },
+      JSON.stringify([policy]),
+      "shadow",
+    );
+    assert.deepEqual(
+      await consumeProviderQuotaForGate(service, "gmail", policy.operation, { application: "project", account: "mailbox" }),
+      { status: "allowed" },
+    );
+  });
+
+  it("keeps shadow mode non-blocking when a configured scope identity is missing", async () => {
+    const service = createProviderQuotaService(
+      { async eval() { throw new Error("Redis should not be called"); } },
+      JSON.stringify([policy]),
+      "shadow",
+    );
+    assert.deepEqual(
+      await consumeProviderQuotaForGate(service, "gmail", policy.operation, { application: "project" }),
+      { status: "allowed" },
+    );
+  });
+
+  it("fails closed in enforce mode when Redis is unavailable or identity is incomplete", async () => {
+    const unavailable = createProviderQuotaService(
+      { async eval() { throw new Error("Redis connection reset"); } },
+      JSON.stringify([policy]),
+      "enforce",
+    );
+    const missingIdentity = createProviderQuotaService(
+      { async eval() { throw new Error("Redis should not be called"); } },
+      JSON.stringify([policy]),
+      "enforce",
+    );
+    for (const service of [unavailable, missingIdentity]) {
+      await assert.rejects(
+        consumeProviderQuotaForGate(service, "gmail", policy.operation,
+          service === unavailable ? { application: "project", account: "mailbox" } : { application: "project" }),
+        (error: unknown) => error instanceof ProviderQuotaUnavailableError,
+      );
+    }
   });
 });
 
