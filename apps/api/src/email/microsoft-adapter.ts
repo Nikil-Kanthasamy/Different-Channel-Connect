@@ -9,6 +9,24 @@ import type {
 } from "./types.js";
 
 type GraphAddress = { emailAddress?: { name?: string; address?: string } };
+
+export type MicrosoftGraphQuotaGate = (operation: string, account: ConnectedAccount) => Promise<void>;
+
+function microsoftGraphQuotaOperation(path: string, method = "GET"): string {
+  const pathname = path.split("?")[0] ?? path;
+  const verb = method.toUpperCase();
+  if (pathname === "/me/mailFolders" && verb === "GET") return "folders.list";
+  if (/^\/me\/mailFolders\/[^/]+\/messages\/delta$/.test(pathname)) return "messages.delta";
+  if (/^\/me\/messages\/[^/]+\/attachments$/.test(pathname)) return "attachments.list";
+  if (pathname === "/me/messages" || /^\/me\/mailFolders\/[^/]+\/messages$/.test(pathname)) return "messages.list";
+  if (pathname === "/me/sendMail" && verb === "POST") return "messages.send";
+  if (/^\/me\/messages\/[^/]+\/replyAll$/.test(pathname) && verb === "POST") return "messages.reply_all";
+  if (/^\/me\/messages\/[^/]+\/reply$/.test(pathname) && verb === "POST") return "messages.reply";
+  if (/^\/me\/messages\/[^/]+\/forward$/.test(pathname) && verb === "POST") return "messages.forward";
+  if (/^\/me\/messages\/[^/]+\/move$/.test(pathname) && verb === "POST") return "messages.move";
+  if (/^\/me\/messages\/[^/]+$/.test(pathname) && verb === "PATCH") return "messages.modify";
+  throw new Error("Unmapped Microsoft Graph quota operation");
+}
 async function mapWithConcurrency<T, R>(
   items: T[],
   concurrency: number,
@@ -112,9 +130,11 @@ export class MicrosoftGraphAdapter implements EmailProviderAdapter {
   constructor(
     private readonly accessToken: (account: ConnectedAccount) => Promise<string>,
     private readonly fetcher: typeof fetch = fetch,
+    private readonly quotaGate?: MicrosoftGraphQuotaGate,
   ) {}
 
   private async request<T>(account: ConnectedAccount, path: string, init: RequestInit = {}): Promise<T> {
+    await this.quotaGate?.(microsoftGraphQuotaOperation(path, init.method), account);
     const token = await this.accessToken(account);
     const timeoutSignal = AbortSignal.timeout(30_000);
     const signal = init.signal ? AbortSignal.any([init.signal, timeoutSignal]) : timeoutSignal;
@@ -266,6 +286,7 @@ export class MicrosoftGraphAdapter implements EmailProviderAdapter {
   }
 
   async getAttachment(input: { account: ConnectedAccount; messageId: string; attachmentId: string }) {
+    await this.quotaGate?.("attachments.get", input.account);
     const token = await this.accessToken(input.account);
     const response = await this.fetcher(
       "https://graph.microsoft.com/v1.0/me/messages/" + encodeURIComponent(input.messageId) +
