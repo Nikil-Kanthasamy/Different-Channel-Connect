@@ -42,7 +42,7 @@ import { parseAllowedOrigins, parseTrustedProxyAddresses } from "./security/http
 import { startSessionCleanupWorker } from "./security/session-cleanup-worker.js";
 import { isEncryptionKeyringConfigured } from "./security/token-crypto.js";
 import { isWhatsAppProviderConfigured } from "./provider-readiness.js";
-import { createProviderQuotaService } from "./security/provider-quota.js";
+import { createProviderQuotaService, consumeProviderQuotaFailClosed } from "./security/provider-quota.js";
 import { ProviderRateLimitError } from "./email/http-response.js";
 
 const app = express();
@@ -63,7 +63,7 @@ if (providerQuotaService.requiresScope("gmail", "application") && !process.env.G
 // Limits and operation costs come only from operator-supplied policy; this code invents no provider defaults.
 const gmailQuotaGate = async (operation: string, account: import("./channels/adapter.js").ConnectedAccount) => {
   const tenantId = account.metadata?.tenantId;
-  const decision = await providerQuotaService.consume("gmail", operation, {
+  const decision = await consumeProviderQuotaFailClosed(providerQuotaService, "gmail", operation, {
     application: process.env.GOOGLE_CLOUD_PROJECT_ID,
     tenant: typeof tenantId === "string" ? tenantId : undefined,
     account: account.externalAccountId,
@@ -76,16 +76,13 @@ const gmailQuotaGate = async (operation: string, account: import("./channels/ada
       "Configured application quota exceeded",
     );
   }
-  if (decision.status === "configuration_error") {
-    throw new Error("Gmail provider quota policy identity is incomplete: " + decision.message);
-  }
 };
 if (providerQuotaService.requiresScope("microsoft_graph", "application") && !process.env.MICROSOFT_CLIENT_ID?.trim()) {
   throw new Error("MICROSOFT_CLIENT_ID is required for enabled Microsoft Graph application-scope quota policies");
 }
 const microsoftGraphQuotaGate = async (operation: string, account: import("./channels/adapter.js").ConnectedAccount) => {
   const tenantId = account.metadata?.tenantId;
-  const decision = await providerQuotaService.consume("microsoft_graph", operation, {
+  const decision = await consumeProviderQuotaFailClosed(providerQuotaService, "microsoft_graph", operation, {
     application: process.env.MICROSOFT_CLIENT_ID,
     tenant: typeof tenantId === "string" ? tenantId : undefined,
     account: account.externalAccountId,
@@ -97,9 +94,6 @@ const microsoftGraphQuotaGate = async (operation: string, account: import("./cha
       String(Math.ceil(decision.retryAfterMs / 1000)),
       "Configured application quota exceeded",
     );
-  }
-  if (decision.status === "configuration_error") {
-    throw new Error("Microsoft Graph provider quota policy identity is incomplete: " + decision.message);
   }
 };
 if ((providerQuotaService.requiresScope("whatsapp", "application") || providerQuotaService.requiresScope("instagram", "application")) && !process.env.META_APP_ID?.trim()) {
@@ -116,7 +110,7 @@ if (providerQuotaService.requiresScope("unipile", "application") && !process.env
 }
 const unipileEmailQuotaGate = async (operation: string, account: import("./channels/adapter.js").ConnectedAccount) => {
   const tenantId = account.metadata?.tenantId;
-  const decision = await providerQuotaService.consume("unipile", operation, {
+  const decision = await consumeProviderQuotaFailClosed(providerQuotaService, "unipile", operation, {
     application: process.env.UNIPILE_DSN,
     tenant: typeof tenantId === "string" ? tenantId : undefined,
     account: account.externalAccountId,
@@ -129,9 +123,6 @@ const unipileEmailQuotaGate = async (operation: string, account: import("./chann
       "Configured application quota exceeded",
     );
   }
-  if (decision.status === "configuration_error") {
-    throw new Error("Unipile email quota policy identity is incomplete: " + decision.message);
-  }
 };
 const nativeEmailQuotaGate = async (
   provider: "imap" | "smtp",
@@ -140,7 +131,7 @@ const nativeEmailQuotaGate = async (
   serverHost: string,
 ) => {
   const tenantId = account.metadata?.tenantId;
-  const decision = await providerQuotaService.consume(provider, operation, {
+  const decision = await consumeProviderQuotaFailClosed(providerQuotaService, provider, operation, {
     application: serverHost,
     tenant: typeof tenantId === "string" ? tenantId : undefined,
     account: account.externalAccountId,
@@ -152,9 +143,6 @@ const nativeEmailQuotaGate = async (
       String(Math.ceil(decision.retryAfterMs / 1000)),
       "Configured application quota exceeded",
     );
-  }
-  if (decision.status === "configuration_error") {
-    throw new Error(provider + " provider quota policy identity is incomplete: " + decision.message);
   }
 };
 const messagingQuotaGate: MessagingQuotaGate = async (provider, operation, account, resource) => {
@@ -180,9 +168,6 @@ const messagingQuotaGate: MessagingQuotaGate = async (provider, operation, accou
       String(Math.ceil(decision.retryAfterMs / 1000)),
       "Configured application quota exceeded",
     );
-  }
-  if (decision.status === "configuration_error") {
-    throw new Error(provider + " messaging quota policy identity is incomplete: " + decision.message);
   }
 };
 
