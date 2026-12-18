@@ -33,7 +33,7 @@ describe("public provider callback routing", () => {
 
       const linkedInCallback = await fetch(base + "/oauth/linkedin/callback", { redirect: "manual" });
       assert.equal(linkedInCallback.status, 303, "LinkedIn callback reaches its safe incomplete-callback redirect");
-      assert.match(linkedInCallback.headers.get("location") ?? "", /LinkedIn authorization callback was incomplete/);
+      assert.match(new URL(linkedInCallback.headers.get("location") ?? "http://localhost/").searchParams.get("error") ?? "", /LinkedIn authorization callback was incomplete/);
 
       const unipileCallback = await fetch(base + "/channels/unipile/callback/one-time-token", {
         method: "POST",
