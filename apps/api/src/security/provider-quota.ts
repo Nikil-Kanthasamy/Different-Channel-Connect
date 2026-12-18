@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 
 export type ProviderQuotaProvider =
   | "gmail"
@@ -136,32 +136,26 @@ local retryAfter = 0
 local limitedIndex = 0
 
 for i = 1, count do
-  local offset = ((i - 1) * 4)
+  local offset = ((i - 1) * 3)
   local windowMs = tonumber(ARGV[offset + 1])
   local limit = tonumber(ARGV[offset + 2])
   local cost = tonumber(ARGV[offset + 3])
-  local nonce = ARGV[offset + 4]
-  redis.call("ZREMRANGEBYSCORE", KEYS[i], "-inf", now - windowMs)
-  local entries = redis.call("ZRANGE", KEYS[i], 0, -1, "WITHSCORES")
-  local used = 0
-  for j = 1, #entries, 2 do
-    local entryCost = tonumber(string.match(entries[j], ":(%d+)$")) or 0
-    used = used + entryCost
-  end
-  if used + cost > limit then
-    local requiredRelease = used + cost - limit
-    local released = 0
-    local waitMs = windowMs
-    for j = 1, #entries, 2 do
-      local entryCost = tonumber(string.match(entries[j], ":(%d+)$")) or 0
-      released = released + entryCost
-      if released >= requiredRelease then
-        waitMs = math.max(1, tonumber(entries[j + 1]) + windowMs - now)
-        break
-      end
+  local windowStart = math.floor(now / windowMs) * windowMs
+  local elapsed = now - windowStart
+  local currentKey = KEYS[i] .. ":" .. tostring(windowStart)
+  local previousKey = KEYS[i] .. ":" .. tostring(windowStart - windowMs)
+  local current = tonumber(redis.call("GET", currentKey) or "0")
+  local previous = tonumber(redis.call("GET", previousKey) or "0")
+  local effective = current + (previous * (windowMs - elapsed) / windowMs)
+  if effective + cost > limit then
+    local remaining = limit - current - cost
+    local waitMs = windowMs - elapsed
+    if previous > 0 and remaining > 0 then
+      local retainedFraction = remaining / previous
+      waitMs = elapsed + (windowMs * (1 - retainedFraction))
     end
     if waitMs > retryAfter then
-      retryAfter = waitMs
+      retryAfter = math.max(1, math.ceil(waitMs))
       limitedIndex = i
     end
   end
@@ -172,12 +166,13 @@ if limitedIndex > 0 then
 end
 
 for i = 1, count do
-  local offset = ((i - 1) * 4)
+  local offset = ((i - 1) * 3)
   local windowMs = tonumber(ARGV[offset + 1])
   local cost = tonumber(ARGV[offset + 3])
-  local nonce = ARGV[offset + 4]
-  redis.call("ZADD", KEYS[i], now, nonce .. ":" .. tostring(cost))
-  redis.call("PEXPIRE", KEYS[i], math.max(windowMs * 2, 1000))
+  local windowStart = math.floor(now / windowMs) * windowMs
+  local currentKey = KEYS[i] .. ":" .. tostring(windowStart)
+  redis.call("INCRBY", currentKey, cost)
+  redis.call("PEXPIRE", currentKey, math.max(windowMs * 2, 1000))
 end
 
 return {1, 0, 0}
@@ -207,7 +202,7 @@ export async function consumeProviderQuota(input: {
     }
     const digest = createHash("sha256").update(rawIdentity).digest("hex");
     keys.push(prefix + "{" + policy.provider + "}:" + dimension.bucket + ":" + dimension.scope + ":" + digest);
-    args.push(dimension.windowMs, dimension.limit, dimension.cost, randomUUID());
+    args.push(dimension.windowMs, dimension.limit, dimension.cost);
   }
 
   const result = await input.redis.eval(REDIS_PROVIDER_QUOTA_SCRIPT, keys.length, ...keys, ...args);
