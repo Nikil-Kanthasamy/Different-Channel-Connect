@@ -60,6 +60,7 @@ Do not expose this development branch publicly or connect production mailboxes u
 - [Prisma data model](prisma/schema.prisma)
 - [Database migration and baseline procedure](docs/DATABASE_MIGRATIONS.md)
 - [Operations and monitoring](docs/OPERATIONS.md)
+- [Provider quota policy and configuration requirements](docs/PROVIDER_QUOTAS.md)
 - [PostgreSQL backup and restore rehearsal](docs/BACKUP_RESTORE.md)
 
 ## Security baseline
