@@ -24,9 +24,9 @@ Do not add guessed global limits or treat a published example limit as a univers
 The API now contains `apps/api/src/security/provider-quota.ts` and focused tests. This is an opt-in enforcement primitive, not a completed provider rollout:
 
 - Policies are parsed from explicit JSON supplied by a future configuration integration. Each provider/operation must explicitly set `enabled` and define one to four scope dimensions.
-- Each dimension supplies a positive integer `limit`, `windowMs`, and optional `cost` (default 1). `cost` supports provider-defined units such as Gmail quota units; it is not automatically inferred from an HTTP path or method.
+- Each dimension supplies a positive integer `limit`, `windowMs`, and optional `cost` (default 1). `cost` supports provider-defined units such as Gmail quota units; it is not automatically inferred from an HTTP path or method. A `bucket` name lets distinct operations share a project/account quota; shared buckets must agree on limit and window.
 - Supported identity scopes are application, tenant, connected account, and resource. Every configured scope identity is mandatory at consumption time; a missing identity returns a configuration error instead of skipping that dimension.
-- Redis uses one Lua script, Redis server time, and weighted sliding-window sorted sets to check all configured dimensions before adding any operation. A denial adds no entries, preventing partial consumption across overlapping scopes and avoiding fixed-window boundary bursts.
+- Redis uses one Lua script, Redis server time, and weighted sliding-window sorted sets to check all configured dimensions before adding any operation. A denial adds no entries, preventing partial consumption across overlapping scopes and avoiding fixed-window boundary bursts. Shared bucket names allow method-specific costs to debit the same provider project or account budget across operations.
 - Redis keys contain SHA-256 digests of identity values, not raw account or tenant identifiers. Redis failures propagate so an integration can fail closed.
 - Missing policies return `unconfigured`; explicitly disabled policies return `disabled`. Neither path consumes quota.
 - Parser, scope validation, identity handling, multi-scope invocation, denial metadata, and Redis failure behavior have unit coverage.
