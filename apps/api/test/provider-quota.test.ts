@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { Redis } from "ioredis";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { consumeProviderQuota, createProviderQuotaService, parseProviderQuotaPolicies, type ProviderQuotaPolicy } from "../src/security/provider-quota.js";
+import { consumeProviderQuota, consumeProviderQuotaFailClosed, createProviderQuotaService, parseProviderQuotaPolicies, ProviderQuotaUnavailableError, type ProviderQuotaPolicy } from "../src/security/provider-quota.js";
 
 const policy: ProviderQuotaPolicy = {
   provider: "gmail",
