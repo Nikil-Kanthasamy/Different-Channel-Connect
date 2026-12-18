@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { assertThreadPaginationComplete, buildSyncedAttachmentId, getEmailSyncRetryDelayMs, isGmailHistoryMessageNotFound, isOutlookDeltaCursorExpired, parseEmailSyncProgress, reconcileImapFolderExpunges, resetImapAccountForUidValidityChange } from "../src/email/sync-worker.js";
+import { assertThreadPaginationComplete, buildSyncedAttachmentId, getEmailSyncRetryDelayMs, isGmailHistoryMessageNotFound, isOutlookDeltaCursorExpired, isEmailAuthorizationFailure, parseEmailSyncProgress, reconcileImapFolderExpunges, resetImapAccountForUidValidityChange } from "../src/email/sync-worker.js";
 import { parseRetryAfterMs, ProviderRateLimitError } from "../src/email/http-response.js";
 
 describe("email thread pagination bounds", () => {
@@ -10,6 +10,19 @@ describe("email thread pagination bounds", () => {
       () => assertThreadPaginationComplete(true),
       /exceeded the 10-page message pagination limit/,
     );
+  });
+});
+
+describe("provider authorization versus quota failures", () => {
+  it("requires reconnect for non-quota provider 401/403 responses", () => {
+    assert.equal(isEmailAuthorizationFailure(new Error("Gmail API 401: unauthorized")), true);
+    assert.equal(isEmailAuthorizationFailure(new Error("Gmail API 403: insufficientPermissions")), true);
+    assert.equal(isEmailAuthorizationFailure(new Error("Microsoft Graph 403: accessDenied")), true);
+  });
+
+  it("does not treat Gmail quota 403 as an authorization failure", () => {
+    const error = new ProviderRateLimitError("Gmail API", null, "User rate limit exceeded", Date.now(), 403);
+    assert.equal(isEmailAuthorizationFailure(error), false);
   });
 });
 
