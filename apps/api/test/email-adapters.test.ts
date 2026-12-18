@@ -87,6 +87,13 @@ describe("GmailAdapter", () => {
       error instanceof ProviderRateLimitError && error.status === 403 && error.retryAfterMs === undefined);
   });
 
+  it("finds Gmail quota reasons near the end of a bounded 403 error body", async () => {
+    const body = JSON.stringify({ error: { message: "x".repeat(700), errors: [{ reason: "userRateLimitExceeded" }] } });
+    const adapter = new GmailAdapter(async () => "test-token", async () => new Response(body, { status: 403 }));
+    await assert.rejects(adapter.getCurrentHistoryId(account), (error: unknown) =>
+      error instanceof ProviderRateLimitError && error.status === 403);
+  });
+
   it("does not retry Gmail authorization 403 responses as quota exhaustion", async () => {
     const adapter = new GmailAdapter(async () => "test-token", async () =>
       new Response(JSON.stringify({ error: { code: 403, message: "Insufficient Permission", errors: [{ reason: "insufficientPermissions" }] } }), { status: 403 }));
