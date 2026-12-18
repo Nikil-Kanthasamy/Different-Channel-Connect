@@ -152,7 +152,7 @@ for i = 1, count do
     local waitMs = windowMs - elapsed
     if previous > 0 and remaining > 0 then
       local retainedFraction = remaining / previous
-      waitMs = elapsed + (windowMs * (1 - retainedFraction))
+      waitMs = windowMs - elapsed - (windowMs * retainedFraction)
     end
     if waitMs > retryAfter then
       retryAfter = math.max(1, math.ceil(waitMs))
