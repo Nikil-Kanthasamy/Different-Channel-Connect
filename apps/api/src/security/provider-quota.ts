@@ -206,7 +206,7 @@ export async function consumeProviderQuota(input: {
       return { status: "configuration_error", message: `Missing identity for ${dimension.scope} quota scope` };
     }
     const digest = createHash("sha256").update(rawIdentity).digest("hex");
-    keys.push(prefix + policy.provider + ":" + dimension.bucket + ":" + dimension.scope + ":" + digest);
+    keys.push(prefix + "{" + policy.provider + "}:" + dimension.bucket + ":" + dimension.scope + ":" + digest);
     args.push(dimension.windowMs, dimension.limit, dimension.cost, randomUUID());
   }
 
