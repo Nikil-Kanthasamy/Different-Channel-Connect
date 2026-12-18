@@ -4,6 +4,7 @@ import express, { type RequestHandler } from "express";
 import type { PrismaClient } from "@prisma/client";
 import { describe, it } from "node:test";
 import { createEmailInboxRouter, emailAttachmentErrorResponse, emailProviderErrorResponse, isDefinitiveEmailSendRejection } from "../src/email/inbox-routes.js";
+import { ProviderRateLimitError } from "../src/email/http-response.js";
 
 async function postSend(body: unknown) {
   const prisma = {
@@ -171,6 +172,16 @@ describe("email send failure certainty", () => {
     assert.equal(isDefinitiveEmailSendRejection(new Error("Microsoft Graph 429: throttled")), true);
     assert.equal(isDefinitiveEmailSendRejection(Object.assign(new Error("SMTP rejected"), { responseCode: 550 })), true);
     assert.equal(isDefinitiveEmailSendRejection(Object.assign(new Error("SMTP authentication failed"), { code: "EAUTH" })), true);
+  });
+
+  it("treats typed quota denials from every email transport as definite pre-acceptance failures", () => {
+    for (const provider of ["Gmail API", "Microsoft Graph", "Unipile", "SMTP"]) {
+      assert.equal(
+        isDefinitiveEmailSendRejection(new ProviderRateLimitError(provider, "30", "Configured quota exceeded")),
+        true,
+        provider,
+      );
+    }
   });
 
   it("keeps idempotency reserved when provider acceptance is uncertain", () => {
