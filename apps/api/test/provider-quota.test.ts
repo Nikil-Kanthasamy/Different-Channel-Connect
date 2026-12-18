@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { Redis } from "ioredis";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { consumeProviderQuota, parseProviderQuotaPolicies, type ProviderQuotaPolicy } from "../src/security/provider-quota.js";
+import { consumeProviderQuota, createProviderQuotaService, parseProviderQuotaPolicies, type ProviderQuotaPolicy } from "../src/security/provider-quota.js";
 
 const policy: ProviderQuotaPolicy = {
   provider: "gmail",
@@ -43,6 +43,25 @@ describe("provider quota policy parsing", () => {
   it("rejects duplicate operation policies and unsupported scopes", () => {
     assert.throws(() => parseProviderQuotaPolicies(JSON.stringify([policy, policy])), /Duplicate/);
     assert.throws(() => parseProviderQuotaPolicies(JSON.stringify([{ ...policy, dimensions: [{ scope: "user", limit: 1, windowMs: 1000 }] }])), /scope/);
+  });
+});
+
+describe("provider quota service configuration", () => {
+  it("starts with no policies when the environment variable is absent", () => {
+    const service = createProviderQuotaService(undefined, undefined);
+    assert.equal(service.configuredPolicyCount, 0);
+  });
+
+  it("validates policy JSON at construction and requires Redis for enabled policies", () => {
+    assert.throws(() => createProviderQuotaService(undefined, "{"), /valid JSON/);
+    assert.throws(() => createProviderQuotaService(undefined, JSON.stringify([policy])), /REDIS_URL/);
+  });
+
+  it("registers explicitly disabled policies without requiring Redis", async () => {
+    const service = createProviderQuotaService(undefined, JSON.stringify([{ ...policy, enabled: false }]));
+    assert.equal(service.configuredPolicyCount, 0);
+    assert.deepEqual(await service.consume("gmail", policy.operation, { application: "p", account: "a" }), { status: "disabled" });
+    assert.deepEqual(await service.consume("gmail", "unlisted.operation", {}), { status: "unconfigured" });
   });
 });
 
