@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { ConnectedAccount } from "../src/channels/adapter.js";
-import { GmailAdapter } from "../src/email/google-adapter.js";
+import { GmailAdapter, gmailQuotaOperation } from "../src/email/google-adapter.js";
 import { MicrosoftGraphAdapter } from "../src/email/microsoft-adapter.js";
 import { createEmailAdapterRegistry } from "../src/email/registry.js";
 import { findMissingImapMessageIds } from "../src/email/native-imap-smtp-adapter.js";
@@ -12,6 +12,18 @@ const account: ConnectedAccount = {
   externalAccountId: "account-1",
   capabilities: ["list_conversations", "read_messages", "send_messages"],
 };
+
+describe("Gmail quota operation cost mapping", () => {
+  it("separates full/raw reads from metadata/minimal reads", () => {
+    assert.equal(gmailQuotaOperation("/messages/id-1?format=full"), "messages.get.full");
+    assert.equal(gmailQuotaOperation("/messages/id-1?format=raw"), "messages.get.full");
+    assert.equal(gmailQuotaOperation("/messages/id-1?format=metadata"), "messages.get.metadata");
+    assert.equal(gmailQuotaOperation("/messages/id-1?format=minimal"), "messages.get.metadata");
+    assert.equal(gmailQuotaOperation("/threads/id-1?format=full"), "threads.get.full");
+    assert.equal(gmailQuotaOperation("/threads/id-1?format=metadata"), "threads.get.metadata");
+    assert.equal(gmailQuotaOperation("/threads?id=ignored"), "threads.list");
+  });
+});
 
 describe("bounded provider error responses", () => {
   it("reads no more than the configured byte limit", async () => {
