@@ -8,6 +8,7 @@ import { createEmailAdapterRegistry } from "./registry.js";
 import { ProviderRateLimitError } from "./http-response.js";
 import type { GmailQuotaGate } from "./google-adapter.js";
 import type { MicrosoftGraphQuotaGate } from "./microsoft-adapter.js";
+import type { UnipileEmailQuotaGate } from "./unipile-email-adapter.js";
 import { markEmailReconnectRequired, resolveEmailAccessToken, resolveNativeImapSmtpCredentials } from "./token-resolver.js";
 import type { EmailComposeInput, EmailProviderAdapter } from "./types.js";
 
@@ -101,7 +102,7 @@ export function emailProviderErrorResponse(operation: EmailProviderOperation): {
   return { status: 502, error: messages[operation] };
 }
 
-export function createEmailInboxRouter(prisma: PrismaClient, requireAuth: RequestHandler, gmailQuotaGate?: GmailQuotaGate, microsoftGraphQuotaGate?: MicrosoftGraphQuotaGate): Router {
+export function createEmailInboxRouter(prisma: PrismaClient, requireAuth: RequestHandler, gmailQuotaGate?: GmailQuotaGate, microsoftGraphQuotaGate?: MicrosoftGraphQuotaGate, unipileEmailQuotaGate?: UnipileEmailQuotaGate): Router {
   const router = Router();
 
   async function loadMailbox(request: Parameters<RequestHandler>[0], response: Parameters<RequestHandler>[1]) {
@@ -152,6 +153,7 @@ export function createEmailInboxRouter(prisma: PrismaClient, requireAuth: Reques
       ),
       gmailQuotaGate,
       microsoftGraphQuotaGate,
+      unipileEmailQuotaGate,
     ).get(providerId, connected);
     if (!adapter) {
       response.status(501).json({ error: "Email adapter is not available" });
