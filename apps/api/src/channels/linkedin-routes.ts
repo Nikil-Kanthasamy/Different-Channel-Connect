@@ -6,6 +6,9 @@ import { configuredProviderAccountMaximum, evaluateAccountCapacity, ProviderAcco
 import { buildLinkedInAuthorizationUrl, createLinkedInMemberPost, createLinkedInOrganizationPost, exchangeLinkedInCode, getLinkedInOAuthConfig, getLinkedInProfile, LinkedInApiError, refreshLinkedInToken, uploadLinkedInOrganizationImage } from "./linkedin-cloud.js";
 import { createOAuthState, verifyOAuthState } from "../email/oauth.js";
 import { decodeActiveEncryptionKey, decodeEncryptionKeyring, decryptSecret, encryptSecret } from "../security/token-crypto.js";
+import { ProviderRateLimitError } from "../email/http-response.js";
+import type { ConnectedAccount } from "./adapter.js";
+import type { MessagingQuotaGate } from "./messaging-registry.js";
 
 const linkedinIdempotencyKeySchema = z.string().min(8).max(128);
 
@@ -115,10 +118,20 @@ export async function markLinkedInReconnectRequired(
   });
 }
 
+function linkedInQuotaAccount(account: { id: string; tenantId: string; externalAccountId: string }): ConnectedAccount {
+  return {
+    provider: "linkedin",
+    externalAccountId: account.externalAccountId,
+    capabilities: ["publish_member_posts"],
+    metadata: { channelAccountId: account.id, tenantId: account.tenantId },
+  };
+}
+
 export function createLinkedInRouter(
   prisma: PrismaClient,
   requireAuth: RequestHandler,
   fetcher: typeof fetch = fetch,
+  quotaGate?: MessagingQuotaGate,
 ): Router {
   const router = Router();
 
@@ -476,6 +489,22 @@ export function createLinkedInRouter(
     if (reservation === "conflict") { response.status(409).json({ error: "This LinkedIn post request is already processing or has an unknown provider outcome; do not retry with this key." }); return; }
     if (reservation === "unavailable") { response.status(503).json({ error: "Could not reserve LinkedIn post delivery." }); return; }
     try {
+      await quotaGate?.("linkedin", "posts.member.create", linkedInQuotaAccount(account), account.externalAccountId);
+    } catch (error) {
+      if (error instanceof ProviderRateLimitError) {
+        await markLinkedInPostRateLimited(prisma, account.id, parsed.data.idempotencyKey, error.retryAfterMs);
+        if (error.retryAfterMs !== undefined) response.setHeader("Retry-After", String(Math.max(1, Math.ceil(error.retryAfterMs / 1000))));
+        response.status(429).json({ error: "LinkedIn publishing quota reached. Please retry later." });
+      } else {
+        await prisma.outboundDelivery.updateMany({
+          where: { channelAccountId: account.id, idempotencyKey: parsed.data.idempotencyKey, status: "PROCESSING" },
+          data: { status: "FAILED", errorCode: "QUOTA_SERVICE_UNAVAILABLE" },
+        }).catch(() => undefined);
+        response.status(503).json({ error: "LinkedIn quota service is unavailable." });
+      }
+      return;
+    }
+    try {
       const result = await createLinkedInMemberPost({
         accessToken,
         memberId: account.externalAccountId,
@@ -548,6 +577,15 @@ export function createLinkedInRouter(
     const scopes = Array.isArray(account.credential?.scopes) ? account.credential.scopes : [];
     if (!scopes.includes("w_organization_social")) {
       response.status(403).json({ error: "This LinkedIn token lacks w_organization_social. Reconnect and grant organization publishing permission after LinkedIn app approval." }); return;
+    }
+    try {
+      await quotaGate?.("linkedin", "media.organization.upload", linkedInQuotaAccount(account), organizationId);
+    } catch (error) {
+      if (error instanceof ProviderRateLimitError) {
+        if (error.retryAfterMs !== undefined) response.setHeader("Retry-After", String(Math.max(1, Math.ceil(error.retryAfterMs / 1000))));
+        response.status(429).json({ error: "LinkedIn media-upload quota reached. Please retry later." });
+      } else response.status(503).json({ error: "LinkedIn quota service is unavailable." });
+      return;
     }
     const expiresAt = account.credential?.expiresAt?.getTime() ?? 0;
     if (expiresAt && expiresAt <= Date.now() + 60_000) {
@@ -633,6 +671,22 @@ export function createLinkedInRouter(
     }
     if (reservation === "conflict") { response.status(409).json({ error: "This LinkedIn post request is already processing or has an unknown provider outcome; do not retry with this key." }); return; }
     if (reservation === "unavailable") { response.status(503).json({ error: "Could not reserve LinkedIn post delivery." }); return; }
+    try {
+      await quotaGate?.("linkedin", "posts.organization.create", linkedInQuotaAccount(account), organizationId);
+    } catch (error) {
+      if (error instanceof ProviderRateLimitError) {
+        await markLinkedInPostRateLimited(prisma, account.id, parsed.data.idempotencyKey, error.retryAfterMs);
+        if (error.retryAfterMs !== undefined) response.setHeader("Retry-After", String(Math.max(1, Math.ceil(error.retryAfterMs / 1000))));
+        response.status(429).json({ error: "LinkedIn publishing quota reached. Please retry later." });
+      } else {
+        await prisma.outboundDelivery.updateMany({
+          where: { channelAccountId: account.id, idempotencyKey: parsed.data.idempotencyKey, status: "PROCESSING" },
+          data: { status: "FAILED", errorCode: "QUOTA_SERVICE_UNAVAILABLE" },
+        }).catch(() => undefined);
+        response.status(503).json({ error: "LinkedIn quota service is unavailable." });
+      }
+      return;
+    }
     try {
       const result = await createLinkedInOrganizationPost({
         accessToken,
