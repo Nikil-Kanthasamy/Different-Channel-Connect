@@ -62,13 +62,12 @@ if (providerQuotaService.requiresScope("gmail", "application") && !process.env.G
 // Gmail's per-request quota gate is shared by interactive routes and the sync worker.
 // Limits and operation costs come only from operator-supplied policy; this code invents no provider defaults.
 const gmailQuotaGate = async (operation: string, account: import("./channels/adapter.js").ConnectedAccount) => {
-  const accountId = account.metadata?.channelAccountId;
   const tenantId = account.metadata?.tenantId;
   const decision = await providerQuotaService.consume("gmail", operation, {
     application: process.env.GOOGLE_CLOUD_PROJECT_ID,
     tenant: typeof tenantId === "string" ? tenantId : undefined,
-    account: typeof accountId === "string" ? accountId : undefined,
-    resource: typeof accountId === "string" ? accountId : undefined,
+    account: account.externalAccountId,
+    resource: account.externalAccountId,
   });
   if (decision.status === "limited") {
     throw new ProviderRateLimitError(
