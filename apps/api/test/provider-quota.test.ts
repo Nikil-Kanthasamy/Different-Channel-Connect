@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+import Redis from "ioredis";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { consumeProviderQuota, parseProviderQuotaPolicies, type ProviderQuotaPolicy } from "../src/security/provider-quota.js";
@@ -109,6 +111,46 @@ describe("Redis provider quota consumption", () => {
       identity: { application: "project", account: "mailbox" },
     });
     assert.deepEqual(result, { status: "limited", scope: "account", retryAfterMs: 12_345 });
+  });
+
+  it("uses atomic Redis counters and does not partially debit a shared budget on denial", { skip: !process.env.REDIS_URL }, async () => {
+    const redis = new Redis(process.env.REDIS_URL!, { lazyConnect: true, maxRetriesPerRequest: 1, enableOfflineQueue: false });
+    await redis.connect();
+    const prefix = "dcc:test-provider-quota:" + randomUUID() + ":";
+    try {
+      const first = await consumeProviderQuota({
+        redis,
+        keyPrefix: prefix,
+        policy: { provider: "gmail", operation: "first", enabled: true, dimensions: [
+          { scope: "application", limit: 10, windowMs: 60_000, cost: 3, bucket: "project" },
+          { scope: "account", limit: 3, windowMs: 60_000, cost: 3, bucket: "mailbox" },
+        ] },
+        identity: { application: "project-1", account: "mailbox-1" },
+      });
+      assert.deepEqual(first, { status: "allowed" });
+      const denied = await consumeProviderQuota({
+        redis,
+        keyPrefix: prefix,
+        policy: { provider: "gmail", operation: "second", enabled: true, dimensions: [
+          { scope: "application", limit: 10, windowMs: 60_000, cost: 3, bucket: "project" },
+          { scope: "account", limit: 3, windowMs: 60_000, cost: 3, bucket: "mailbox" },
+        ] },
+        identity: { application: "project-1", account: "mailbox-1" },
+      });
+      assert.equal(denied.status, "limited");
+      if (denied.status === "limited") assert.equal(denied.scope, "account");
+      const sharedProjectBudget = await consumeProviderQuota({
+        redis,
+        keyPrefix: prefix,
+        policy: { provider: "gmail", operation: "third", enabled: true, dimensions: [
+          { scope: "application", limit: 10, windowMs: 60_000, cost: 7, bucket: "project" },
+        ] },
+        identity: { application: "project-1" },
+      });
+      assert.deepEqual(sharedProjectBudget, { status: "allowed" });
+    } finally {
+      await redis.quit();
+    }
   });
 
   it("propagates Redis failures so callers can fail closed", async () => {
