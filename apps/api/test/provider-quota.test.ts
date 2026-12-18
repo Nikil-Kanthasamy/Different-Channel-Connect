@@ -97,6 +97,7 @@ describe("Redis provider quota consumption", () => {
     assert.match(captured?.script ?? "", /redis.call\("TIME"\)/);
     assert.match(captured?.script ?? "", /INCRBY/);
     assert.match(captured?.script ?? "", /previous \* \(windowMs - elapsed\) \/ windowMs/);
+    assert.match(captured?.script ?? "", /windowMs - elapsed - \(windowMs \* retainedFraction\)/);
     assert.equal(captured?.args.length, 8);
     assert.ok(!captured?.args.some((arg) => arg === "private-cloud-project" || arg === "private-mailbox"));
   });
