@@ -223,3 +223,40 @@ export async function consumeProviderQuota(input: {
     retryAfterMs,
   };
 }
+
+
+export interface ProviderQuotaService {
+  configuredPolicyCount: number;
+  consume(
+    provider: ProviderQuotaProvider,
+    operation: string,
+    identity: ProviderQuotaIdentity,
+  ): Promise<ProviderQuotaDecision>;
+}
+
+/**
+ * Loads explicit operator policy and creates the shared quota service.
+ * Enabled policies require Redis at startup; no guessed defaults are added.
+ */
+export function createProviderQuotaService(
+  redis: ProviderQuotaRedisClient | undefined,
+  serializedPolicies: string | undefined,
+): ProviderQuotaService {
+  const serialized = serializedPolicies?.trim();
+  const policies = serialized ? parseProviderQuotaPolicies(serialized) : [];
+  const enabledPolicies = policies.filter((policy) => policy.enabled);
+  if (enabledPolicies.length > 0 && !redis) {
+    throw new Error("REDIS_URL is required when enabled provider quota policies are configured");
+  }
+  const registry = new Map(policies.map((policy) => [policy.provider + ":" + policy.operation, policy]));
+  return {
+    configuredPolicyCount: enabledPolicies.length,
+    async consume(provider, operation, identity) {
+      const policy = registry.get(provider + ":" + operation);
+      if (!policy) return { status: "unconfigured" };
+      if (!policy.enabled) return { status: "disabled" };
+      if (!redis) throw new Error("Provider quota Redis client is unavailable");
+      return consumeProviderQuota({ redis, policy, identity });
+    },
+  };
+}
