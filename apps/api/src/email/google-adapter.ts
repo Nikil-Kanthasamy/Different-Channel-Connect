@@ -10,6 +10,21 @@ import type {
 } from "./types.js";
 
 type GmailHeader = { name?: string; value?: string };
+
+export type GmailQuotaGate = (operation: string, account: ConnectedAccount) => Promise<void>;
+
+function gmailQuotaOperation(path: string, method = "GET"): string {
+  if (path === "/labels") return "labels.list";
+  if (path.startsWith("/history?")) return "history.list";
+  if (path === "/profile") return "profile.get";
+  if (path.startsWith("/threads?")) return "threads.list";
+  if (path.startsWith("/threads/") && path.endsWith("/modify")) return "threads.modify";
+  if (path.startsWith("/threads/")) return "threads.get";
+  if (path === "/messages/send" && method.toUpperCase() === "POST") return "messages.send";
+  if (path.startsWith("/messages/") && path.endsWith("/modify")) return "messages.modify";
+  if (path.startsWith("/messages/")) return "messages.get";
+  throw new Error("Unmapped Gmail API quota operation");
+}
 type GmailMessage = {
   id: string;
   threadId: string;
@@ -107,9 +122,11 @@ export class GmailAdapter implements EmailProviderAdapter {
   constructor(
     private readonly accessToken: (account: ConnectedAccount) => Promise<string>,
     private readonly fetcher: typeof fetch = fetch,
+    private readonly quotaGate?: GmailQuotaGate,
   ) {}
 
   private async request<T>(account: ConnectedAccount, path: string, init: RequestInit = {}): Promise<T> {
+    await this.quotaGate?.(gmailQuotaOperation(path, init.method), account);
     const token = await this.accessToken(account);
     const timeoutSignal = AbortSignal.timeout(30_000);
     const signal = init.signal ? AbortSignal.any([init.signal, timeoutSignal]) : timeoutSignal;
@@ -257,6 +274,7 @@ export class GmailAdapter implements EmailProviderAdapter {
   }
 
   async getAttachment(input: { account: ConnectedAccount; messageId: string; attachmentId: string }) {
+    await this.quotaGate?.("attachments.get", input.account);
     const token = await this.accessToken(input.account);
     const response = await this.fetcher(
       "https://gmail.googleapis.com/gmail/v1/users/me/messages/" + encodeURIComponent(input.messageId) +
