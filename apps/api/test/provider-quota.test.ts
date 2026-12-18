@@ -1,0 +1,103 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { consumeProviderQuota, parseProviderQuotaPolicies, type ProviderQuotaPolicy } from "../src/security/provider-quota.js";
+
+const policy: ProviderQuotaPolicy = {
+  provider: "gmail",
+  operation: "messages.get.full",
+  enabled: true,
+  dimensions: [
+    { scope: "application", limit: 100, windowMs: 60_000, cost: 3 },
+    { scope: "account", limit: 20, windowMs: 60_000, cost: 3 },
+  ],
+};
+
+describe("provider quota policy parsing", () => {
+  it("requires explicit enabled state and explicit dimensions", () => {
+    const parsed = parseProviderQuotaPolicies(JSON.stringify([policy]));
+    assert.deepEqual(parsed, [policy]);
+  });
+
+  it("rejects malformed configuration and unsafe implicit defaults", () => {
+    for (const serialized of ["{", "{}", JSON.stringify([{ ...policy, enabled: undefined }]), JSON.stringify([{ ...policy, dimensions: [] }]), JSON.stringify([{ ...policy, dimensions: [{ scope: "account", limit: 0, windowMs: 1000 }] }])]) {
+      assert.throws(() => parseProviderQuotaPolicies(serialized));
+    }
+  });
+
+  it("rejects duplicate operation policies and unsupported scopes", () => {
+    assert.throws(() => parseProviderQuotaPolicies(JSON.stringify([policy, policy])), /Duplicate/);
+    assert.throws(() => parseProviderQuotaPolicies(JSON.stringify([{ ...policy, dimensions: [{ scope: "user", limit: 1, windowMs: 1000 }] }])), /scope/);
+  });
+});
+
+describe("Redis provider quota consumption", () => {
+  it("does not enforce a guessed policy when none is configured", async () => {
+    let calls = 0;
+    const result = await consumeProviderQuota({
+      redis: { async eval() { calls += 1; return [1, 0, 0]; } },
+      policy: undefined,
+      identity: {},
+    });
+    assert.deepEqual(result, { status: "unconfigured" });
+    assert.equal(calls, 0);
+  });
+
+  it("does not call Redis when a policy is explicitly disabled", async () => {
+    let calls = 0;
+    const result = await consumeProviderQuota({
+      redis: { async eval() { calls += 1; return [1, 0, 0]; } },
+      policy: { ...policy, enabled: false },
+      identity: { application: "cloud-project", account: "mailbox-id" },
+    });
+    assert.deepEqual(result, { status: "disabled" });
+    assert.equal(calls, 0);
+  });
+
+  it("requires every configured scope identity instead of allowing a bypass", async () => {
+    let calls = 0;
+    const result = await consumeProviderQuota({
+      redis: { async eval() { calls += 1; return [1, 0, 0]; } },
+      policy,
+      identity: { application: "cloud-project" },
+    });
+    assert.deepEqual(result, { status: "configuration_error", message: "Missing identity for account quota scope" });
+    assert.equal(calls, 0);
+  });
+
+  it("consumes all scopes in one Redis script and hashes raw identities in keys", async () => {
+    let captured: { script: string; numberOfKeys: number; args: Array<string | number> } | undefined;
+    const result = await consumeProviderQuota({
+      redis: {
+        async eval(script, numberOfKeys, ...args) {
+          captured = { script, numberOfKeys, args };
+          return [1, 0, 0];
+        },
+      },
+      policy,
+      identity: { application: "private-cloud-project", account: "private-mailbox" },
+    });
+    assert.deepEqual(result, { status: "allowed" });
+    assert.equal(captured?.numberOfKeys, 2);
+    assert.match(captured?.script ?? "", /redis.call\("TIME"\)/);
+    assert.match(captured?.script ?? "", /INCRBY/);
+    assert.equal(captured?.args.length, 8);
+    assert.ok(!captured?.args.some((arg) => arg === "private-cloud-project" || arg === "private-mailbox"));
+  });
+
+  it("returns the limiting scope and preserves the Redis retry window", async () => {
+    const result = await consumeProviderQuota({
+      redis: { async eval() { return [0, 2, 12_345]; } },
+      policy,
+      identity: { application: "project", account: "mailbox" },
+    });
+    assert.deepEqual(result, { status: "limited", scope: "account", retryAfterMs: 12_345 });
+  });
+
+  it("propagates Redis failures so callers can fail closed", async () => {
+    await assert.rejects(() => consumeProviderQuota({
+      redis: { async eval() { throw new Error("redis unavailable"); } },
+      policy,
+      identity: { application: "project", account: "mailbox" },
+    }), /redis unavailable/);
+  });
+});
