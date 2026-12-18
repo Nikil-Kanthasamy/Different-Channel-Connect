@@ -42,7 +42,7 @@ import { parseAllowedOrigins, parseTrustedProxyAddresses } from "./security/http
 import { startSessionCleanupWorker } from "./security/session-cleanup-worker.js";
 import { isEncryptionKeyringConfigured } from "./security/token-crypto.js";
 import { isWhatsAppProviderConfigured } from "./provider-readiness.js";
-import { createProviderQuotaService, consumeProviderQuotaForGate, parseProviderQuotaMode, type ProviderQuotaDecision, type ProviderQuotaProvider } from "./security/provider-quota.js";
+import { createProviderQuotaService, consumeProviderQuotaForGate, parseProviderQuotaMode, type ProviderQuotaDecision, type ProviderQuotaGateDecision, type ProviderQuotaProvider } from "./security/provider-quota.js";
 import { createProviderQuotaTelemetry } from "./security/provider-quota-telemetry.js";
 import { ProviderRateLimitError } from "./email/http-response.js";
 
@@ -74,7 +74,7 @@ async function consumeAndRecordProviderQuota(
   provider: ProviderQuotaProvider,
   operation: string,
   identity: import("./security/provider-quota.js").ProviderQuotaIdentity,
-): Promise<ProviderQuotaDecision> {
+): Promise<ProviderQuotaGateDecision> {
   try {
     const decision = await consumeProviderQuotaForGate(providerQuotaService, provider, operation, identity);
     await providerQuotaTelemetry.record(provider, operation, decision.status);
