@@ -49,6 +49,55 @@ async function postSend(body: unknown) {
   }
 }
 
+async function postSendWithPriorDelivery(prior: { id: string; status: string; retryAfterAt: Date | null; externalMessageId?: string | null }) {
+  let claimCalls = 0;
+  const prisma = {
+    channelAccount: {
+      findFirst: async () => ({
+        id: "account-1",
+        tenantId: "tenant-1",
+        agentId: "agent-1",
+        provider: "GMAIL",
+        externalAccountId: "mailbox@example.test",
+        displayName: "Mailbox",
+        emailAddress: "mailbox@example.test",
+      }),
+    },
+    outboundDelivery: {
+      findUnique: async () => prior,
+      updateMany: async () => { claimCalls += 1; return { count: 1 }; },
+    },
+  } as unknown as PrismaClient;
+  const auth: RequestHandler = (request, _response, next) => {
+    Object.assign(request, {
+      auth: {
+        userId: "user-1",
+        tenantId: "tenant-1",
+        sessionId: "session-1",
+        email: "owner@example.test",
+      },
+    });
+    next();
+  };
+  const app = express();
+  app.use(express.json({ limit: "16mb" }));
+  app.use(createEmailInboxRouter(prisma, auth));
+  const server = app.listen(0);
+  await once(server, "listening");
+  try {
+    const address = server.address();
+    assert.ok(address && typeof address === "object");
+    const response = await fetch("http://127.0.0.1:" + address.port + "/agents/agent-1/email/accounts/account-1/send", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(baseMessage),
+    });
+    return { response, claimCalls };
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+}
+
 async function getDeliveryStatus() {
   const prisma = {
     channelAccount: {
@@ -189,6 +238,23 @@ describe("email send failure certainty", () => {
     assert.equal(isDefinitiveEmailSendRejection(new Error("Microsoft Graph 500: server error")), false);
     assert.equal(isDefinitiveEmailSendRejection(Object.assign(new Error("socket reset"), { code: "ECONNRESET" })), false);
     assert.equal(isDefinitiveEmailSendRejection(new Error("request timed out")), false);
+  });
+});
+
+describe("email send retry-after enforcement", () => {
+  it("blocks reuse of an idempotency key until its persisted provider retry deadline", async () => {
+    const retryAfterAt = new Date(Date.now() + 60_000);
+    const { response, claimCalls } = await postSendWithPriorDelivery({
+      id: "delivery-1",
+      status: "FAILED",
+      retryAfterAt,
+      externalMessageId: null,
+    });
+    assert.equal(response.status, 429);
+    assert.ok(Number(response.headers.get("Retry-After")) >= 1);
+    const body = await response.json() as { retryAfterMs?: number };
+    assert.ok(typeof body.retryAfterMs === "number" && body.retryAfterMs > 0);
+    assert.equal(claimCalls, 0);
   });
 });
 
