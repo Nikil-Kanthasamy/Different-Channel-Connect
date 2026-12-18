@@ -5,6 +5,8 @@ import { configuredProviderAccountMaximum, evaluateAccountCapacity, ProviderAcco
 import { getInstagramProfile, refreshInstagramLongLivedToken, sendInstagramReaction } from "./instagram-cloud.js";
 import { decodeActiveEncryptionKey, decodeEncryptionKeyring, decryptSecret, encryptSecret } from "../security/token-crypto.js";
 import { ProviderRateLimitError } from "../email/http-response.js";
+import type { ConnectedAccount } from "./adapter.js";
+import type { MessagingQuotaGate } from "./messaging-registry.js";
 
 function sealAccessToken(token: string): Uint8Array<ArrayBuffer> {
   const encrypted = encryptSecret(token, decodeActiveEncryptionKey(), process.env.TOKEN_ENCRYPTION_KEY_ID || "local-v1");
@@ -29,6 +31,7 @@ export function createInstagramRouter(
   prisma: PrismaClient,
   requireAuth: RequestHandler,
   fetcher: typeof fetch = fetch,
+  quotaGate?: MessagingQuotaGate,
 ): Router {
   const router = Router();
   router.post("/agents/:agentId/providers/instagram/:accountId/refresh", requireAuth, async (request, response) => {
@@ -215,7 +218,7 @@ export function createInstagramRouter(
         id: String(request.params.accountId), agentId: String(request.params.agentId),
         tenantId: auth.tenantId, provider: Provider.INSTAGRAM, status: "CONNECTED",
       },
-      select: { id: true, externalAccountId: true, agentId: true },
+      select: { id: true, externalAccountId: true, agentId: true, tenantId: true },
     });
     if (!account) { response.status(404).json({ error: "Connected Instagram account not found" }); return; }
     const conversation = await prisma.conversation.findFirst({
@@ -232,6 +235,23 @@ export function createInstagramRouter(
     });
     if (!message?.senderExternalId) {
       response.status(404).json({ error: "Inbound Instagram message not found" });
+      return;
+    }
+    const connected: ConnectedAccount = {
+      provider: "instagram",
+      externalAccountId: account.externalAccountId,
+      capabilities: [],
+      metadata: { channelAccountId: account.id, tenantId: account.tenantId },
+    };
+    try {
+      await quotaGate?.("instagram", "messages.react", connected, message.senderExternalId);
+    } catch (error) {
+      if (error instanceof ProviderRateLimitError) {
+        if (error.retryAfterMs !== undefined) response.setHeader("Retry-After", String(Math.max(0, Math.ceil(error.retryAfterMs / 1000))));
+        response.status(429).json({ error: "Instagram is rate limiting reactions. Please retry later." });
+        return;
+      }
+      response.status(503).json({ error: "Instagram quota service is unavailable" });
       return;
     }
     const credential = await prisma.encryptedCredential.findUnique({
