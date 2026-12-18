@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { Redis } from "ioredis";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
@@ -254,6 +254,35 @@ describe("Redis provider quota consumption", () => {
       assert.equal(decisions.filter((decision) => decision.status === "shadow_limited").length, 3);
       const enforceService = createProviderQuotaService(redis, JSON.stringify([shadowPolicy]), "enforce");
       assert.equal((await enforceService.consume("gmail", "shadow-test", { application: identity })).status, "limited");
+    } finally {
+      await redis.quit();
+    }
+  });
+
+  it("waits through the following window when prior usage blocks a full-limit request", { skip: !process.env.REDIS_URL }, async () => {
+    const redis = new Redis(process.env.REDIS_URL!, { lazyConnect: true, maxRetriesPerRequest: 1, enableOfflineQueue: false });
+    await redis.connect();
+    const windowMs = 60_000;
+    const identity = "retry-boundary-" + randomUUID();
+    const digest = createHash("sha256").update(identity).digest("hex");
+    const baseKey = "dcc:provider-quota:{gmail}:retry-edge:application:" + digest;
+    try {
+      const [seconds, microseconds] = await redis.time();
+      const now = Number(seconds) * 1000 + Math.floor(Number(microseconds) / 1000);
+      const currentWindowStart = Math.floor(now / windowMs) * windowMs;
+      await redis.set(baseKey + ":" + String(currentWindowStart - windowMs), "1", "PX", windowMs * 2);
+      const decision = await consumeProviderQuota({
+        redis,
+        policy: {
+          provider: "gmail",
+          operation: "retry-edge",
+          enabled: true,
+          dimensions: [{ scope: "application", limit: 10, windowMs, cost: 10, bucket: "retry-edge" }],
+        },
+        identity: { application: identity },
+      });
+      assert.equal(decision.status, "limited");
+      if (decision.status === "limited") assert.ok(decision.retryAfterMs > windowMs);
     } finally {
       await redis.quit();
     }
