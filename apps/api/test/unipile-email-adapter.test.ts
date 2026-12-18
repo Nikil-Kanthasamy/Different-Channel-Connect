@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { UnipileEmailAdapter } from "../src/email/unipile-email-adapter.js";
 import type { ConnectedAccount } from "../src/channels/adapter.js";
+import { ProviderRateLimitError } from "../src/email/http-response.js";
 
 const account: ConnectedAccount = {
   provider: "imap_smtp",
@@ -36,6 +37,51 @@ describe("UnipileEmailAdapter", () => {
     const threads = await adapter.listThreads({ account, limit: 20 });
     assert.equal(threads.items[0]?.externalThreadId, "INBOX::thread-1");
     assert.equal(threads.items[0]?.subject, "Hello");
+  });
+
+  it("consumes the explicit Unipile email operation quota before provider requests", async () => {
+    process.env.UNIPILE_DSN = "api.unipile.com";
+    process.env.UNIPILE_ACCESS_TOKEN = "test-key";
+    const operations: string[] = [];
+    let fetchCalls = 0;
+    const adapter = new UnipileEmailAdapter(
+      async () => { fetchCalls += 1; return new Response(JSON.stringify({ items: [] }), { status: 200 }); },
+      async (operation, receivedAccount) => {
+        operations.push(operation);
+        assert.equal(receivedAccount.externalAccountId, account.externalAccountId);
+      },
+    );
+    await adapter.listFolders(account);
+    assert.deepEqual(operations, ["folders.list"]);
+    assert.equal(fetchCalls, 1);
+  });
+
+  it("blocks Unipile calls before the API key is used or a request is made when quota is denied", async () => {
+    process.env.UNIPILE_DSN = "api.unipile.com";
+    process.env.UNIPILE_ACCESS_TOKEN = "test-key";
+    let fetchCalls = 0;
+    const adapter = new UnipileEmailAdapter(
+      async () => { fetchCalls += 1; return new Response("{}", { status: 200 }); },
+      async (operation) => {
+        assert.equal(operation, "folders.list");
+        throw new ProviderRateLimitError("Unipile", "20", "Configured application quota exceeded");
+      },
+    );
+    await assert.rejects(adapter.listFolders(account), (error: unknown) =>
+      error instanceof ProviderRateLimitError && error.retryAfterMs === 20_000);
+    assert.equal(fetchCalls, 0);
+  });
+
+  it("uses the attachment-download quota operation for Unipile media retrieval", async () => {
+    process.env.UNIPILE_DSN = "api.unipile.com";
+    process.env.UNIPILE_ACCESS_TOKEN = "test-key";
+    const operations: string[] = [];
+    const adapter = new UnipileEmailAdapter(
+      async () => new Response(new Uint8Array([1, 2]), { status: 200 }),
+      async (operation) => { operations.push(operation); },
+    );
+    await adapter.getAttachment({ account, messageId: "email-1", attachmentId: "attachment-1" });
+    assert.deepEqual(operations, ["attachments.get"]);
   });
 
   it("downloads an IMAP email attachment through the v2 attachment endpoint", async () => {
