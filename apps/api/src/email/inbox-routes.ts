@@ -408,9 +408,21 @@ export function createEmailInboxRouter(prisma: PrismaClient, requireAuth: Reques
           response.status(409).json({ error: "This send request cannot be retried in its current state" });
           return;
         }
+        const retryAfterAt = prior.retryAfterAt instanceof Date ? prior.retryAfterAt : null;
+        if (retryAfterAt && retryAfterAt.getTime() > Date.now()) {
+          const retryAfterMs = retryAfterAt.getTime() - Date.now();
+          response.setHeader("Retry-After", String(Math.max(1, Math.ceil(retryAfterMs / 1000))));
+          response.status(429).json({ error: "This email send is waiting for the provider retry window", retryAfterMs });
+          return;
+        }
+        const retryNow = new Date();
         const claimed = await prisma.outboundDelivery.updateMany({
-          where: { id: prior.id, status: "FAILED" },
-          data: { status: "PROCESSING", errorCode: null },
+          where: {
+            id: prior.id,
+            status: "FAILED",
+            OR: [{ retryAfterAt: null }, { retryAfterAt: { lte: retryNow } }],
+          },
+          data: { status: "PROCESSING", errorCode: null, retryAfterAt: null },
         });
         if (claimed.count !== 1) {
           response.status(409).json({ error: "This send request is already being processed" });
@@ -443,7 +455,7 @@ export function createEmailInboxRouter(prisma: PrismaClient, requireAuth: Reques
       if (error instanceof ProviderQuotaUnavailableError) {
         await prisma.outboundDelivery.updateMany({
           where: { channelAccountId: mailbox.account.id, idempotencyKey: key, status: "PROCESSING" },
-          data: { status: "FAILED", errorCode: "QUOTA_SERVICE_UNAVAILABLE" },
+          data: { status: "FAILED", errorCode: "QUOTA_SERVICE_UNAVAILABLE", retryAfterAt: null },
         }).catch(() => undefined);
         response.status(503).json({ error: "Email provider quota service is unavailable", deliveryStatus: "FAILED" });
         return;
@@ -457,9 +469,16 @@ export function createEmailInboxRouter(prisma: PrismaClient, requireAuth: Reques
         }).catch(() => false);
       }
       if (isDefinitiveEmailSendRejection(error)) {
+        const rateLimited = error instanceof ProviderRateLimitError;
         await prisma.outboundDelivery.update({
           where,
-          data: { status: "FAILED", errorCode: "PROVIDER_SEND_FAILED" },
+          data: {
+            status: "FAILED",
+            errorCode: rateLimited ? "PROVIDER_RATE_LIMITED" : "PROVIDER_SEND_FAILED",
+            retryAfterAt: rateLimited && error.retryAfterMs !== undefined
+              ? new Date(Date.now() + error.retryAfterMs)
+              : null,
+          },
         }).catch(() => undefined);
       } else {
         // A timeout, reset, or 5xx may happen after the provider accepted the
