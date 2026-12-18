@@ -280,4 +280,33 @@ describe("email OAuth account capacity", () => {
     }
   });
 
+
+  it("keeps provider callbacks public while requiring authentication to initiate OAuth", async () => {
+    const unauthorized: RequestHandler = (_request, response) => {
+      response.status(401).json({ error: "Authentication required" });
+    };
+    const app = express();
+    const prisma = {} as PrismaClient;
+    app.use(createEmailOAuthRouter(prisma, unauthorized));
+    // This represents the API-wide authenticated-route gate that follows the public callback router.
+    app.use(unauthorized);
+    const server: Server = createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const address = server.address();
+      assert.ok(address && typeof address !== "string");
+      const callback = await fetch(`http://127.0.0.1:${address.port}/oauth/google/callback`);
+      assert.equal(callback.status, 400, "callback reaches OAuth state validation without an app bearer token");
+
+      const connect = await fetch(`http://127.0.0.1:${address.port}/agents/agent-a/providers/gmail/connect`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: "{}",
+      });
+      assert.equal(connect.status, 401, "OAuth initiation remains authenticated");
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    }
+  });
+
 });
