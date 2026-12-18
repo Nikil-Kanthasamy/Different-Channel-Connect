@@ -416,7 +416,7 @@ const requireAuth: express.RequestHandler = (request, response, next) => {
 // browser redirects carry no app bearer token, and Unipile uses its one-time callback token.
 // Connection initiation and account-management routes authenticate inside their routers.
 // All of these routes remain covered by the source-IP API limiter registered above.
-app.use("/api/v1", createUnipileRouter(prisma, requireAuth));
+app.use("/api/v1", createUnipileRouter(prisma, requireAuth, fetch, messagingQuotaGate));
 app.use("/api/v1", createLinkedInRouter(prisma, requireAuth, fetch, messagingQuotaGate));
 app.use("/api/v1", createEmailOAuthRouter(prisma, requireAuth));
 const tenantRateLimitPerMinute = configuredPositiveInteger("TENANT_API_RATE_LIMIT_PER_MINUTE", 600);
