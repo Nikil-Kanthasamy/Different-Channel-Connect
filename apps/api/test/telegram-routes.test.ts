@@ -339,3 +339,30 @@ describe("Telegram quota service outage handling", () => {
     }
   });
 });
+
+
+describe("Telegram webhook quota enforcement", () => {
+  it("keeps the verified bot pending with credentials intact when webhook quota is exhausted", async () => {
+    const harness = await createHarness({
+      quotaGate: async (operation) => {
+        if (operation === "webhook.set") {
+          throw new ProviderRateLimitError("Telegram", "17", "Configured quota exceeded");
+        }
+      },
+    });
+    try {
+      assert.equal(harness.response.status, 429);
+      assert.equal(harness.response.headers.get("retry-after"), "17");
+      assert.deepEqual(harness.quotaCalls, [
+        { operation: "bot.profile", identity: { tenant: "tenant-1", account: "123456" } },
+        { operation: "webhook.set", identity: { tenant: "tenant-1", account: "123456" } },
+      ]);
+      assert.equal(harness.events.includes("telegram-setWebhook"), false);
+      assert.equal(harness.events.includes("account-pending"), true);
+      assert.equal(harness.events.includes("account-disconnect"), false);
+      assert.equal(harness.events.includes("credential-delete"), false);
+    } finally {
+      await harness.close();
+    }
+  });
+});
