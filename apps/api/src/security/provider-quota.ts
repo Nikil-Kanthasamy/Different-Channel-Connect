@@ -19,6 +19,8 @@ export interface ProviderQuotaDimension {
   windowMs: number;
   /** Provider-defined units consumed by one operation. Defaults to one request. */
   cost: number;
+  /** Shared budget name; use the same bucket across operations that share a provider quota. */
+  bucket: string;
 }
 
 export interface ProviderQuotaPolicy {
@@ -66,6 +68,7 @@ export function parseProviderQuotaPolicies(serialized: string): ProviderQuotaPol
   if (!Array.isArray(parsed)) throw new Error("PROVIDER_QUOTA_POLICIES must be a JSON array");
 
   const seen = new Set<string>();
+  const sharedBuckets = new Map<string, { limit: number; windowMs: number }>();
   return parsed.map((entry, index) => {
     if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
       throw new Error(`Provider quota policy ${index} must be an object`);
@@ -101,6 +104,16 @@ export function parseProviderQuotaPolicies(serialized: string): ProviderQuotaPol
         throw new Error(`Provider quota policy ${identity} requires positive integer limit and windowMs values`);
       }
       const cost = dimension.cost === undefined ? 1 : dimension.cost;
+      const bucket = dimension.bucket === undefined ? value.operation : dimension.bucket;
+      if (typeof bucket !== "string" || !/^[a-z][a-z0-9_.-]{0,79}$/.test(bucket)) {
+        throw new Error(`Provider quota policy ${identity} has an invalid shared bucket`);
+      }
+      const sharedBucketKey = value.provider + ":" + bucket + ":" + dimension.scope;
+      const existingBucket = sharedBuckets.get(sharedBucketKey);
+      if (existingBucket && (existingBucket.limit !== dimension.limit || existingBucket.windowMs !== dimension.windowMs)) {
+        throw new Error(`Provider quota shared bucket ${sharedBucketKey} has inconsistent limits or windows`);
+      }
+      sharedBuckets.set(sharedBucketKey, { limit: dimension.limit as number, windowMs: dimension.windowMs as number });
       if (!positiveInteger(cost) || cost > dimension.limit) {
         throw new Error(`Provider quota policy ${identity} has an invalid operation cost`);
       }
