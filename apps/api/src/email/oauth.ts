@@ -24,6 +24,13 @@ export interface OAuthTokenResponse {
   token_type?: string;
 }
 
+export class ProviderAuthorizationError extends Error {
+  constructor(readonly provider: "gmail" | "outlook", readonly status: 401 | 403) {
+    super("Email provider rejected mailbox authorization");
+    this.name = "ProviderAuthorizationError";
+  }
+}
+
 function base64url(value: Buffer | string): string {
   return Buffer.from(value).toString("base64url");
 }
@@ -213,6 +220,9 @@ export async function fetchEmailOAuthProfile(
   if (response.status === 429) {
     const detail = await readProviderErrorDetail(response);
     throw new ProviderRateLimitError("Email OAuth profile", response.headers.get("retry-after"), detail || "provider rate limit");
+  }
+  if (response.status === 401 || response.status === 403) {
+    throw new ProviderAuthorizationError(provider, response.status);
   }
   if (!response.ok) throw new Error("Could not retrieve mailbox profile");
   return await readProviderResponseJson<Record<string, unknown>>(response, 256 * 1024);
