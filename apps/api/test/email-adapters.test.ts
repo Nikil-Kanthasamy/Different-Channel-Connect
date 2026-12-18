@@ -128,6 +128,15 @@ describe("GmailAdapter", () => {
       error instanceof ProviderRateLimitError && error.status === 403 && error.retryAfterMs === undefined);
   });
 
+  it("treats Gmail attachment quota-exceeded HTTP 403 as retryable throttling", async () => {
+    const adapter = new GmailAdapter(async () => "test-token", async () =>
+      new Response(JSON.stringify({ error: { code: 403, message: "Daily Limit Exceeded", errors: [{ reason: "dailyLimitExceeded" }] } }), { status: 403 }));
+    await assert.rejects(
+      adapter.getAttachment({ account, messageId: "message-1", attachmentId: "attachment-1" }),
+      (error: unknown) => error instanceof ProviderRateLimitError && error.status === 403,
+    );
+  });
+
   it("finds Gmail quota reasons near the end of a bounded 403 error body", async () => {
     const body = JSON.stringify({ error: { message: "x".repeat(700), errors: [{ reason: "userRateLimitExceeded" }] } });
     const adapter = new GmailAdapter(async () => "test-token", async () => new Response(body, { status: 403 }));
