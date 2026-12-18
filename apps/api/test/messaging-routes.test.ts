@@ -10,6 +10,49 @@ import { ProviderRateLimitError } from "../src/email/http-response.js";
 
 const authContext = { userId: "user-a", tenantId: "tenant-a", sessionId: "session-a", email: "a@example.test" };
 
+describe("messaging quota identity metadata", () => {
+  it("passes trusted database tenant and account identities after provider metadata", async () => {
+    let receivedMetadata: Record<string, unknown> | undefined;
+    const prisma = {
+      channelAccount: {
+        findFirst: async () => ({
+          id: "account-a", tenantId: "tenant-a", agentId: "agent-a", provider: "WHATSAPP",
+          externalAccountId: "phone-number-a", status: "CONNECTED", displayName: "Test", emailAddress: null,
+          metadata: { tenantId: "untrusted-tenant", channelAccountId: "untrusted-account", custom: "keep" },
+        }),
+      },
+    } as unknown as PrismaClient;
+    const adapter = {
+      provider: "whatsapp",
+      getCapabilities: () => ["list_conversations"],
+      listAccounts: async () => [],
+      listConversations: async (input: { account: { metadata?: Record<string, unknown> } }) => {
+        receivedMetadata = input.account.metadata;
+        return { items: [] };
+      },
+      listMessages: async () => ({ items: [] }),
+      sendMessage: async () => ({ externalMessageId: "sent", acceptedAt: new Date() }),
+    } as unknown as ProviderAdapter;
+    const registry = createMessagingAdapterRegistry({ whatsapp: () => adapter });
+    const auth: RequestHandler = (request, _response, next) => { Object.assign(request, { auth: authContext }); next(); };
+    const app = express();
+    app.use(createMessagingRouter(prisma, auth, registry));
+    const server: Server = createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const address = server.address();
+      assert.ok(address && typeof address !== "string");
+      const response = await fetch("http://127.0.0.1:" + address.port + "/agents/agent-a/channels/account-a/conversations");
+      assert.equal(response.status, 200);
+      assert.deepEqual(receivedMetadata, {
+        tenantId: "tenant-a", channelAccountId: "account-a", custom: "keep",
+      });
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    }
+  });
+});
+
 describe("WhatsApp early delivery-status reconciliation", () => {
   it("persists the early receipt timestamp when the send route creates the local message", async () => {
     const earlyTimestamp = new Date("2026-10-09T09:00:00.000Z");
