@@ -5,6 +5,7 @@ import type { ConnectedAccount } from "../channels/adapter.js";
 import type { ProviderId } from "../channels/catalog.js";
 import { getProvider } from "../channels/catalog.js";
 import { createEmailAdapterRegistry } from "./registry.js";
+import type { GmailQuotaGate } from "./google-adapter.js";
 import { markEmailReconnectRequired, resolveEmailAccessToken, resolveNativeImapSmtpCredentials } from "./token-resolver.js";
 import type { EmailComposeInput, EmailProviderAdapter } from "./types.js";
 
@@ -89,7 +90,7 @@ export function emailProviderErrorResponse(operation: EmailProviderOperation): {
   return { status: 502, error: messages[operation] };
 }
 
-export function createEmailInboxRouter(prisma: PrismaClient, requireAuth: RequestHandler): Router {
+export function createEmailInboxRouter(prisma: PrismaClient, requireAuth: RequestHandler, gmailQuotaGate?: GmailQuotaGate): Router {
   const router = Router();
 
   async function loadMailbox(request: Parameters<RequestHandler>[0], response: Parameters<RequestHandler>[1]) {
@@ -125,10 +126,11 @@ export function createEmailInboxRouter(prisma: PrismaClient, requireAuth: Reques
       address: account.emailAddress ?? undefined,
       capabilities: definition.capabilities,
       metadata: {
-        channelAccountId: account.id,
         ...(account.metadata && typeof account.metadata === "object" && !Array.isArray(account.metadata)
           ? account.metadata as Record<string, unknown>
           : {}),
+        channelAccountId: account.id,
+        tenantId: account.tenantId,
       },
     };
     const adapter = createEmailAdapterRegistry(
@@ -137,6 +139,7 @@ export function createEmailInboxRouter(prisma: PrismaClient, requireAuth: Reques
         prisma,
         String(nativeAccount.metadata?.channelAccountId ?? ""),
       ),
+      gmailQuotaGate,
     ).get(providerId, connected);
     if (!adapter) {
       response.status(501).json({ error: "Email adapter is not available" });
