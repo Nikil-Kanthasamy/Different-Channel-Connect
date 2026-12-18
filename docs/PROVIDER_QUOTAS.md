@@ -10,7 +10,7 @@ Do not add guessed global limits or treat a published example limit as a univers
 
 | Provider | Documented quota dimensions | Implementation consequence |
 | --- | --- | --- |
-| Gmail API | Quota units per minute per Cloud project and per user per project; method costs vary, and some read formats consume different quota units. | Budget by Google project and mailbox identity, and charge operation-specific quota units. A plain request counter is not equivalent to Gmail quota accounting. Read current project quota configuration before enabling enforcement. |
+| Gmail API | Quota units per minute per Cloud project and per user per project; method costs vary, and some read formats consume different quota units. Current published defaults are 1,200,000 units/project/minute and 6,000 units/user/project/minute; Google notes quotas can be viewed/changed in the Cloud console. Quota exhaustion can return HTTP 403 `User rate limit exceeded`, not only 429. | Budget by Google project and mailbox identity, and charge operation-specific quota units. A plain request counter is not equivalent to Gmail quota accounting. Treat the Cloud console values as authoritative for the actual project and map Gmail 403 quota errors into retry handling. |
 | Microsoft Graph | Global and service-specific limits; scopes can include app, app/tenant, tenant, resource, and delegated user. Request type and workload affect throttling. | Model independent overlapping buckets. Do not use one global per-tenant or per-user request rate as a substitute for Graph's service-specific limits. Use response `Retry-After` and current Microsoft guidance. |
 | WhatsApp Cloud API | Throughput and messaging restrictions depend on the product and account/phone-number configuration; platform throughput is not a universal safe sending rate. | Resolve the connected business/phone-number tier and applicable endpoint policy before configuring a budget. Keep delivery pacing configurable per account and operation. |
 | Instagram Graph API | Limits depend on the API product, app, account, endpoint, and permission context; platform responses and usage headers are authoritative for the integration in use. | Do not transfer WhatsApp limits to Instagram. Configure and observe limits independently by app/account/endpoint where documented. |
@@ -26,12 +26,12 @@ The API now contains `apps/api/src/security/provider-quota.ts` and focused tests
 - Policies are parsed from explicit JSON supplied by a future configuration integration. Each provider/operation must explicitly set `enabled` and define one to four scope dimensions.
 - Each dimension supplies a positive integer `limit`, `windowMs`, and optional `cost` (default 1). `cost` supports provider-defined units such as Gmail quota units; it is not automatically inferred from an HTTP path or method.
 - Supported identity scopes are application, tenant, connected account, and resource. Every configured scope identity is mandatory at consumption time; a missing identity returns a configuration error instead of skipping that dimension.
-- Redis uses one Lua script and Redis server time to check all configured dimensions before incrementing any of them. A denial increments none, preventing partial consumption across overlapping scopes.
+- Redis uses one Lua script, Redis server time, and weighted sliding-window sorted sets to check all configured dimensions before adding any operation. A denial adds no entries, preventing partial consumption across overlapping scopes and avoiding fixed-window boundary bursts.
 - Redis keys contain SHA-256 digests of identity values, not raw account or tenant identifiers. Redis failures propagate so an integration can fail closed.
 - Missing policies return `unconfigured`; explicitly disabled policies return `disabled`. Neither path consumes quota.
 - Parser, scope validation, identity handling, multi-scope invocation, denial metadata, and Redis failure behavior have unit coverage.
 
-**Not yet implemented:** environment/configuration loading, operator dashboard or account-specific policy provisioning, adapter call-site integration, Gmail method-cost catalog, provider endpoint mapping, shadow mode, metrics/alerts, and real Redis concurrency tests. The primitive alone does not limit production provider traffic. Do not claim proactive quota protection until those pieces are complete and policies have been reviewed against the connected provider accounts.
+**Not yet implemented:** environment/configuration loading, operator dashboard or account-specific policy provisioning, adapter call-site integration, Gmail method-cost catalog, provider endpoint mapping, shadow mode, metrics/alerts, and real Redis concurrency tests. Gmail's documented quota-exhaustion HTTP 403 response is not yet wired into the existing reactive 429 retry handling. The primitive alone does not limit production provider traffic. Do not claim proactive quota protection until those pieces are complete and policies have been reviewed against the connected provider accounts.
 
 ## Required policy model before enforcement
 
@@ -60,7 +60,7 @@ A future proactive limiter should support all of the following without conflatin
 
 ## Official references
 
-- Gmail API quotas: https://developers.google.com/workspace/gmail/api/guides/quotas
+- Gmail API quotas (including May 2026 quota update): https://developers.google.com/workspace/gmail/api/guides/quotas
 - Microsoft Graph throttling guidance: https://learn.microsoft.com/graph/throttling
 - Microsoft Graph service-specific limits: https://learn.microsoft.com/graph/throttling-limits
 - WhatsApp Cloud API overview and throughput context: https://developers.facebook.com/docs/whatsapp/cloud-api/overview
