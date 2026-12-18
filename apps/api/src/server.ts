@@ -78,10 +78,6 @@ const gmailQuotaGate = async (operation: string, account: import("./channels/ada
     resource: account.externalAccountId,
   });
   if (logProviderQuotaShadowLimit("gmail", operation, decision)) return;
-  if (logProviderQuotaShadowLimit("microsoft_graph", operation, decision)) return;
-  if (logProviderQuotaShadowLimit("unipile", operation, decision)) return;
-  if (logProviderQuotaShadowLimit(provider, operation, decision)) return;
-  if (logProviderQuotaShadowLimit(provider, operation, decision)) return;
   if (decision.status === "limited") {
     throw new ProviderRateLimitError(
       "Gmail API",
@@ -101,6 +97,7 @@ const microsoftGraphQuotaGate = async (operation: string, account: import("./cha
     account: account.externalAccountId,
     resource: account.externalAccountId,
   });
+  if (logProviderQuotaShadowLimit("microsoft_graph", operation, decision)) return;
   if (decision.status === "limited") {
     throw new ProviderRateLimitError(
       "Microsoft Graph",
@@ -129,6 +126,7 @@ const unipileEmailQuotaGate = async (operation: string, account: import("./chann
     account: account.externalAccountId,
     resource: account.externalAccountId,
   });
+  if (logProviderQuotaShadowLimit("unipile", operation, decision)) return;
   if (decision.status === "limited") {
     throw new ProviderRateLimitError(
       "Unipile",
@@ -150,6 +148,7 @@ const nativeEmailQuotaGate = async (
     account: account.externalAccountId,
     resource: serverHost,
   });
+  if (logProviderQuotaShadowLimit(provider, operation, decision)) return;
   if (decision.status === "limited") {
     throw new ProviderRateLimitError(
       provider.toUpperCase(),
@@ -169,12 +168,13 @@ const messagingQuotaGate: MessagingQuotaGate = async (provider, operation, accou
         : provider === "linkedin"
           ? process.env.LINKEDIN_CLIENT_ID
           : undefined;
-  const decision = await providerQuotaService.consume(provider, operation, {
+  const decision = await consumeProviderQuotaFailClosed(providerQuotaService, provider, operation, {
     application,
     tenant: typeof tenantId === "string" ? tenantId : undefined,
     account: account.externalAccountId,
     resource: resource ?? account.externalAccountId,
   });
+  if (logProviderQuotaShadowLimit(provider, operation, decision)) return;
   if (decision.status === "limited") {
     throw new ProviderRateLimitError(
       provider.toUpperCase(),
