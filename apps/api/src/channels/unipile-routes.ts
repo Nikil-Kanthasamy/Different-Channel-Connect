@@ -4,6 +4,8 @@ import { PrismaClient, Provider } from "@prisma/client";
 import { configuredProviderAccountMaximum, evaluateAccountCapacity, ProviderAccountCapacityError } from "./capacity.js";
 import { unipileOrigin, unipileRequest } from "./unipile-client.js";
 import { ProviderRateLimitError } from "../email/http-response.js";
+import type { ConnectedAccount } from "./adapter.js";
+import type { MessagingQuotaGate } from "./messaging-registry.js";
 
 const HOSTED_PROVIDERS = ["whatsapp", "instagram", "linkedin", "telegram", "imap_smtp"] as const;
 type HostedProvider = typeof HOSTED_PROVIDERS[number];
@@ -39,7 +41,12 @@ function statusFromUnipile(status?: string): "CONNECTED" | "RECONNECT_REQUIRED" 
   return "PENDING";
 }
 
-export function createUnipileRouter(prisma: PrismaClient, requireAuth: RequestHandler, fetcher: typeof fetch = fetch): Router {
+export function createUnipileRouter(
+  prisma: PrismaClient,
+  requireAuth: RequestHandler,
+  fetcher: typeof fetch = fetch,
+  quotaGate?: MessagingQuotaGate,
+): Router {
   const router = Router();
 
   router.post("/agents/:agentId/providers/:providerId/connect", requireAuth, async (request, response, next) => {
@@ -83,6 +90,13 @@ export function createUnipileRouter(prisma: PrismaClient, requireAuth: RequestHa
     }
 
     try {
+      const quotaAccount: ConnectedAccount = {
+        provider: "unipile",
+        externalAccountId: agent.id,
+        capabilities: [],
+        metadata: { tenantId: auth.tenantId },
+      };
+      await quotaGate?.("unipile", "hosted.link", quotaAccount, provider);
       const callbackToken = randomBytes(32).toString("base64url");
       const attempt = await prisma.unipileConnectionAttempt.create({
         data: {
@@ -152,6 +166,13 @@ export function createUnipileRouter(prisma: PrismaClient, requireAuth: RequestHa
         response.status(401).json({ error: "Invalid or expired Unipile callback" });
         return;
       }
+      const quotaAccount: ConnectedAccount = {
+        provider: "unipile",
+        externalAccountId: attempt.id,
+        capabilities: [],
+        metadata: { tenantId: attempt.tenantId },
+      };
+      await quotaGate?.("unipile", "accounts.get", quotaAccount, externalAccountId);
       const accountInfo = await unipileRequest<{
         id: string; name?: string; status?: string; provider?: string; user_id?: string;
       }>("/v2/accounts/" + encodeURIComponent(externalAccountId), {}, fetcher);
