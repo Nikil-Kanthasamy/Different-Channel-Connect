@@ -7,8 +7,8 @@ const policy: ProviderQuotaPolicy = {
   operation: "messages.get.full",
   enabled: true,
   dimensions: [
-    { scope: "application", limit: 100, windowMs: 60_000, cost: 3 },
-    { scope: "account", limit: 20, windowMs: 60_000, cost: 3 },
+    { scope: "application", limit: 100, windowMs: 60_000, cost: 3, bucket: "gmail-project-minute" },
+    { scope: "account", limit: 20, windowMs: 60_000, cost: 3, bucket: "gmail-user-minute" },
   ],
 };
 
@@ -22,6 +22,20 @@ describe("provider quota policy parsing", () => {
     for (const serialized of ["{", "{}", JSON.stringify([{ ...policy, enabled: undefined }]), JSON.stringify([{ ...policy, dimensions: [] }]), JSON.stringify([{ ...policy, dimensions: [{ scope: "account", limit: 0, windowMs: 1000 }] }]), JSON.stringify([{ ...policy, dimensions: [{ scope: "account", limit: 1, windowMs: Number.MAX_SAFE_INTEGER }] }])]) {
       assert.throws(() => parseProviderQuotaPolicies(serialized));
     }
+  });
+
+  it("allows separate operations to share a quota bucket only with identical limits and windows", () => {
+    const second: ProviderQuotaPolicy = {
+      provider: "gmail",
+      operation: "messages.list",
+      enabled: true,
+      dimensions: [
+        { scope: "application", limit: 100, windowMs: 60_000, cost: 5, bucket: "gmail-project-minute" },
+      ],
+    };
+    assert.equal(parseProviderQuotaPolicies(JSON.stringify([policy, second])).length, 2);
+    const conflicting = { ...second, dimensions: [{ ...second.dimensions[0], limit: 101 }] };
+    assert.throws(() => parseProviderQuotaPolicies(JSON.stringify([policy, conflicting])), /inconsistent limits/);
   });
 
   it("rejects duplicate operation policies and unsupported scopes", () => {
