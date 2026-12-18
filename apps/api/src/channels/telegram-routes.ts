@@ -55,7 +55,7 @@ export function createTelegramRouter(
     let profile;
     const tokenBotId = parsed.data.botToken.split(":", 1)[0] ?? "";
     try {
-      if (!/^\\d{1,20}$/.test(tokenBotId)) throw new Error("Invalid Telegram bot token");
+      if (!/^\d{1,20}$/.test(tokenBotId)) throw new Error("Invalid Telegram bot token");
       await quotaGate?.("bot.profile", { tenant: auth.tenantId, account: tokenBotId });
       profile = await getTelegramBotProfile(parsed.data.botToken, fetcher);
     } catch (error) {
