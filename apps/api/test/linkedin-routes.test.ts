@@ -75,6 +75,46 @@ describe("LinkedIn OAuth callback browser redirects", () => {
   });
 });
 
+describe("LinkedIn connection verification quota enforcement", () => {
+  it("denies profile verification before calling LinkedIn", async () => {
+    let providerCalls = 0;
+    let quotaArgs: unknown[] = [];
+    const prisma = { agent: { findFirst: async () => ({ id: "agent-a" }) } } as unknown as PrismaClient;
+    const auth: RequestHandler = (request, _response, next) => {
+      Object.assign(request, { auth: authContext });
+      next();
+    };
+    const app = express();
+    app.use(express.json());
+    app.use(createLinkedInRouter(
+      prisma,
+      auth,
+      async () => { providerCalls += 1; return new Response("{}", { status: 200 }); },
+      async (...args) => {
+        quotaArgs = args;
+        throw new ProviderRateLimitError("LinkedIn", "31", "Configured quota exceeded");
+      },
+    ));
+    const server: Server = createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const address = server.address();
+      assert.ok(address && typeof address !== "string");
+      const response = await fetch("http://127.0.0.1:" + address.port + "/agents/agent-a/providers/linkedin/connect-token", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ accessToken: "a-valid-linkedin-access-token-long-enough" }),
+      });
+      assert.equal(response.status, 429);
+      assert.equal(response.headers.get("retry-after"), "31");
+      assert.deepEqual(quotaArgs.slice(0, 2), ["linkedin", "profile.verify"]);
+      assert.equal(providerCalls, 0);
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    }
+  });
+});
+
 describe("LinkedIn provider connection capacity locking", () => {
   it("acquires the provider lock before checking capacity for a new account", async () => {
     process.env.TOKEN_ENCRYPTION_KEY = Buffer.alloc(32, 7).toString("base64");
