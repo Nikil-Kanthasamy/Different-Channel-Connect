@@ -56,6 +56,9 @@ const redis = process.env.REDIS_URL
   : undefined;
 // Validate explicit provider quota policy before accepting traffic; enabled policies require shared Redis.
 const providerQuotaService = createProviderQuotaService(redis, process.env.PROVIDER_QUOTA_POLICIES_JSON);
+if (providerQuotaService.requiresScope("gmail", "application") && !process.env.GOOGLE_CLOUD_PROJECT_ID?.trim()) {
+  throw new Error("GOOGLE_CLOUD_PROJECT_ID is required for enabled Gmail application-scope quota policies");
+}
 // Gmail's per-request quota gate is shared by interactive routes and the sync worker.
 // Limits and operation costs come only from operator-supplied policy; this code invents no provider defaults.
 const gmailQuotaGate = async (operation: string, account: import("./channels/adapter.js").ConnectedAccount) => {
