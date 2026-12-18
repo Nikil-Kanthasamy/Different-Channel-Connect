@@ -270,3 +270,29 @@ export function createProviderQuotaService(
     },
   };
 }
+
+
+/** Raised when quota enforcement cannot safely decide whether a provider request may proceed. */
+export class ProviderQuotaUnavailableError extends Error {
+  constructor(provider: ProviderQuotaProvider) {
+    super(provider + " provider quota service is unavailable");
+    this.name = "ProviderQuotaUnavailableError";
+  }
+}
+
+/** Convert Redis failures and incomplete configured identities into a typed fail-closed result. */
+export async function consumeProviderQuotaFailClosed(
+  service: ProviderQuotaService,
+  provider: ProviderQuotaProvider,
+  operation: string,
+  identity: ProviderQuotaIdentity,
+): Promise<ProviderQuotaDecision> {
+  let decision: ProviderQuotaDecision;
+  try {
+    decision = await service.consume(provider, operation, identity);
+  } catch {
+    throw new ProviderQuotaUnavailableError(provider);
+  }
+  if (decision.status === "configuration_error") throw new ProviderQuotaUnavailableError(provider);
+  return decision;
+}
