@@ -32,10 +32,16 @@ const connectSchema = z.object({
   displayName: z.string().trim().min(1).max(200).optional(),
 });
 
+export type WhatsAppConnectionQuotaGate = (
+  operation: string,
+  identity: { tenant: string; account: string },
+) => Promise<void>;
+
 export function createWhatsAppRouter(
   prisma: PrismaClient,
   requireAuth: RequestHandler,
   fetcher: typeof fetch = fetch,
+  quotaGate?: WhatsAppConnectionQuotaGate,
 ): Router {
   const router = Router();
 
@@ -63,6 +69,9 @@ export function createWhatsAppRouter(
     let profile: { id?: string; display_phone_number?: string; verified_name?: string };
     try {
       const version = graphVersion();
+      // Connection verification is a real Meta Graph API request and must share
+      // the same configured provider budgets as other WhatsApp API operations.
+      await quotaGate?.("phone_number.profile", { tenant: auth.tenantId, account: phoneNumberId });
       const url = new URL(`https://graph.facebook.com/${version}/${encodeURIComponent(phoneNumberId)}`);
       url.searchParams.set("fields", "id,display_phone_number,verified_name");
       const providerResponse = await fetcher(url, {
