@@ -5,6 +5,7 @@ import { encryptSecret } from "../src/security/token-crypto.js";
 import { createServer, type Server } from "node:http";
 import { afterEach, describe, it } from "node:test";
 import { createLinkedInRouter, markLinkedInReconnectRequired, markLinkedInPostAccepted, markLinkedInPostOutcomeUnknown, reserveLinkedInPost } from "../src/channels/linkedin-routes.js";
+import { ProviderRateLimitError } from "../src/email/http-response.js";
 
 const originalAppBaseUrl = process.env.APP_BASE_URL;
 const originalEncryptionKey = process.env.TOKEN_ENCRYPTION_KEY;
@@ -462,6 +463,67 @@ describe("LinkedIn member publishing accepted-post recovery", () => {
   });
 });
 
+
+describe("LinkedIn proactive quota enforcement", () => {
+  it("blocks a member post before the LinkedIn API call and persists the quota retry deadline", async () => {
+    const previousVersion = process.env.LINKEDIN_API_VERSION;
+    const previousEncryptionKey = process.env.TOKEN_ENCRYPTION_KEY;
+    const previousKeyId = process.env.TOKEN_ENCRYPTION_KEY_ID;
+    process.env.TOKEN_ENCRYPTION_KEY = Buffer.alloc(32, 7).toString("base64");
+    process.env.TOKEN_ENCRYPTION_KEY_ID = "test-key";
+    process.env.LINKEDIN_API_VERSION = "202612";
+    const accessTokenCipher = Buffer.from(JSON.stringify(encryptSecret("linkedin-access-token", Buffer.alloc(32, 7), "test-key")));
+    const state: { delivery: { id: string; status: string; externalMessageId: string | null; errorCode: string | null; retryAfterAt: Date | null } | null } = { delivery: null };
+    let providerCalls = 0;
+    let gateArgs: unknown[] = [];
+    const prisma = {
+      channelAccount: {
+        findFirst: async () => ({ id: "account-a", tenantId: "tenant-a", agentId: "agent-a", externalAccountId: "linkedin-member-123", credential: { accessTokenCipher, expiresAt: null } }),
+      },
+      outboundDelivery: {
+        findUnique: async () => state.delivery,
+        create: async () => { state.delivery = { id: "delivery-a", status: "PROCESSING", externalMessageId: null, errorCode: null, retryAfterAt: null }; return state.delivery; },
+        updateMany: async ({ where, data }: { where: { status?: string }; data: Record<string, unknown> }) => {
+          if (where.status && state.delivery?.status !== where.status) return { count: 0 };
+          if (state.delivery) Object.assign(state.delivery, data);
+          return { count: state.delivery ? 1 : 0 };
+        },
+      },
+    } as unknown as PrismaClient;
+    const auth: RequestHandler = (request, _response, next) => { Object.assign(request, { auth: authContext }); next(); };
+    const app = express();
+    app.use(express.json());
+    app.use(createLinkedInRouter(
+      prisma,
+      auth,
+      async () => { providerCalls += 1; return new Response(null, { status: 201, headers: { "x-restli-id": "urn:li:share:unexpected" } }); },
+      async (...args) => { gateArgs = args; throw new ProviderRateLimitError("LinkedIn", "25", "Configured quota exceeded"); },
+    ));
+    const server: Server = createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const address = server.address();
+      assert.ok(address && typeof address !== "string");
+      const response = await fetch("http://127.0.0.1:" + address.port + "/agents/agent-a/channels/account-a/linkedin/posts", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ text: "A single LinkedIn post", idempotencyKey: "linkedin-key-0001" }),
+      });
+      assert.equal(response.status, 429);
+      assert.equal(response.headers.get("retry-after"), "25");
+      assert.deepEqual(gateArgs.slice(0, 2), ["linkedin", "posts.member.create"]);
+      assert.equal(gateArgs[3], "linkedin-member-123");
+      assert.equal(providerCalls, 0);
+      assert.equal(state.delivery?.status, "FAILED");
+      assert.equal(state.delivery?.errorCode, "PROVIDER_RATE_LIMITED");
+      assert.ok(state.delivery?.retryAfterAt instanceof Date);
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+      if (previousVersion === undefined) delete process.env.LINKEDIN_API_VERSION; else process.env.LINKEDIN_API_VERSION = previousVersion;
+      if (previousEncryptionKey === undefined) delete process.env.TOKEN_ENCRYPTION_KEY; else process.env.TOKEN_ENCRYPTION_KEY = previousEncryptionKey;
+      if (previousKeyId === undefined) delete process.env.TOKEN_ENCRYPTION_KEY_ID; else process.env.TOKEN_ENCRYPTION_KEY_ID = previousKeyId;
+    }
+  });
+});
 
 describe("LinkedIn publishing rate-limit retry windows", () => {
   it("persists Retry-After and blocks the same idempotency key until its deadline", async () => {
