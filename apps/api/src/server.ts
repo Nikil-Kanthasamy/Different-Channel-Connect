@@ -221,9 +221,10 @@ const requireAuth: express.RequestHandler = (request, response, next) => {
   }
   void sessionAuthentication(request, response, next);
 };
-// OAuth initiation is authenticated inside its router; provider callbacks must remain public
-// because the provider's top-level browser redirect does not carry our bearer token.
-// Both paths are still covered by the source-IP API limiter registered above.
+// Provider OAuth/hosted-auth callbacks must remain ahead of the global bearer-auth gate:
+// browser redirects carry no app bearer token, and Unipile uses its one-time callback token.
+// Connection initiation and account-management routes authenticate inside their routers.
+// All of these routes remain covered by the source-IP API limiter registered above.
 app.use("/api/v1", createEmailOAuthRouter(prisma, requireAuth));
 app.use("/api/v1", createUnipileRouter(prisma, requireAuth));
 app.use("/api/v1", createLinkedInRouter(prisma, requireAuth));
