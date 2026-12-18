@@ -5,6 +5,7 @@ import type { ConnectedAccount } from "../channels/adapter.js";
 import type { ProviderId } from "../channels/catalog.js";
 import { getProvider } from "../channels/catalog.js";
 import { createEmailAdapterRegistry } from "./registry.js";
+import { ProviderRateLimitError } from "./http-response.js";
 import type { GmailQuotaGate } from "./google-adapter.js";
 import { markEmailReconnectRequired, resolveEmailAccessToken, resolveNativeImapSmtpCredentials } from "./token-resolver.js";
 import type { EmailComposeInput, EmailProviderAdapter } from "./types.js";
@@ -47,6 +48,15 @@ const composeSchema = z.object({
     });
   }
 });
+
+function respondEmailProviderQuotaLimit(response: Parameters<RequestHandler>[1], error: unknown): boolean {
+  if (!(error instanceof ProviderRateLimitError)) return false;
+  if (error.retryAfterMs !== undefined) {
+    response.setHeader("Retry-After", String(Math.max(1, Math.ceil(error.retryAfterMs / 1000))));
+  }
+  response.status(429).json({ error: "Email provider quota limit reached", retryAfterMs: error.retryAfterMs });
+  return true;
+}
 
 export function emailAttachmentErrorResponse(error: unknown): { status: number; error: string } {
   const detail = error instanceof Error ? error.message : "";
@@ -309,6 +319,7 @@ export function createEmailInboxRouter(prisma: PrismaClient, requireAuth: Reques
     try {
       response.json({ folders: await mailbox.adapter.listFolders(mailbox.connected) });
     } catch (error) {
+      if (respondEmailProviderQuotaLimit(response, error)) return;
       const safeError = emailProviderErrorResponse("folders");
       response.status(safeError.status).json({ error: safeError.error });
     }
@@ -328,6 +339,7 @@ export function createEmailInboxRouter(prisma: PrismaClient, requireAuth: Reques
       });
       response.json(result);
     } catch (error) {
+      if (respondEmailProviderQuotaLimit(response, error)) return;
       const safeError = emailProviderErrorResponse("conversations");
       response.status(safeError.status).json({ error: safeError.error });
     }
@@ -346,6 +358,7 @@ export function createEmailInboxRouter(prisma: PrismaClient, requireAuth: Reques
       });
       response.json(result);
     } catch (error) {
+      if (respondEmailProviderQuotaLimit(response, error)) return;
       const safeError = emailProviderErrorResponse("messages");
       response.status(safeError.status).json({ error: safeError.error });
     }
@@ -434,6 +447,11 @@ export function createEmailInboxRouter(prisma: PrismaClient, requireAuth: Reques
           error,
         });
       }
+      if (error instanceof ProviderRateLimitError) {
+        if (error.retryAfterMs !== undefined) response.setHeader("Retry-After", String(Math.max(1, Math.ceil(error.retryAfterMs / 1000))));
+        response.status(429).json({ error: "Email provider quota limit reached", deliveryStatus: "FAILED", retryAfterMs: error.retryAfterMs });
+        return;
+      }
       const safeError = emailProviderErrorResponse("send");
       response.status(safeError.status).json({
         error: isDefinitiveEmailSendRejection(error)
@@ -519,6 +537,7 @@ export function createEmailInboxRouter(prisma: PrismaClient, requireAuth: Reques
       });
       response.json(attachment);
     } catch (error) {
+      if (respondEmailProviderQuotaLimit(response, error)) return;
       const safeError = emailAttachmentErrorResponse(error);
       response.status(safeError.status).json({ error: safeError.error });
     }
@@ -536,6 +555,7 @@ export function createEmailInboxRouter(prisma: PrismaClient, requireAuth: Reques
       await mailbox.adapter.markRead({ account: mailbox.connected, ...parsed.data });
       response.status(204).end();
     } catch (error) {
+      if (respondEmailProviderQuotaLimit(response, error)) return;
       const safeError = emailProviderErrorResponse("mark-read");
       response.status(safeError.status).json({ error: safeError.error });
     }
@@ -553,6 +573,7 @@ export function createEmailInboxRouter(prisma: PrismaClient, requireAuth: Reques
       await mailbox.adapter.archive({ account: mailbox.connected, ...parsed.data });
       response.status(204).end();
     } catch (error) {
+      if (respondEmailProviderQuotaLimit(response, error)) return;
       const safeError = emailProviderErrorResponse("archive");
       response.status(safeError.status).json({ error: safeError.error });
     }
