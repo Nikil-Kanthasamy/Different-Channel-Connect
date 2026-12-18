@@ -1,6 +1,47 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { extractNativeAttachment, findMissingImapMessageIds, formatForwardedText, parseImapCursor, parseNativeEmailSource, parseNativeImapUidCheckpoint, selectImapUidPage, serializeNativeImapUidCheckpoint } from "../src/email/native-imap-smtp-adapter.js";
+import { NativeImapSmtpAdapter, extractNativeAttachment, findMissingImapMessageIds, formatForwardedText, parseImapCursor, parseNativeEmailSource, parseNativeImapUidCheckpoint, selectImapUidPage, serializeNativeImapUidCheckpoint } from "../src/email/native-imap-smtp-adapter.js";
+import { ProviderRateLimitError } from "../src/email/http-response.js";
+
+describe("native IMAP and SMTP quota gates", () => {
+  const account = {
+    provider: "imap_smtp" as const,
+    externalAccountId: "mailbox@example.test",
+    address: "mailbox@example.test",
+    capabilities: [],
+    metadata: { transport: "native", tenantId: "tenant-1" },
+  };
+  const credentials = {
+    imap: { host: "imap.example.test", port: 993, secure: true, username: "mailbox", password: "secret" },
+    smtp: { host: "smtp.example.test", port: 465, secure: true, username: "mailbox", password: "secret" },
+  };
+
+  it("checks the IMAP operation budget before resolving or connecting to the mail host", async () => {
+    let gateArgs: unknown[] = [];
+    const adapter = new NativeImapSmtpAdapter(async () => credentials, async (...args) => {
+      gateArgs = args;
+      throw new ProviderRateLimitError("IMAP", "11", "Configured quota exceeded");
+    });
+    await assert.rejects(adapter.listFolders(account), (error: unknown) =>
+      error instanceof ProviderRateLimitError && error.retryAfterMs === 11_000);
+    assert.deepEqual(gateArgs.slice(0, 2), ["imap", "folders.list"]);
+    assert.equal(gateArgs[2], account);
+    assert.equal(gateArgs[3], "imap.example.test");
+  });
+
+  it("checks the SMTP send budget before creating an SMTP transport", async () => {
+    let gateArgs: unknown[] = [];
+    const adapter = new NativeImapSmtpAdapter(async () => credentials, async (...args) => {
+      gateArgs = args;
+      throw new ProviderRateLimitError("SMTP", "17", "Configured quota exceeded");
+    });
+    await assert.rejects(adapter.sendEmail({
+      account, to: [{ address: "recipient@example.test" }], subject: "Quota test", textBody: "hello", idempotencyKey: "native-send-key-1",
+    }), (error: unknown) => error instanceof ProviderRateLimitError && error.retryAfterMs === 17_000);
+    assert.deepEqual(gateArgs.slice(0, 2), ["smtp", "messages.send"]);
+    assert.equal(gateArgs[3], "smtp.example.test");
+  });
+});
 
 describe("native IMAP MIME parsing", () => {
   it("extracts message headers, text and base64 attachment metadata", async () => {
