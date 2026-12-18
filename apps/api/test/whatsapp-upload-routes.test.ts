@@ -5,6 +5,7 @@ import type { PrismaClient } from "@prisma/client";
 import { describe, it } from "node:test";
 import { createWhatsAppUploadRouter } from "../src/channels/whatsapp-upload-routes.js";
 import { encryptSecret } from "../src/security/token-crypto.js";
+import { ProviderRateLimitError } from "../src/email/http-response.js";
 
 describe("WhatsApp workspace upload route", () => {
   it("scopes upload account lookup to the authenticated tenant and agent", async () => {
@@ -44,6 +45,45 @@ describe("WhatsApp workspace upload route", () => {
       await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
     }
   });
+  it("enforces the configured WhatsApp media-upload quota before loading credentials", async () => {
+    let credentialLookups = 0;
+    let providerFetches = 0;
+    let gateCall: unknown[] = [];
+    const prisma = {
+      channelAccount: {
+        findFirst: async () => ({ id: "account-1", externalAccountId: "phone-number-1", tenantId: "tenant-1" }),
+      },
+      encryptedCredential: { findUnique: async () => { credentialLookups += 1; return null; } },
+    } as unknown as PrismaClient;
+    const requireAuth: RequestHandler = (request, _response, next) => {
+      request.auth = { tenantId: "tenant-1", userId: "user-1", sessionId: "session-1", email: "test@example.test" };
+      next();
+    };
+    const app = express();
+    app.use(createWhatsAppUploadRouter(
+      prisma,
+      requireAuth,
+      async () => { providerFetches += 1; return new Response("{}", { status: 200 }); },
+      async (...args) => { gateCall = args; throw new ProviderRateLimitError("WhatsApp", "12", "Configured quota exceeded"); },
+    ));
+    const server: Server = createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const address = server.address();
+      assert.ok(address && typeof address !== "string");
+      const response = await fetch("http://127.0.0.1:" + address.port + "/agents/agent-1/channels/account-1/media", {
+        method: "POST", headers: { "content-type": "application/octet-stream", "x-media-type": "image/jpeg" }, body: Buffer.from("image-bytes"),
+      });
+      assert.equal(response.status, 429);
+      assert.equal(response.headers.get("retry-after"), "12");
+      assert.deepEqual(gateCall.slice(0, 2), ["whatsapp", "media.upload"]);
+      assert.equal(credentialLookups, 0);
+      assert.equal(providerFetches, 0);
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    }
+  });
+
   it("rejects uploads above the 20 MiB route limit before account lookup", async () => {
     let accountLookups = 0;
     const prisma = {
