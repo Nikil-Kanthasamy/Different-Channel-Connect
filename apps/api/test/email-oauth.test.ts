@@ -9,6 +9,7 @@ import {
   exchangeGoogleCode,
   exchangeMicrosoftCode,
   fetchEmailOAuthProfile,
+  ProviderAuthorizationError,
   verifyOAuthState,
 } from "../src/email/oauth.js";
 
@@ -112,6 +113,23 @@ describe("email OAuth helpers", () => {
       assert.equal(error.retryAfterMs, 17_000);
       return true;
     });
+  });
+
+  it("classifies 401 and 403 mailbox profile responses as permanent authorization failures", async () => {
+    for (const status of [401, 403] as const) {
+      await assert.rejects(
+        fetchEmailOAuthProfile("outlook", "access-token", async () => new Response(
+          JSON.stringify({ error: "authorization rejected" }),
+          { status },
+        )),
+        (error: unknown) => {
+          assert.ok(error instanceof ProviderAuthorizationError);
+          assert.equal(error.provider, "outlook");
+          assert.equal(error.status, status);
+          return true;
+        },
+      );
+    }
   });
 
   it("bounds OAuth mailbox profile requests and rejects redirects", async () => {
