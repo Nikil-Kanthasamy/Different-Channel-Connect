@@ -133,6 +133,30 @@ const unipileEmailQuotaGate = async (operation: string, account: import("./chann
     throw new Error("Unipile email quota policy identity is incomplete: " + decision.message);
   }
 };
+const nativeEmailQuotaGate = async (
+  provider: "imap" | "smtp",
+  operation: string,
+  account: import("./channels/adapter.js").ConnectedAccount,
+  serverHost: string,
+) => {
+  const tenantId = account.metadata?.tenantId;
+  const decision = await providerQuotaService.consume(provider, operation, {
+    application: serverHost,
+    tenant: typeof tenantId === "string" ? tenantId : undefined,
+    account: account.externalAccountId,
+    resource: serverHost,
+  });
+  if (decision.status === "limited") {
+    throw new ProviderRateLimitError(
+      provider.toUpperCase(),
+      String(Math.ceil(decision.retryAfterMs / 1000)),
+      "Configured application quota exceeded",
+    );
+  }
+  if (decision.status === "configuration_error") {
+    throw new Error(provider + " provider quota policy identity is incomplete: " + decision.message);
+  }
+};
 const messagingQuotaGate: MessagingQuotaGate = async (provider, operation, account, resource) => {
   const tenantId = account.metadata?.tenantId;
   const application = provider === "whatsapp" || provider === "instagram"
@@ -358,7 +382,7 @@ app.use("/api/v1", createTelegramRouter(prisma, requireAuth));
 app.use("/api/v1", createMessagingRouter(prisma, requireAuth, createLegacyMessagingAdapterRegistry(prisma, messagingQuotaGate)));
 app.use("/api/v1", createSenderRuleRouter(prisma, requireAuth));
 app.use("/api/v1", createNativeImapRouter(prisma, requireAuth));
-app.use("/api/v1", createEmailInboxRouter(prisma, requireAuth, gmailQuotaGate, microsoftGraphQuotaGate, unipileEmailQuotaGate));
+app.use("/api/v1", createEmailInboxRouter(prisma, requireAuth, gmailQuotaGate, microsoftGraphQuotaGate, unipileEmailQuotaGate, nativeEmailQuotaGate));
 app.get("/api/v1/auth/me", requireAuth, async (request, response) => {
   response.json({ user: { id: request.auth!.userId, email: request.auth!.email }, tenantId: request.auth!.tenantId });
 });
@@ -483,7 +507,7 @@ const recoveryWorkerOptions = emailSyncLeaseClient ? { leaseClient: emailSyncLea
 const stopWebhookRecovery = startUnipileWebhookRecoveryWorker(prisma, recoveryWorkerOptions);
 const stopWhatsAppWebhookRecovery = startWhatsAppWebhookRecoveryWorker(prisma, recoveryWorkerOptions);
 const stopTelegramWebhookRecovery = startTelegramWebhookRecoveryWorker(prisma, recoveryWorkerOptions);
-const stopEmailSync = startEmailSyncWorker(prisma, { ...recoveryWorkerOptions, gmailQuotaGate, microsoftGraphQuotaGate, unipileEmailQuotaGate });
+const stopEmailSync = startEmailSyncWorker(prisma, { ...recoveryWorkerOptions, gmailQuotaGate, microsoftGraphQuotaGate, unipileEmailQuotaGate, nativeEmailQuotaGate });
 const stopInstagramTokenRefresh = startInstagramTokenRefreshWorker(prisma, recoveryWorkerOptions);
 const stopInstagramMediaRetention = startInstagramMediaRetentionWorker(prisma, recoveryWorkerOptions);
 const stopSessionCleanup = startSessionCleanupWorker(prisma);
