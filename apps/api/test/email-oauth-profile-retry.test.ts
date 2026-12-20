@@ -5,6 +5,7 @@ import type { PrismaClient } from "@prisma/client";
 import { afterEach, describe, it } from "node:test";
 import { createOAuthState } from "../src/email/oauth.js";
 import { createEmailOAuthRouter } from "../src/email/oauth-routes.js";
+import { ProviderRateLimitError } from "../src/email/http-response.js";
 import { encryptSecret } from "../src/security/token-crypto.js";
 
 const names = [
@@ -219,6 +220,79 @@ describe("email OAuth profile retry", () => {
       assert.equal(attempt.refreshTokenCipher, null);
       assert.equal(attempt.tokenExpiresAt, null);
       assert.deepEqual(attempt.tokenScopes, []);
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    }
+  });
+
+  it("blocks OAuth token exchange before provider I/O when its quota gate denies", async () => {
+    const stateSecret = "test-oauth-state-secret-with-more-than-thirty-two-characters";
+    const encryptionKey = Buffer.alloc(32, 11);
+    process.env.OAUTH_STATE_SECRET = stateSecret;
+    process.env.TOKEN_ENCRYPTION_KEY = encryptionKey.toString("base64");
+    process.env.TOKEN_ENCRYPTION_KEY_ID = "test-key";
+    process.env.GOOGLE_CLIENT_ID = "google-client";
+    process.env.GOOGLE_CLIENT_SECRET = "google-secret";
+    process.env.GOOGLE_REDIRECT_URI = "https://example.test/api/v1/oauth/google/callback";
+    process.env.APP_BASE_URL = "http://localhost:5173";
+    const { state } = createOAuthState({ tenantId: "tenant-a", agentId: "agent-a" }, stateSecret);
+    const attempt: Record<string, unknown> = {
+      id: "attempt-quota-denied",
+      tenantId: "tenant-a",
+      agentId: "agent-a",
+      provider: "GMAIL",
+      stateHash: "signed-attempt-hash",
+      codeVerifierCipher: Buffer.from(JSON.stringify(encryptSecret("test-pkce-verifier", encryptionKey, "test-key"))),
+      expiresAt: new Date(Date.now() + 60_000),
+      usedAt: null,
+      accessTokenCipher: null,
+      refreshTokenCipher: null,
+      tokenExpiresAt: null,
+      tokenScopes: [],
+    };
+    let providerRequests = 0;
+    let gateIdentity: { provider: string; operation: string; tenant: string; account: string } | undefined;
+    globalThis.fetch = async () => {
+      providerRequests += 1;
+      return new Response("unexpected provider request", { status: 500 });
+    };
+    const prisma = {
+      oAuthAttempt: {
+        findFirst: async () => attempt,
+        updateMany: async (args: { data: Record<string, unknown> }) => {
+          Object.assign(attempt, args.data);
+          return { count: 1 };
+        },
+      },
+    } as unknown as PrismaClient;
+    const app = express();
+    app.use(createEmailOAuthRouter(
+      prisma,
+      ((_request, _response, next) => next()) as RequestHandler,
+      async (provider, operation, identity) => {
+        gateIdentity = { provider, operation, ...identity };
+        throw new ProviderRateLimitError("Gmail OAuth", "17", "test quota denial");
+      },
+    ));
+    const server: Server = createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const address = server.address();
+      assert.ok(address && typeof address !== "string");
+      const response = await originalFetch(
+        `http://127.0.0.1:${address.port}/oauth/google/callback?state=${encodeURIComponent(state)}&code=authorization-code`,
+        { redirect: "manual" },
+      );
+      assert.equal(response.status, 429);
+      assert.equal(response.headers.get("retry-after"), "17");
+      assert.deepEqual(gateIdentity, {
+        provider: "gmail",
+        operation: "oauth.token.exchange",
+        tenant: "tenant-a",
+        account: "signed-attempt-hash",
+      });
+      assert.equal(providerRequests, 0, "quota denial must happen before token exchange network I/O");
+      assert.equal(attempt.accessTokenCipher, null);
     } finally {
       await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
     }
