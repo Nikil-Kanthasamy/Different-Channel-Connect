@@ -4,6 +4,7 @@ import { z } from "zod";
 import type { ConnectedAccount } from "./adapter.js";
 import type { ProviderId } from "./catalog.js";
 import { ProviderRateLimitError } from "../email/http-response.js";
+import { WhatsAppServiceWindowClosedError } from "./whatsapp-messaging-adapter.js";
 import { ProviderQuotaUnavailableError } from "../security/provider-quota.js";
 import { getProvider } from "./catalog.js";
 import {
@@ -377,6 +378,16 @@ export function createMessagingRouter(prisma: PrismaClient, requireAuth: Request
           data: { status: "FAILED", errorCode: "QUOTA_SERVICE_UNAVAILABLE", retryAfterAt: null },
         }).catch(() => undefined);
         response.status(503).json({ error: "Messaging provider quota service is unavailable" });
+        return;
+      }
+      if (!providerAccepted && error instanceof WhatsAppServiceWindowClosedError) {
+        await prisma.outboundDelivery.updateMany({
+          where: { channelAccountId: context.account.id, idempotencyKey: key, status: "PROCESSING" },
+          data: { status: "FAILED", errorCode: "WHATSAPP_SERVICE_WINDOW_CLOSED", retryAfterAt: null },
+        }).catch(() => undefined);
+        response.status(422).json({
+          error: "This free-form WhatsApp message is outside the customer-service window. Approved template sending is not available yet.",
+        });
         return;
       }
       if (!providerAccepted && error instanceof ProviderRateLimitError) {
