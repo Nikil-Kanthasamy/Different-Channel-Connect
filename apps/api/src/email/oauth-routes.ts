@@ -158,6 +158,15 @@ export function createEmailOAuthRouter(prisma: PrismaClient, requireAuth: Reques
             where: { id: attempt.id, usedAt: { not: null }, accessTokenCipher: null },
             data: { usedAt: null },
           });
+          if (error instanceof ProviderRateLimitError) {
+            if (error.retryAfterMs !== undefined) response.setHeader("Retry-After", String(Math.ceil(error.retryAfterMs / 1000)));
+            response.status(429).json({ error: "Configured OAuth quota denied token exchange before provider I/O. Retry this callback." });
+            return;
+          }
+          if (error instanceof ProviderQuotaUnavailableError) {
+            response.status(503).json({ error: "OAuth quota service is unavailable. Retry this callback; no token exchange was attempted." });
+            return;
+          }
           throw error;
         }
         tokens = providerId === "gmail"
@@ -311,7 +320,7 @@ export function createEmailOAuthRouter(prisma: PrismaClient, requireAuth: Reques
       }
       if (error instanceof ProviderRateLimitError) {
         if (error.retryAfterMs !== undefined) response.setHeader("Retry-After", String(Math.ceil(error.retryAfterMs / 1000)));
-        response.status(429).json({ error: "OAuth token exchange was rate limited. Retry this callback; no token exchange was attempted." });
+        response.status(429).json({ error: "The OAuth provider rate limited the token exchange. Start a new connection attempt before retrying." });
         return;
       }
       if (error instanceof ProviderAccountCapacityError) {
