@@ -40,7 +40,7 @@ A minimal relational design should support:
 - `reservationOwner`: unique owner derived from channel-account ID plus idempotency key.
 - `reservationState`: `RESERVED`, `ACCEPTED`, or `AMBIGUOUS`.
 - `reservedAt` and `reservationExpiresAt` for pending sends.
-- `channelAccountId` for traceability; it must not partition the WABA-wide unique-recipient count.
+- `channelAccountId` for traceability; it must not partition the Business-Manager-wide unique-recipient count.
 - Unique constraint on `(businessManagerId, recipientHash)`, plus indexes supporting recent accepted recipients and pending reservations.
 
 Use a secret HMAC key with key-versioning/rotation support. A plain SHA-256 hash of a phone number is susceptible to enumeration because phone-number space is small.
@@ -61,7 +61,7 @@ All reservation decisions for one owning Business Manager must serialize across 
 8. On provider acceptance, atomically mark the reservation accepted and set `lastAcceptedAt` using the provider acceptance timestamp (or a clearly documented local acceptance timestamp when Meta does not return one).
 9. On a definite pre-acceptance rejection, release only the reservation owned by that idempotency key. Preserve any prior accepted-recipient timestamp.
 10. On an ambiguous timeout/connection failure after request transmission, retain the reservation as `AMBIGUOUS`; do not free capacity until status-webhook or provider reconciliation proves the send was not accepted.
-11. A retry with the same idempotency key must reuse/reconcile the same reservation. A retry from a second phone number under the same WABA must see the same recipient ledger row.
+11. A retry with the same idempotency key must reuse/reconcile the same reservation. A retry from a second phone number under any WABA owned by the same Business Manager must see the same recipient ledger row.
 12. A send accepted after a prior row has aged out of the rolling 24-hour window must count as a new unique recipient.
 
 Do not hold a database transaction open across the external Meta request. Do not update `lastAcceptedAt` before provider acceptance. Pending reservations must count toward capacity to prevent concurrent sends from oversubscribing the Business Manager's shared unique-recipient allowance.
