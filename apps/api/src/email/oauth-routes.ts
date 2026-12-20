@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { ProviderRateLimitError } from "./http-response.js";
+import { ProviderQuotaUnavailableError } from "../security/provider-quota.js";
 import { Router, type Request, type Response, type RequestHandler } from "express";
 import { Prisma, PrismaClient, Provider } from "@prisma/client";
 import { configuredProviderAccountMaximum, evaluateAccountCapacity, ProviderAccountCapacityError } from "../channels/capacity.js";
@@ -136,6 +137,7 @@ export function createEmailOAuthRouter(prisma: PrismaClient, requireAuth: Reques
           scope: (attempt.tokenScopes ?? []).join(" "),
         };
       } else {
+        const verifier = unseal(attempt.codeVerifierCipher);
         const claimed = await prisma.oAuthAttempt.updateMany({
           where: { id: attempt.id, usedAt: null, expiresAt: { gt: new Date() } },
           data: { usedAt: new Date() },
@@ -144,11 +146,20 @@ export function createEmailOAuthRouter(prisma: PrismaClient, requireAuth: Reques
           response.status(409).json({ error: "OAuth callback has already been processed" });
           return;
         }
-        const verifier = unseal(attempt.codeVerifierCipher);
-        await quotaGate?.(providerId === "gmail" ? "gmail" : "microsoft_graph", "oauth.token.exchange", {
-          tenant: payload.tenantId,
-          account: attempt.stateHash,
-        });
+        try {
+          await quotaGate?.(providerId === "gmail" ? "gmail" : "microsoft_graph", "oauth.token.exchange", {
+            tenant: payload.tenantId,
+            account: attempt.stateHash,
+          });
+        } catch (error) {
+          // The quota gate runs before provider I/O. Release the one-time claim
+          // so a transient denial/outage does not burn a still-valid OAuth code.
+          await prisma.oAuthAttempt.updateMany({
+            where: { id: attempt.id, usedAt: { not: null }, accessTokenCipher: null },
+            data: { usedAt: null },
+          });
+          throw error;
+        }
         tokens = providerId === "gmail"
           ? await exchangeGoogleCode({ code, codeVerifier: verifier })
           : await exchangeMicrosoftCode({ code, codeVerifier: verifier });
@@ -294,9 +305,13 @@ export function createEmailOAuthRouter(prisma: PrismaClient, requireAuth: Reques
       appUrl.searchParams.set("account", account.id);
       response.redirect(303, appUrl.toString());
     } catch (error) {
+      if (error instanceof ProviderQuotaUnavailableError) {
+        response.status(503).json({ error: "OAuth quota service is unavailable. Retry this callback; no token exchange was attempted." });
+        return;
+      }
       if (error instanceof ProviderRateLimitError) {
         if (error.retryAfterMs !== undefined) response.setHeader("Retry-After", String(Math.ceil(error.retryAfterMs / 1000)));
-        response.status(429).json({ error: "OAuth token exchange was rate limited. Start a new connection attempt before retrying." });
+        response.status(429).json({ error: "OAuth token exchange was rate limited. Retry this callback; no token exchange was attempted." });
         return;
       }
       if (error instanceof ProviderAccountCapacityError) {
