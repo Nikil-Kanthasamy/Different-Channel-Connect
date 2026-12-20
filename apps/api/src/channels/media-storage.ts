@@ -131,10 +131,10 @@ export type MediaStorageProvider = "instagram" | "whatsapp" | "telegram";
 
 export function createProviderMediaStorage(
   provider: MediaStorageProvider,
-  options: { directory?: string; fetcher?: typeof fetch } = {},
+  options: { directory?: string; fetcher?: typeof fetch; mode?: "local" | "s3" } = {},
 ): MediaStorage {
   const prefix = provider.toUpperCase();
-  const mode = (process.env[`${prefix}_MEDIA_STORAGE`] || "local").toLowerCase();
+  const mode = (options.mode || process.env[`${prefix}_MEDIA_STORAGE`] || "local").toLowerCase();
   if (mode === "s3") {
     const endpoint = process.env[`${prefix}_MEDIA_S3_ENDPOINT`] || "";
     const bucket = process.env[`${prefix}_MEDIA_S3_BUCKET`] || "";
@@ -163,12 +163,12 @@ export function createProviderMediaStorage(
   };
 }
 
-export function createInstagramMediaStorage(options: { directory?: string; fetcher?: typeof fetch } = {}): MediaStorage {
+export function createInstagramMediaStorage(options: { directory?: string; fetcher?: typeof fetch; mode?: "local" | "s3" } = {}): MediaStorage {
   return createProviderMediaStorage("instagram", options);
 }
-export function createWhatsAppMediaStorage(options: { directory?: string; fetcher?: typeof fetch } = {}): MediaStorage {
+export function createWhatsAppMediaStorage(options: { directory?: string; fetcher?: typeof fetch; mode?: "local" | "s3" } = {}): MediaStorage {
   return createProviderMediaStorage("whatsapp", options);
 }
-export function createTelegramMediaStorage(options: { directory?: string; fetcher?: typeof fetch } = {}): MediaStorage {
+export function createTelegramMediaStorage(options: { directory?: string; fetcher?: typeof fetch; mode?: "local" | "s3" } = {}): MediaStorage {
   return createProviderMediaStorage("telegram", options);
 }
