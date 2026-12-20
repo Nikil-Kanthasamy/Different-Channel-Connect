@@ -103,7 +103,7 @@ describe("WhatsApp connection verification", () => {
         }),
       });
       assert.equal(response.status, 201);
-      assert.equal(providerFetchCount, 2);
+      assert.equal(providerFetchCount, 3);
       assert.deepEqual(quotaOperations, [
         { operation: "phone_number.profile", account: "123456789" },
         { operation: "waba.phone_numbers", account: "987654321" },
