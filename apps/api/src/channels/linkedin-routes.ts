@@ -319,6 +319,10 @@ export function createLinkedInRouter(
         return;
       }
       const tokens = await exchangeLinkedInCode({ code });
+      const tokenIdentity = createHash("sha256").update(tokens.access_token).digest("hex");
+      await quotaGate?.("linkedin", "profile.verify", linkedInQuotaAccount({
+        id: tokenIdentity, tenantId: payload.tenantId, externalAccountId: tokenIdentity,
+      }), tokenIdentity);
       const profile = await getLinkedInProfile(tokens.access_token, fetcher);
       const grantedScopes = (tokens.scope ?? "openid profile email w_member_social").split(" ").filter(Boolean);
       const organizationPublishingGranted = grantedScopes.includes("w_organization_social");
@@ -412,7 +416,11 @@ export function createLinkedInRouter(
     } catch (error) {
       appUrl.searchParams.set("error", error instanceof ProviderAccountCapacityError
         ? "LinkedIn account capacity reached."
-        : "LinkedIn connection failed. Check app permissions and OAuth configuration.");
+        : error instanceof ProviderRateLimitError
+          ? "LinkedIn is rate limiting connection verification. Please retry later."
+          : error instanceof ProviderQuotaUnavailableError
+            ? "LinkedIn connection verification is temporarily unavailable. Please retry later."
+            : "LinkedIn connection failed. Check app permissions and OAuth configuration.");
       response.redirect(303, appUrl.toString());
     }
   });
