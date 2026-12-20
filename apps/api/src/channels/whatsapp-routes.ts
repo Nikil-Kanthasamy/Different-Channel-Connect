@@ -100,28 +100,53 @@ export function createWhatsAppRouter(
       // A client-provided WABA ID is only a claim. Verify that Meta lists this
       // exact phone-number ID under that WABA before persisting it as trusted.
       if (businessAccountId) {
-        await quotaGate?.("waba.phone_numbers", { tenant: auth.tenantId, account: businessAccountId });
-        const wabaUrl = new URL(`https://graph.facebook.com/${version}/${encodeURIComponent(businessAccountId)}/phone_numbers`);
-        wabaUrl.searchParams.set("fields", "id");
-        wabaUrl.searchParams.set("limit", "100");
-        const wabaResponse = await fetcher(wabaUrl, {
-          headers: { Authorization: "Bearer " + accessToken },
-          redirect: "error",
-          signal: AbortSignal.timeout(15_000),
-        });
-        const wabaBody = await readProviderErrorDetail(wabaResponse, 64 * 1024);
-        if (wabaResponse.status === 429) {
-          let detail = wabaBody || "Rate limit exceeded";
-          if (wabaBody) {
-            try { detail = (JSON.parse(wabaBody) as { error?: { message?: string } }).error?.message ?? wabaBody; }
-            catch { /* Keep the bounded raw response as diagnostic detail. */ }
+        // Graph edges are paginated. Follow only the opaque "after" cursor and
+        // rebuild each URL against the fixed Graph host; never fetch paging.next.
+        // Bound traversal so a malformed or unexpectedly large edge fails closed.
+        let phoneNumberIsMember = false;
+        let afterCursor: string | undefined;
+        const seenCursors = new Set<string>();
+        for (let page = 0; page < 20; page += 1) {
+          await quotaGate?.("waba.phone_numbers", { tenant: auth.tenantId, account: businessAccountId });
+          const wabaUrl = new URL(`https://graph.facebook.com/${version}/${encodeURIComponent(businessAccountId)}/phone_numbers`);
+          wabaUrl.searchParams.set("fields", "id");
+          wabaUrl.searchParams.set("limit", "100");
+          if (afterCursor) wabaUrl.searchParams.set("after", afterCursor);
+          const wabaResponse = await fetcher(wabaUrl, {
+            headers: { Authorization: "Bearer " + accessToken },
+            redirect: "error",
+            signal: AbortSignal.timeout(15_000),
+          });
+          const wabaBody = await readProviderErrorDetail(wabaResponse, 64 * 1024);
+          if (wabaResponse.status === 429) {
+            let detail = wabaBody || "Rate limit exceeded";
+            if (wabaBody) {
+              try { detail = (JSON.parse(wabaBody) as { error?: { message?: string } }).error?.message ?? wabaBody; }
+              catch { /* Keep the bounded raw response as diagnostic detail. */ }
+            }
+            throw new ProviderRateLimitError("WhatsApp", wabaResponse.headers.get("retry-after"), detail);
           }
-          throw new ProviderRateLimitError("WhatsApp", wabaResponse.headers.get("retry-after"), detail);
+          if (!wabaResponse.ok) {
+            response.status(400).json({ error: "Meta could not verify that this phone number belongs to the supplied WhatsApp Business Account." });
+            return;
+          }
+          const wabaData = wabaBody
+            ? JSON.parse(wabaBody) as {
+                data?: Array<{ id?: string }>;
+                paging?: { cursors?: { after?: string } };
+              }
+            : {};
+          if (!Array.isArray(wabaData.data)) break;
+          if (wabaData.data.some((entry) => entry.id === phoneNumberId)) {
+            phoneNumberIsMember = true;
+            break;
+          }
+          const nextCursor = wabaData.paging?.cursors?.after;
+          if (typeof nextCursor !== "string" || nextCursor.length === 0 || nextCursor.length > 2048 || seenCursors.has(nextCursor)) break;
+          seenCursors.add(nextCursor);
+          afterCursor = nextCursor;
         }
-        const wabaData = wabaBody
-          ? JSON.parse(wabaBody) as { data?: Array<{ id?: string }> }
-          : {};
-        if (!wabaResponse.ok || !Array.isArray(wabaData.data) || !wabaData.data.some((entry) => entry.id === phoneNumberId)) {
+        if (!phoneNumberIsMember) {
           response.status(400).json({ error: "Meta could not verify that this phone number belongs to the supplied WhatsApp Business Account." });
           return;
         }
