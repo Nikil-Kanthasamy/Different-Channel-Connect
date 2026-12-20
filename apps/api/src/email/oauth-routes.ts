@@ -36,7 +36,9 @@ function hashState(state: string): string {
   return createHash("sha256").update(state).digest("hex");
 }
 
-export function createEmailOAuthRouter(prisma: PrismaClient, requireAuth: RequestHandler): Router {
+export type EmailOAuthQuotaGate = (provider: "gmail" | "microsoft_graph", operation: "oauth.token.exchange" | "profile.verify", identity: { tenant: string; account: string }) => Promise<void>;
+
+export function createEmailOAuthRouter(prisma: PrismaClient, requireAuth: RequestHandler, quotaGate?: EmailOAuthQuotaGate): Router {
   const router = Router();
 
   router.post("/agents/:agentId/providers/:providerId/connect", requireAuth, async (request, response) => {
@@ -143,6 +145,10 @@ export function createEmailOAuthRouter(prisma: PrismaClient, requireAuth: Reques
           return;
         }
         const verifier = unseal(attempt.codeVerifierCipher);
+        await quotaGate?.(providerId === "gmail" ? "gmail" : "microsoft_graph", "oauth.token.exchange", {
+          tenant: payload.tenantId,
+          account: attempt.stateHash,
+        });
         tokens = providerId === "gmail"
           ? await exchangeGoogleCode({ code, codeVerifier: verifier })
           : await exchangeMicrosoftCode({ code, codeVerifier: verifier });
@@ -162,6 +168,10 @@ export function createEmailOAuthRouter(prisma: PrismaClient, requireAuth: Reques
         emailAddress?: string; id?: string; displayName?: string; mail?: string; userPrincipalName?: string;
       };
       try {
+        await quotaGate?.(providerId === "gmail" ? "gmail" : "microsoft_graph", "profile.verify", {
+          tenant: payload.tenantId,
+          account: attempt.stateHash,
+        });
         profile = await fetchEmailOAuthProfile(providerId, tokens.access_token) as {
           emailAddress?: string; id?: string; displayName?: string; mail?: string; userPrincipalName?: string;
         };
