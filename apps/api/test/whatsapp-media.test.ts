@@ -50,6 +50,33 @@ describe("WhatsApp media handling", () => {
     }
   });
 
+  it("writes WhatsApp downloads through an injected shared storage adapter", async () => {
+    process.env.WHATSAPP_GRAPH_API_VERSION = "v99.0";
+    const writes: Array<{ key: string; bytes: Buffer; contentType: string }> = [];
+    const storage = {
+      put: async (key: string, bytes: Uint8Array, contentType: string) => {
+        writes.push({ key, bytes: Buffer.from(bytes), contentType });
+      },
+      get: async () => Buffer.alloc(0),
+      delete: async () => undefined,
+    };
+    const result = await downloadWhatsAppAttachment("access-token", {
+      mediaId: "media-123", fileName: "photo.jpg", mimeType: "image/jpeg", byteSize: 3,
+    }, {
+      storage,
+      fetcher: async (input) => String(input).includes("/media-123")
+        ? new Response(JSON.stringify({
+            url: "https://lookaside.fbsbx.com/whatsapp_business/attachments/photo",
+            mime_type: "image/jpeg", file_size: 3,
+          }))
+        : new Response(new Uint8Array([1, 2, 3])),
+    });
+    assert.equal(writes.length, 1);
+    assert.equal(writes[0]?.key, result.storageKey);
+    assert.equal(writes[0]?.contentType, "image/jpeg");
+    assert.deepEqual(writes[0]?.bytes, Buffer.from([1, 2, 3]));
+  });
+
   it("rejects malformed MIME metadata before storing media bytes", async () => {
     process.env.WHATSAPP_GRAPH_API_VERSION = "v99.0";
     const directory = await mkdtemp(path.join(os.tmpdir(), "whatsapp-invalid-mime-"));
