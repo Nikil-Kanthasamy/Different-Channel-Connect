@@ -1,0 +1,105 @@
+# WhatsApp WABA unique-recipient ledger: implementation contract
+
+## Status
+
+**Not implemented. Do not claim the Meta WABA unique-recipient tier is enforced.** The current Redis provider quota engine protects configured request/operation budgets, but it is not a unique-recipient ledger. The current WhatsApp send contract supports free-form text and media; it does not expose approved template-message metadata or classify customer-service-window traffic. The connection flow also treats `businessAccountId` as optional.
+
+This document records the implementation contract so a future change does not accidentally substitute request counts for recipient-tier enforcement.
+
+## Controls that must remain separate
+
+1. **Graph API request throttling** — request/operation budgets scoped to the applicable Meta app and resource.
+2. **Phone-number throughput** — messages per second / throughput restrictions for a sender phone number.
+3. **WABA unique-recipient tier** — the distinct-recipient allowance over Meta's applicable rolling 24-hour period, shared across phone numbers under the same WABA.
+4. **Customer-service-window eligibility** — whether a free-form message is permitted or an approved template is required.
+
+The first three are different limits. Passing the Redis request quota gate does not prove that a WABA has remaining unique-recipient capacity.
+
+## Required send contract
+
+Before implementing the ledger, extend the WhatsApp send contract to represent message intent explicitly:
+
+- Free-form text and media messages.
+- Approved template messages, including template name, language, and validated components/parameters.
+- The recipient identity.
+- The idempotency key.
+- A server-derived service-window classification based on the latest persisted inbound customer message timestamp for that conversation.
+
+Never accept a client-supplied boolean such as `isWithinServiceWindow` or `countsTowardWabaTier`. Determine this on the server from persisted inbound webhook messages. If there is no trustworthy inbound timestamp, treat the window as closed. Validate the exact eligibility rules against the currently deployed WhatsApp product and Meta documentation before enabling sends.
+
+## Proposed persistence model
+
+Use a dedicated WABA-scoped ledger, not Redis request counters and not a per-phone-number counter.
+
+A minimal relational design should support:
+
+- `wabaId`: required Meta business-account identifier.
+- `recipientHash`: keyed HMAC of the normalized recipient phone number; do not store raw phone numbers in quota/ledger indexes.
+- `lastAcceptedAt`: timestamp of the most recent qualifying accepted business-initiated conversation.
+- `reservationOwner`: unique owner derived from channel-account ID plus idempotency key.
+- `reservationState`: `RESERVED`, `ACCEPTED`, or `AMBIGUOUS`.
+- `reservedAt` and `reservationExpiresAt` for pending sends.
+- `channelAccountId` for traceability; it must not partition the WABA-wide unique-recipient count.
+- Unique constraint on `(wabaId, recipientHash)`, plus indexes supporting recent accepted recipients and pending reservations.
+
+Use a secret HMAC key with key-versioning/rotation support. A plain SHA-256 hash of a phone number is susceptible to enumeration because phone-number space is small.
+
+The exact Prisma model and migration should be chosen only after confirming the existing database migration baseline and the repository's credential/key-rotation conventions. Retain enough audit history to investigate provider reconciliation; do not delete a recipient immediately when its 24-hour counting window expires.
+
+## Atomic reservation and send lifecycle
+
+All reservation decisions for one WABA must serialize across API instances. Use a database transaction and a WABA-scoped PostgreSQL advisory lock (or an equivalently strong database primitive).
+
+1. Validate tenant ownership of the connected channel account and require its trusted WABA ID.
+2. Derive the service-window state from the latest inbound customer message in the target conversation.
+3. If the message is customer-service-window traffic, do not debit the WABA unique-recipient ledger. Enforce the provider's free-form-message eligibility separately.
+4. If the send starts a qualifying business-initiated conversation, require a validated approved template.
+5. Under the WABA lock, expire only reservations that are proven abandoned and count both accepted qualifying recipients in the current rolling window and live reservations for new recipients.
+6. If this recipient already has an accepted qualifying send in the window, do not consume a second unique-recipient slot. Otherwise reserve one slot before calling Meta.
+7. Persist the reservation owner against the existing outbound idempotency record, then perform provider I/O outside the database transaction.
+8. On provider acceptance, atomically mark the reservation accepted and set `lastAcceptedAt` using the provider acceptance timestamp (or a clearly documented local acceptance timestamp when Meta does not return one).
+9. On a definite pre-acceptance rejection, release only the reservation owned by that idempotency key. Preserve any prior accepted-recipient timestamp.
+10. On an ambiguous timeout/connection failure after request transmission, retain the reservation as `AMBIGUOUS`; do not free capacity until status-webhook or provider reconciliation proves the send was not accepted.
+11. A retry with the same idempotency key must reuse/reconcile the same reservation. A retry from a second phone number under the same WABA must see the same recipient ledger row.
+12. A send accepted after a prior row has aged out of the rolling 24-hour window must count as a new unique recipient.
+
+Do not hold a database transaction open across the external Meta request. Do not update `lastAcceptedAt` before provider acceptance. Pending reservations must count toward capacity to prevent concurrent sends from oversubscribing the WABA tier.
+
+## Tier configuration and fail-safe behavior
+
+- Require an operator-supplied WABA tier/recipient limit with provenance, effective date, last-verified date, and source URL.
+- Do not infer a WABA tier from a phone-number throughput setting, app request quota, or example documentation.
+- Do not hardcode a universal tier.
+- Do not enable enforcement until the connected WABA identity and its current tier are verified.
+- In enforce mode, missing/expired tier configuration must fail closed for qualifying business-initiated sends, with a clear operational error; it must not silently skip the ledger.
+- Shadow mode may record would-limit decisions but must not block sends. Shadow metrics must not contain raw phone numbers or recipient hashes.
+- A provider tier upgrade/downgrade must be an explicit configuration change with audit history.
+
+## Required tests before enforcement
+
+- Two phone numbers under one WABA share a single recipient ledger.
+- Two tenants cannot inspect or mutate one another's WABA ledger.
+- Concurrent sends to different new recipients cannot exceed the configured tier.
+- Concurrent sends to the same new recipient consume one unique-recipient slot.
+- Repeated sends to a recipient already counted in the rolling window do not consume another slot.
+- A recipient whose last qualifying send aged out is counted again.
+- Customer-service-window traffic does not debit the unique-recipient ledger.
+- Business-initiated sends outside the service window require a valid approved template.
+- Invalid or client-forged service-window classification is rejected/ignored.
+- Definite provider rejection releases only its own reservation.
+- Ambiguous provider outcomes retain capacity until reconciled.
+- A duplicate idempotency key cannot double-reserve or double-send.
+- A provider status webhook can reconcile an ambiguous reservation idempotently.
+- HMAC key rotation does not create duplicate recipient identities within the active retention window.
+- Missing WABA identity or tier configuration fails safely when enforcement is enabled.
+- Rolling-window boundary and UTC/time-zone behavior are deterministic under a fake clock.
+
+## Release gate
+
+This control remains a production blocker until the send contract, service-window classification, migration, atomic reservation lifecycle, reconciliation, tier configuration, and concurrency/tenant-isolation tests are implemented and independently reviewed.
+
+Official reference entry points (verify current rules and applicability before implementation):
+
+- https://developers.facebook.com/docs/whatsapp/cloud-api/overview
+- https://developers.facebook.com/docs/whatsapp/cloud-api/guides/send-messages
+- https://developers.facebook.com/docs/whatsapp/cloud-api/guides/send-message-templates
