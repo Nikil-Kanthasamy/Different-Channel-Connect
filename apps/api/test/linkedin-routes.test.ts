@@ -130,7 +130,7 @@ describe("LinkedIn connection verification quota enforcement", () => {
       prisma,
       auth,
       async () => { providerCalls += 1; return new Response("{}", { status: 200 }); },
-      async () => { throw new ProviderQuotaUnavailableError("Quota service unavailable"); },
+      async () => { throw new ProviderQuotaUnavailableError("linkedin"); },
     ));
     const server: Server = createServer(app);
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
