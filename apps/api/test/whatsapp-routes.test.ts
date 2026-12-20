@@ -76,8 +76,14 @@ describe("WhatsApp connection verification", () => {
           id: "123456789", display_phone_number: "+1 555 0100", verified_name: "Verified Business",
         }), { status: 200 });
       }
-      assert.equal(String(input), "https://graph.facebook.com/v23.0/987654321/phone_numbers?fields=id&limit=100");
-      return new Response(JSON.stringify({ data: [{ id: "123456789" }] }), { status: 200 });
+      if (providerFetchCount === 2) {
+        assert.equal(String(input), "https://graph.facebook.com/v23.0/987654321/phone_numbers?fields=id&limit=100");
+        return new Response(JSON.stringify({ data: [{ id: "123456789" }] }), { status: 200 });
+      }
+      assert.equal(String(input), "https://graph.facebook.com/v23.0/987654321?fields=id%2Cwhatsapp_business_manager_messaging_limit");
+      return new Response(JSON.stringify({
+        id: "987654321", whatsapp_business_manager_messaging_limit: "TIER_2K",
+      }), { status: 200 });
     }, async (operation, identity) => {
       quotaOperations.push({ operation, account: identity.account });
     }));
@@ -101,11 +107,13 @@ describe("WhatsApp connection verification", () => {
       assert.deepEqual(quotaOperations, [
         { operation: "phone_number.profile", account: "123456789" },
         { operation: "waba.phone_numbers", account: "987654321" },
+        { operation: "waba.details", account: "987654321" },
       ]);
-      assert.deepEqual(accountUpdate?.metadata, {
-        verifiedBusinessAccountId: "987654321",
-        displayPhoneNumber: "+1 555 0100",
-      });
+      const savedMetadata = accountUpdate?.metadata as Record<string, unknown>;
+      assert.equal(savedMetadata.verifiedBusinessAccountId, "987654321");
+      assert.equal(savedMetadata.verifiedWabaMessagingLimit, "TIER_2K");
+      assert.equal(typeof savedMetadata.verifiedWabaMessagingLimitRetrievedAt, "string");
+      assert.equal(savedMetadata.displayPhoneNumber, "+1 555 0100");
       assert.equal(acquiredLockKey, "tenant-a:agent-a:whatsapp");
       assert.deepEqual(transactionOrder, ["lock", "capacity-count"]);
       assert.equal(verificationInit?.redirect, "error");
