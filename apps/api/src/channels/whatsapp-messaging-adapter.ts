@@ -13,6 +13,21 @@ function accessTokenFromCipher(cipher: Uint8Array | null): string {
   return decryptSecret(encrypted, decodeEncryptionKeyring());
 }
 
+export const WHATSAPP_CUSTOMER_SERVICE_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+export class WhatsAppServiceWindowClosedError extends Error {
+  constructor() {
+    super("A recent inbound customer message is required for a free-form WhatsApp send");
+    this.name = "WhatsAppServiceWindowClosedError";
+  }
+}
+
+export function isWhatsAppServiceWindowOpen(lastInboundAt: Date | null | undefined, now = new Date()): boolean {
+  if (!(lastInboundAt instanceof Date) || Number.isNaN(lastInboundAt.getTime())) return false;
+  const ageMs = now.getTime() - lastInboundAt.getTime();
+  return ageMs >= 0 && ageMs < WHATSAPP_CUSTOMER_SERVICE_WINDOW_MS;
+}
+
 export class WhatsAppCloudMessagingAdapter implements ProviderAdapter {
   readonly provider = "whatsapp" as const;
 
@@ -108,6 +123,24 @@ export class WhatsAppCloudMessagingAdapter implements ProviderAdapter {
   async sendMessage(input: SendMessageInput) {
     if (!input.externalThreadId) throw new Error("A WhatsApp recipient number is required");
     const channelAccountId = String(input.account.metadata?.channelAccountId ?? "");
+    // Free-form text/media is only eligible while the customer-service window
+    // opened by the customer's most recent inbound message is active. Derive it
+    // from persisted, provider-received webhook data; never accept a client flag.
+    const latestInbound = await this.prisma.message.findFirst({
+      where: {
+        direction: "INBOUND",
+        receivedAt: { not: null },
+        conversation: {
+          channelAccountId,
+          externalThreadId: input.externalThreadId,
+        },
+      },
+      orderBy: [{ receivedAt: "desc" }, { createdAt: "desc" }],
+      select: { receivedAt: true },
+    });
+    if (!isWhatsAppServiceWindowOpen(latestInbound?.receivedAt)) {
+      throw new WhatsAppServiceWindowClosedError();
+    }
     const credential = await this.prisma.encryptedCredential.findUnique({
       where: { channelAccountId },
       select: { accessTokenCipher: true },
