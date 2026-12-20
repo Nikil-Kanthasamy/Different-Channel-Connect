@@ -163,6 +163,41 @@ export function createProviderMediaStorage(
   };
 }
 
+export type MediaCopyResult = "copied" | "already_present" | "would_copy";
+
+/** Copies one opaque object without overwriting conflicting destination content. */
+export async function copyMediaObject(
+  source: MediaStorage,
+  destination: MediaStorage,
+  key: string,
+  contentType: string,
+  execute = false,
+): Promise<MediaCopyResult> {
+  safeKey(key);
+  const sourceBytes = await source.get(key);
+  let destinationBytes: Buffer | undefined;
+  try {
+    destinationBytes = await destination.get(key);
+  } catch (error) {
+    const missing = typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT";
+    const notFound = error instanceof Error && /HTTP 404/.test(error.message);
+    if (!missing && !notFound) throw error;
+  }
+  if (destinationBytes) {
+    if (sha256(destinationBytes) !== sha256(sourceBytes)) {
+      throw new Error("Destination media object exists with different content; refusing to overwrite");
+    }
+    return "already_present";
+  }
+  if (!execute) return "would_copy";
+  await destination.put(key, sourceBytes, contentType);
+  const verified = await destination.get(key);
+  if (sha256(verified) !== sha256(sourceBytes)) {
+    throw new Error("Destination media object failed post-copy verification");
+  }
+  return "copied";
+}
+
 export function createInstagramMediaStorage(options: { directory?: string; fetcher?: typeof fetch; mode?: "local" | "s3" } = {}): MediaStorage {
   return createProviderMediaStorage("instagram", options);
 }
