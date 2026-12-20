@@ -318,7 +318,7 @@ export function createLinkedInRouter(
         response.redirect(303, appUrl.toString());
         return;
       }
-      const tokens = await exchangeLinkedInCode({ code });
+      const tokens = await exchangeLinkedInCode({ code, fetcher });
       const tokenIdentity = createHash("sha256").update(tokens.access_token).digest("hex");
       await quotaGate?.("linkedin", "profile.verify", linkedInQuotaAccount({
         id: tokenIdentity, tenantId: payload.tenantId, externalAccountId: tokenIdentity,
