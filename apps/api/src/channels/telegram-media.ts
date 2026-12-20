@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { readProviderResponseJson } from "../email/http-response.js";
 import { Router, type RequestHandler } from "express";
 import { PrismaClient, Provider } from "@prisma/client";
+import { createTelegramMediaStorage, type MediaStorage } from "./media-storage.js";
 
 export const TELEGRAM_MAX_FILE_BYTES = 20 * 1024 * 1024;
 const STORAGE_DIR = path.resolve(process.env.TELEGRAM_MEDIA_DIR || "./var/telegram-media");
@@ -62,10 +62,9 @@ export function extractTelegramFile(message: TelegramMessage): {
 export async function downloadTelegramAttachment(
   token: string,
   attachment: { fileId: string; fileName: string; byteSize?: number; fileUniqueId?: string; mimeType?: string },
-  options: { directory?: string; fetcher?: typeof fetch } = {},
+  options: { directory?: string; fetcher?: typeof fetch; storage?: MediaStorage } = {},
 ): Promise<{ storageKey: string; byteSize: number }> {
   const fetcher = options.fetcher ?? fetch;
-  const storageDir = path.resolve(options.directory ?? STORAGE_DIR);
   if (attachment.byteSize !== undefined &&
       (!Number.isSafeInteger(attachment.byteSize) || attachment.byteSize < 0 || attachment.byteSize > TELEGRAM_MAX_FILE_BYTES)) {
     throw new Error("Telegram attachment exceeds the configured size limit");
@@ -127,8 +126,11 @@ export async function downloadTelegramAttachment(
     throw new Error("Telegram attachment size is invalid or exceeds the 20 MB limit");
   }
   const storageKey = randomUUID();
-  await mkdir(storageDir, { recursive: true });
-  await writeFile(path.join(storageDir, storageKey), bytes, { flag: "wx", mode: 0o600 });
+  const storage = options.storage ?? createTelegramMediaStorage({ directory: options.directory, fetcher });
+  const contentType = attachment.mimeType && isSafeMimeType(attachment.mimeType)
+    ? attachment.mimeType
+    : "application/octet-stream";
+  await storage.put(storageKey, bytes, contentType);
   return { storageKey, byteSize: bytes.byteLength };
 }
 
@@ -136,6 +138,7 @@ export function createTelegramMediaRouter(
   prisma: PrismaClient,
   requireAuth: RequestHandler,
   directory = STORAGE_DIR,
+  storage: MediaStorage = createTelegramMediaStorage({ directory }),
 ): Router {
   const router = Router();
   router.get("/attachments/telegram/:attachmentId", requireAuth, async (request, response) => {
@@ -157,7 +160,7 @@ export function createTelegramMediaRouter(
       return;
     }
     try {
-      const bytes = await readFile(path.join(path.resolve(directory), attachment.storageKey));
+      const bytes = await storage.get(attachment.storageKey);
       response.setHeader("Content-Type", attachment.mimeType && isSafeMimeType(attachment.mimeType) ? attachment.mimeType : "application/octet-stream");
       response.setHeader("Content-Length", String(bytes.byteLength));
       response.setHeader("Content-Disposition", `attachment; filename="${safeFileName(attachment.fileName, "attachment").replace(/["\\\\]/g, "_")}"`);
@@ -172,12 +175,11 @@ export function createTelegramMediaRouter(
 }
 
 /** Removes a downloaded file when its webhook receipt cannot be committed. */
-export async function removeTelegramAttachment(storageKey: string, directory = STORAGE_DIR): Promise<void> {
+export async function removeTelegramAttachment(
+  storageKey: string,
+  directory = STORAGE_DIR,
+  storage: MediaStorage = createTelegramMediaStorage({ directory }),
+): Promise<void> {
   if (!/^[0-9a-f-]{36}$/i.test(storageKey)) return;
-  try {
-    await unlink(path.join(path.resolve(directory), storageKey));
-  } catch (error) {
-    if (typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT") return;
-    throw error;
-  }
+  await storage.delete(storageKey);
 }
