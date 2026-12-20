@@ -78,6 +78,13 @@ describe("WhatsApp connection verification", () => {
       }
       if (providerFetchCount === 2) {
         assert.equal(String(input), "https://graph.facebook.com/v23.0/987654321/phone_numbers?fields=id&limit=100");
+        return new Response(JSON.stringify({
+          data: [{ id: "999999999" }],
+          paging: { cursors: { after: "opaque-cursor-2" }, next: "https://attacker.invalid/steal-token" },
+        }), { status: 200 });
+      }
+      if (providerFetchCount === 3) {
+        assert.equal(String(input), "https://graph.facebook.com/v23.0/987654321/phone_numbers?fields=id&limit=100&after=opaque-cursor-2");
         return new Response(JSON.stringify({ data: [{ id: "123456789" }] }), { status: 200 });
       }
       assert.equal(String(input), "https://graph.facebook.com/v23.0/987654321?fields=id%2Cwhatsapp_business_manager_messaging_limit");
@@ -103,9 +110,10 @@ describe("WhatsApp connection verification", () => {
         }),
       });
       assert.equal(response.status, 201);
-      assert.equal(providerFetchCount, 3);
+      assert.equal(providerFetchCount, 4);
       assert.deepEqual(quotaOperations, [
         { operation: "phone_number.profile", account: "123456789" },
+        { operation: "waba.phone_numbers", account: "987654321" },
         { operation: "waba.phone_numbers", account: "987654321" },
         { operation: "waba.details", account: "987654321" },
       ]);
