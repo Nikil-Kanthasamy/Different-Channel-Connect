@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { readProviderResponseJson } from "../email/http-response.js";
 import { Router, type RequestHandler } from "express";
 import { PrismaClient, Provider } from "@prisma/client";
+import { createWhatsAppMediaStorage, type MediaStorage } from "./media-storage.js";
 
 export const WHATSAPP_MAX_MEDIA_BYTES = 20 * 1024 * 1024;
 const STORAGE_DIR = path.resolve(process.env.WHATSAPP_MEDIA_DIR || "./var/whatsapp-media");
@@ -46,7 +46,7 @@ function allowedMediaUrl(value: string): URL {
 export async function downloadWhatsAppAttachment(
   accessToken: string,
   media: WhatsAppMediaDescriptor,
-  options: { directory?: string; fetcher?: typeof fetch } = {},
+  options: { directory?: string; fetcher?: typeof fetch; storage?: MediaStorage } = {},
 ): Promise<{ storageKey: string; byteSize: number; fileName: string; mimeType?: string }> {
   if (!accessToken.trim() || !media.mediaId.trim()) throw new Error("WhatsApp media ID and access token are required");
   if (media.byteSize !== undefined &&
@@ -102,33 +102,37 @@ export async function downloadWhatsAppAttachment(
   if (metadata.file_size !== undefined && totalBytes !== metadata.file_size) {
     throw new Error("WhatsApp media size does not match Meta's metadata");
   }
-  const directory = path.resolve(options.directory ?? STORAGE_DIR);
   const storageKey = randomUUID();
   const mimeType = metadata.mime_type ?? media.mimeType;
   if (mimeType !== undefined && !isSafeMimeType(mimeType)) {
     throw new Error("Meta returned an invalid media content type");
   }
   const fileName = safeFileName(media.fileName, fallbackName(mimeType));
-  await mkdir(directory, { recursive: true });
-  await writeFile(path.join(directory, storageKey), Buffer.concat(chunks.map((chunk) => Buffer.from(chunk)), totalBytes), {
-    flag: "wx", mode: 0o600,
-  });
+  const storage = options.storage ?? createWhatsAppMediaStorage({ directory: options.directory, fetcher });
+  await storage.put(
+    storageKey,
+    Buffer.concat(chunks.map((chunk) => Buffer.from(chunk)), totalBytes),
+    mimeType ?? "application/octet-stream",
+  );
   return { storageKey, byteSize: totalBytes, fileName, mimeType };
 }
 
-export async function readWhatsAppAttachment(storageKey: string, directory = STORAGE_DIR): Promise<Buffer> {
+export async function readWhatsAppAttachment(
+  storageKey: string,
+  directory = STORAGE_DIR,
+  storage: MediaStorage = createWhatsAppMediaStorage({ directory }),
+): Promise<Buffer> {
   if (!/^[0-9a-f-]{36}$/i.test(storageKey)) throw new Error("Invalid WhatsApp attachment storage key");
-  return readFile(path.join(path.resolve(directory), storageKey));
+  return storage.get(storageKey);
 }
 
-export async function removeWhatsAppAttachment(storageKey: string, directory = STORAGE_DIR): Promise<void> {
+export async function removeWhatsAppAttachment(
+  storageKey: string,
+  directory = STORAGE_DIR,
+  storage: MediaStorage = createWhatsAppMediaStorage({ directory }),
+): Promise<void> {
   if (!/^[0-9a-f-]{36}$/i.test(storageKey)) return;
-  try {
-    await unlink(path.join(path.resolve(directory), storageKey));
-  } catch (error) {
-    if (typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT") return;
-    throw error;
-  }
+  await storage.delete(storageKey);
 }
 
 /** Serves stored media only to an authenticated user in the owning tenant. */
@@ -136,6 +140,7 @@ export function createWhatsAppMediaRouter(
   prisma: PrismaClient,
   requireAuth: RequestHandler,
   directory = STORAGE_DIR,
+  storage: MediaStorage = createWhatsAppMediaStorage({ directory }),
 ): Router {
   const router = Router();
   router.get("/attachments/whatsapp/:attachmentId", requireAuth, async (request, response) => {
@@ -151,7 +156,7 @@ export function createWhatsAppMediaRouter(
       return;
     }
     try {
-      const bytes = await readWhatsAppAttachment(attachment.storageKey, directory);
+      const bytes = await readWhatsAppAttachment(attachment.storageKey, directory, storage);
       const fileName = safeFileName(attachment.fileName, "attachment").replace(/["\\\\]/g, "_");
       response.setHeader("Content-Type", attachment.mimeType && isSafeMimeType(attachment.mimeType) ? attachment.mimeType : "application/octet-stream");
       response.setHeader("Content-Length", String(bytes.byteLength));
