@@ -29,11 +29,12 @@ Never accept a client-supplied boolean such as `isWithinServiceWindow` or `count
 
 ## Proposed persistence model
 
-Use a dedicated WABA-scoped ledger, not Redis request counters and not a per-phone-number counter.
+Use a dedicated business-owner-scoped ledger, not Redis request counters and not a per-phone-number counter. Meta's current WABA object reference describes `whatsapp_business_manager_messaging_limit` as a Business Manager allowance shared across all phone numbers owned by the business. A WABA-only partition can therefore undercount usage if one Business Manager owns multiple WABAs. Before implementing the ledger, establish and persist the provider-verified owning Business Manager identity for each WABA; partition the recipient ledger by that owning business identity. Retain the verified WABA ID and channel-account ID for traceability, but do not assume WABA ID is the quota boundary.
 
 A minimal relational design should support:
 
-- `wabaId`: required Meta business-account identifier.
+- `businessManagerId`: required provider-verified owning Business Manager identity; this is the quota partition for the unique-recipient limit.
+- `wabaId`: required provider-verified WhatsApp Business Account ID for traceability and account relationship checks, not the sole quota partition.
 - `recipientHash`: keyed HMAC of the normalized recipient phone number; do not store raw phone numbers in quota/ledger indexes.
 - `lastAcceptedAt`: timestamp of the most recent qualifying accepted business-initiated conversation.
 - `reservationOwner`: unique owner derived from channel-account ID plus idempotency key.
@@ -48,7 +49,7 @@ The exact Prisma model and migration should be chosen only after confirming the 
 
 ## Atomic reservation and send lifecycle
 
-All reservation decisions for one WABA must serialize across API instances. Use a database transaction and a WABA-scoped PostgreSQL advisory lock (or an equivalently strong database primitive).
+All reservation decisions for one owning Business Manager must serialize across API instances, including sends from different WABAs and phone numbers under that business. Use a database transaction and a Business-Manager-scoped PostgreSQL advisory lock (or an equivalently strong database primitive).
 
 1. Validate tenant ownership of the connected channel account and require its trusted WABA ID. At connection time, resolve/verify the WABA-to-phone-number relationship through Meta's authenticated API and persist the provider-verified WABA ID; never trust the optional client-supplied `businessAccountId` as proof. Existing connections without a verified WABA mapping must be migrated/reverified before enforce mode.
 2. Derive the service-window state from the latest inbound customer message in the target conversation.
@@ -67,8 +68,8 @@ Do not hold a database transaction open across the external Meta request. Do not
 
 ## Tier configuration and fail-safe behavior
 
-- Require an operator-supplied WABA tier/recipient limit with provenance, effective date, last-verified date, and source URL.
-- Do not infer a WABA tier from a phone-number throughput setting, app request quota, or example documentation.
+- Read the current `whatsapp_business_manager_messaging_limit` field from the verified WABA object using Meta Graph API (`GET /{WABA_ID}?fields=whatsapp_business_manager_messaging_limit`) and persist the exact provider enum, source URL, retrieval time, and verified Business Manager identity. Meta's current Graph API reference lists `TIER_50`, `TIER_250`, `TIER_2K`, `TIER_10K`, `TIER_100K`, `TIER_UNLIMITED`, and `UNTIERED`. Do not silently translate an unknown/new enum into a numeric allowance. Where the API field is unavailable, stale, or cannot be verified, require an explicitly approved operator override with provenance, effective date, last-verified date, and source URL.
+- Do not infer a messaging tier from a phone-number throughput setting, app request quota, or example documentation.
 - Do not hardcode a universal tier.
 - Do not enable enforcement until the connected WABA identity and its current tier are verified.
 - In enforce mode, missing/expired tier configuration must fail closed for qualifying business-initiated sends, with a clear operational error; it must not silently skip the ledger.
@@ -78,6 +79,8 @@ Do not hold a database transaction open across the external Meta request. Do not
 ## Required tests before enforcement
 
 - Two phone numbers under one WABA share a single recipient ledger.
+- Two WABAs owned by the same Business Manager share a single recipient ledger.
+- Two different Business Managers remain isolated even if they are connected to the same application.
 - Two tenants cannot inspect or mutate one another's WABA ledger.
 - Concurrent sends to different new recipients cannot exceed the configured tier.
 - Concurrent sends to the same new recipient consume one unique-recipient slot.
@@ -107,4 +110,11 @@ Official reference entry points (verify current rules and applicability before i
 
 ## Current repository-specific prerequisite
 
-The current WhatsApp connect request accepts an optional `businessAccountId` supplied by the client and writes it into `ChannelAccount.metadata`. The phone-number profile verification call checks the phone number ID but does not independently verify the submitted WABA relationship. Before adding the recipient ledger, extend the connection flow to retrieve and validate the owning WABA through Meta, persist a provider-verified identifier, and test mismatched/foreign WABA IDs. The existing metadata field must be treated as untrusted legacy input until reverified. Do not key ledger rows by that current client-provided value.
+The WhatsApp connect request accepts an optional `businessAccountId` supplied by the client. The connection flow now verifies a supplied WABA claim by calling Meta's `/{WABA_ID}/phone_numbers` edge and checking that the verified phone-number ID appears in the returned `data` list; it stores only `verifiedBusinessAccountId` in new metadata. When the optional WABA ID is omitted, no verified WABA identity is stored. Existing `businessAccountId` metadata from older connections remains untrusted until reverified. This verifies WABA-to-phone-number membership, but does not yet establish the WABA's owning Business Manager identity. That parent-business relationship must also be provider-verified before ledger enforcement; the ledger partition must be the owning Business Manager, not merely the WABA.
+
+
+## Current Meta source findings (checked 2026-12-20)
+
+- The Graph API WABA object exposes `whatsapp_business_manager_messaging_limit`. Meta defines it as the maximum number of unique WhatsApp user phone numbers the Business Manager can message outside a customer-service window in a moving 24-hour period, shared across all phone numbers owned by the business. The current documented enum includes `TIER_50`, `TIER_250`, `TIER_2K`, `TIER_10K`, `TIER_100K`, `TIER_UNLIMITED`, and `UNTIERED`.
+- Meta documents `GET /{WHATSAPP_BUSINESS_ACCOUNT_ID}/phone_numbers` as a Business Management API request and includes it in the WhatsApp Business Management API request limits. The connect flow now uses this endpoint to validate the submitted phone-number/WABA relationship and gates it with the `waba.phone_numbers` operation policy.
+- References: https://developers.facebook.com/docs/graph-api/reference/whats-app-business-account/ and https://developers.facebook.com/docs/graph-api/overview/rate-limiting/.
