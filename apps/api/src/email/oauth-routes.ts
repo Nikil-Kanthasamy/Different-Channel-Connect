@@ -149,7 +149,10 @@ export function createEmailOAuthRouter(prisma: PrismaClient, requireAuth: Reques
         try {
           await quotaGate?.(providerId === "gmail" ? "gmail" : "microsoft_graph", "oauth.token.exchange", {
             tenant: payload.tenantId,
-            account: attempt.stateHash,
+            // The mailbox identity is not known until profile lookup. Use a stable
+            // tenant/provider setup bucket rather than the unique OAuth state hash,
+            // which would let every new attempt bypass account-scoped aggregation.
+            account: `oauth-setup:${providerId}`,
           });
         } catch (error) {
           // The quota gate runs before provider I/O. Release the one-time claim
@@ -190,7 +193,9 @@ export function createEmailOAuthRouter(prisma: PrismaClient, requireAuth: Reques
       try {
         await quotaGate?.(providerId === "gmail" ? "gmail" : "microsoft_graph", "profile.verify", {
           tenant: payload.tenantId,
-          account: attempt.stateHash,
+          // Profile verification happens before the mailbox identity is available.
+          // Keep it in the same stable tenant/provider setup bucket.
+          account: `oauth-setup:${providerId}`,
         });
         profile = await fetchEmailOAuthProfile(providerId, tokens.access_token) as {
           emailAddress?: string; id?: string; displayName?: string; mail?: string; userPrincipalName?: string;
