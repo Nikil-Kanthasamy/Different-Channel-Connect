@@ -1,8 +1,36 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { S3CompatibleMediaStorage } from "../src/channels/media-storage.js";
+import { createProviderMediaStorage, S3CompatibleMediaStorage } from "../src/channels/media-storage.js";
 
 describe("S3-compatible media storage", () => {
+  it("selects S3-compatible storage independently for WhatsApp and Telegram", () => {
+    const names = [
+      "WHATSAPP_MEDIA_STORAGE", "WHATSAPP_MEDIA_S3_ENDPOINT", "WHATSAPP_MEDIA_S3_BUCKET",
+      "WHATSAPP_MEDIA_S3_REGION", "WHATSAPP_MEDIA_S3_ACCESS_KEY", "WHATSAPP_MEDIA_S3_SECRET_KEY",
+      "TELEGRAM_MEDIA_STORAGE", "TELEGRAM_MEDIA_S3_ENDPOINT", "TELEGRAM_MEDIA_S3_BUCKET",
+      "TELEGRAM_MEDIA_S3_REGION", "TELEGRAM_MEDIA_S3_ACCESS_KEY", "TELEGRAM_MEDIA_S3_SECRET_KEY",
+    ];
+    const original = new Map(names.map((name) => [name, process.env[name]]));
+    try {
+      for (const provider of ["WHATSAPP", "TELEGRAM"]) {
+        process.env[`${provider}_MEDIA_STORAGE`] = "s3";
+        process.env[`${provider}_MEDIA_S3_ENDPOINT`] = "https://objects.example.test";
+        process.env[`${provider}_MEDIA_S3_BUCKET`] = "private-media-bucket";
+        process.env[`${provider}_MEDIA_S3_REGION`] = "us-east-1";
+        process.env[`${provider}_MEDIA_S3_ACCESS_KEY`] = "test-access";
+        process.env[`${provider}_MEDIA_S3_SECRET_KEY`] = "test-secret";
+      }
+      assert.ok(createProviderMediaStorage("whatsapp") instanceof S3CompatibleMediaStorage);
+      assert.ok(createProviderMediaStorage("telegram") instanceof S3CompatibleMediaStorage);
+    } finally {
+      for (const name of names) {
+        const value = original.get(name);
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
+    }
+  });
+
   it("signs private object PUT, GET and DELETE requests with SigV4", async () => {
     const calls: Array<{ url: string; method: string; headers: Headers; body?: string; signal?: AbortSignal; redirect?: RequestRedirect }> = [];
     const storage = new S3CompatibleMediaStorage({
