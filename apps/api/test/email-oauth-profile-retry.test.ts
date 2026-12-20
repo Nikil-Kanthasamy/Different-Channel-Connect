@@ -54,6 +54,7 @@ describe("email OAuth profile retry", () => {
     };
     let tokenExchanges = 0;
     let profileLookups = 0;
+    const quotaCalls: Array<{ provider: string; operation: string; tenant: string; account: string }> = [];
     let accountCreated = false;
 
     globalThis.fetch = async (input) => {
@@ -108,7 +109,9 @@ describe("email OAuth profile retry", () => {
       }),
     } as unknown as PrismaClient;
     const app = express();
-    app.use(createEmailOAuthRouter(prisma, ((_request, _response, next) => next()) as RequestHandler));
+    app.use(createEmailOAuthRouter(prisma, ((_request, _response, next) => next()) as RequestHandler, async (provider, operation, identity) => {
+      quotaCalls.push({ provider, operation, tenant: identity.tenant, account: identity.account });
+    }));
     const server: Server = createServer(app);
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     try {
@@ -122,6 +125,12 @@ describe("email OAuth profile retry", () => {
       assert.ok(attempt.accessTokenCipher instanceof Uint8Array);
       assert.equal(tokenExchanges, 1);
       assert.equal(profileLookups, 1);
+      assert.deepEqual(quotaCalls.map((call) => [call.provider, call.operation]), [
+        ["gmail", "oauth.token.exchange"],
+        ["gmail", "profile.verify"],
+      ]);
+      assert.equal(quotaCalls[0]?.tenant, "tenant-a");
+      assert.equal(quotaCalls[0]?.account, quotaCalls[1]?.account, "both gates use the same non-secret OAuth attempt identity");
       assert.equal(accountCreated, false);
 
       const retry = await originalFetch(callbackUrl, { redirect: "manual" });
@@ -129,6 +138,8 @@ describe("email OAuth profile retry", () => {
       assert.match(retry.headers.get("location") ?? "", /connected=gmail/);
       assert.equal(tokenExchanges, 1, "a consumed authorization code must not be exchanged again");
       assert.equal(profileLookups, 2);
+      assert.equal(quotaCalls.filter((call) => call.operation === "oauth.token.exchange").length, 1);
+      assert.equal(quotaCalls.filter((call) => call.operation === "profile.verify").length, 2, "each profile retry is gated before provider I/O");
       assert.equal(accountCreated, true);
       assert.equal(attempt.accessTokenCipher, null, "temporary OAuth token checkpoint is cleared after success");
       assert.equal(attempt.refreshTokenCipher, null);
