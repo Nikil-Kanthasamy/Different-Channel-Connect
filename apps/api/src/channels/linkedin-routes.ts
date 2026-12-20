@@ -420,7 +420,7 @@ export function createLinkedInRouter(
       appUrl.searchParams.set("error", error instanceof ProviderAccountCapacityError
         ? "LinkedIn account capacity reached."
         : error instanceof ProviderRateLimitError
-          ? "LinkedIn is rate limiting connection verification. Please retry later."
+          ? "LinkedIn is rate limiting connection setup. Please retry later."
           : error instanceof ProviderQuotaUnavailableError
             ? "LinkedIn connection verification is temporarily unavailable. Please retry later."
             : "LinkedIn connection failed. Check app permissions and OAuth configuration.");
