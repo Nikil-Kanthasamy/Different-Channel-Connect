@@ -156,7 +156,7 @@ export function createLinkedInRouter(
     } catch (error) {
       if (error instanceof ProviderRateLimitError) {
         if (error.retryAfterMs !== undefined) response.setHeader("Retry-After", String(Math.max(0, Math.ceil(error.retryAfterMs / 1000))));
-        response.status(429).json({ error: "LinkedIn is rate limiting connection verification. Please retry later." });
+        response.status(429).json({ error: "LinkedIn is rate limiting connection setup. Please retry later." });
         return;
       }
       if (error instanceof ProviderQuotaUnavailableError) {
@@ -318,6 +318,9 @@ export function createLinkedInRouter(
         response.redirect(303, appUrl.toString());
         return;
       }
+      await quotaGate?.("linkedin", "oauth.token.exchange", linkedInQuotaAccount({
+        id: stateHash, tenantId: payload.tenantId, externalAccountId: stateHash,
+      }), stateHash);
       const tokens = await exchangeLinkedInCode({ code, fetcher });
       const tokenIdentity = createHash("sha256").update(tokens.access_token).digest("hex");
       await quotaGate?.("linkedin", "profile.verify", linkedInQuotaAccount({
