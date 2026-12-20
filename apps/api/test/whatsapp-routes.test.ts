@@ -296,6 +296,54 @@ describe("WhatsApp connection verification rate limits", () => {
 });
 
 
+describe("WhatsApp WABA ownership verification", () => {
+  it("rejects a WABA claim when Meta does not list the connected phone number under it", async () => {
+    process.env.WHATSAPP_GRAPH_API_VERSION = "v23.0";
+    let providerFetchCalls = 0;
+    let transactionCalled = false;
+    const prisma = {
+      agent: { findFirst: async () => ({ id: "agent-a" }) },
+      $transaction: async () => { transactionCalled = true; throw new Error("must not persist an unverified WABA"); },
+    } as unknown as PrismaClient;
+    const auth: RequestHandler = (request, _response, next) => {
+      request.auth = { tenantId: "tenant-a", userId: "user-a", sessionId: "session-a", email: "a@example.test" };
+      next();
+    };
+    const app = express();
+    app.use(express.json());
+    app.use(createWhatsAppRouter(prisma, auth, async () => {
+      providerFetchCalls += 1;
+      if (providerFetchCalls === 1) {
+        return new Response(JSON.stringify({ id: "123456789" }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ data: [{ id: "987654321" }] }), { status: 200 });
+    }));
+    const server: Server = createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const address = server.address();
+      assert.ok(address && typeof address !== "string");
+      const response = await fetch(`http://127.0.0.1:${address.port}/agents/agent-a/providers/whatsapp/connect`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          phoneNumberId: "123456789",
+          businessAccountId: "987654321",
+          accessToken: "test-whatsapp-access-token-long-enough",
+        }),
+      });
+      assert.equal(response.status, 400);
+      assert.deepEqual(await response.json(), {
+        error: "Meta could not verify that this phone number belongs to the supplied WhatsApp Business Account.",
+      });
+      assert.equal(providerFetchCalls, 2);
+      assert.equal(transactionCalled, false);
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    }
+  });
+});
+
 describe("WhatsApp connection verification quota gate", () => {
   it("rejects before calling Meta when the configured local quota is exhausted", async () => {
     process.env.WHATSAPP_GRAPH_API_VERSION = "v23.0";
