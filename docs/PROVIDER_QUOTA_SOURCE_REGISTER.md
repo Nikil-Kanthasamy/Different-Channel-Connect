@@ -1,6 +1,6 @@
 # Provider quota source register
 
-Reviewed: 2026-12-19. This is an operator verification checklist, not a set of default production limits. Provider policies change, and the actual allowance can depend on the project, app approval, tenant, account, product tier, or mail host. Confirm the current value in the provider dashboard before enabling an enforcement policy.
+Reviewed: 2026-12-20. This is an operator verification checklist, not a set of default production limits. Provider policies change, and the actual allowance can depend on the project, app approval, tenant, account, product tier, or mail host. Confirm the current value in the provider dashboard before enabling an enforcement policy.
 
 ## Google Gmail API
 
@@ -39,6 +39,8 @@ Official sources: [Graph API platform rate limits](https://developers.facebook.c
 
 - WhatsApp Business Management API request limits apply only to the management endpoints listed by Meta; the published default and active-WABA figures must not be copied onto message-send endpoints.
 - WhatsApp messaging throughput, WABA unique-recipient messaging tiers, and management API request limits are distinct controls. The `whatsapp_business_manager_messaging_limit` field describes unique recipient phone numbers over a moving 24-hour period shared across the business. The current request-count quota gate does **not** implement unique-recipient deduplication or service-window semantics; keep that tier control separately monitored and enforce it with a purpose-built recipient ledger before relying on it.
+- Meta documents `GET /{WHATSAPP_BUSINESS_ACCOUNT_ID}/phone_numbers` as a WhatsApp Business Management API endpoint subject to its management request limits. The connection flow now gates this lookup as `waba.phone_numbers` and verifies that the submitted phone-number ID appears in the WABA's returned `data` before persisting `verifiedBusinessAccountId`. This membership check does not yet verify the owning Business Manager identity.
+- The current WABA object reference exposes `whatsapp_business_manager_messaging_limit`, with documented enum values `TIER_50`, `TIER_250`, `TIER_2K`, `TIER_10K`, `TIER_100K`, `TIER_UNLIMITED`, and `UNTIERED`. Meta describes this allowance as shared across all phone numbers owned by the business, not merely one phone number or necessarily one WABA. The future ledger must therefore partition by the provider-verified owning Business Manager identity; a WABA-only partition is insufficient when a business owns multiple WABAs. Preserve the exact provider enum and fail closed on unknown values rather than guessing a numeric limit.
 - Instagram Platform non-messaging calls use an app/user rolling 24-hour model tied to impressions. Messaging endpoints have separate per-professional-account and API-specific limits; Meta documents a 2 calls/second limit for the Conversations API. Do not apply the non-messaging formula to messaging sends or reactions.
 - Use the Meta App Dashboard and the actual WABA/Instagram professional account to verify limits. The current `messages.send`, `messages.react`, and `media.upload` operation keys are request-budget hooks, not claims that these APIs share one common limit.
 
