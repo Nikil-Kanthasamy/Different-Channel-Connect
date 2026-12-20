@@ -7,10 +7,15 @@ import { afterEach, describe, it } from "node:test";
 import { createLinkedInRouter, markLinkedInReconnectRequired, markLinkedInPostAccepted, markLinkedInPostOutcomeUnknown, reserveLinkedInPost } from "../src/channels/linkedin-routes.js";
 import { ProviderRateLimitError } from "../src/email/http-response.js";
 import { ProviderQuotaUnavailableError } from "../src/security/provider-quota.js";
+import { createOAuthState } from "../src/email/oauth.js";
 
 const originalAppBaseUrl = process.env.APP_BASE_URL;
 const originalEncryptionKey = process.env.TOKEN_ENCRYPTION_KEY;
 const originalKeyId = process.env.TOKEN_ENCRYPTION_KEY_ID;
+const originalOAuthSecret = process.env.OAUTH_STATE_SECRET;
+const originalLinkedInClientId = process.env.LINKEDIN_CLIENT_ID;
+const originalLinkedInClientSecret = process.env.LINKEDIN_CLIENT_SECRET;
+const originalLinkedInRedirectUri = process.env.LINKEDIN_REDIRECT_URI;
 const authContext = { userId: "user-a", tenantId: "tenant-a", sessionId: "session-a", email: "a@example.test" };
 
 async function requestCallback(query: string) {
@@ -37,6 +42,14 @@ afterEach(() => {
   else process.env.TOKEN_ENCRYPTION_KEY = originalEncryptionKey;
   if (originalKeyId === undefined) delete process.env.TOKEN_ENCRYPTION_KEY_ID;
   else process.env.TOKEN_ENCRYPTION_KEY_ID = originalKeyId;
+  if (originalOAuthSecret === undefined) delete process.env.OAUTH_STATE_SECRET;
+  else process.env.OAUTH_STATE_SECRET = originalOAuthSecret;
+  if (originalLinkedInClientId === undefined) delete process.env.LINKEDIN_CLIENT_ID;
+  else process.env.LINKEDIN_CLIENT_ID = originalLinkedInClientId;
+  if (originalLinkedInClientSecret === undefined) delete process.env.LINKEDIN_CLIENT_SECRET;
+  else process.env.LINKEDIN_CLIENT_SECRET = originalLinkedInClientSecret;
+  if (originalLinkedInRedirectUri === undefined) delete process.env.LINKEDIN_REDIRECT_URI;
+  else process.env.LINKEDIN_REDIRECT_URI = originalLinkedInRedirectUri;
 });
 
 describe("LinkedIn OAuth callback browser redirects", () => {
@@ -73,6 +86,60 @@ describe("LinkedIn OAuth callback browser redirects", () => {
     const destination = new URL(response.headers.get("location")!);
     assert.equal(destination.origin, "https://workspace.example.test");
     assert.match(destination.searchParams.get("error") ?? "", /connection failed/i);
+  });
+});
+
+
+describe("LinkedIn OAuth callback quota enforcement", () => {
+  it("stops before profile lookup when the callback quota gate denies verification", async () => {
+    const secret = "test-oauth-state-secret-with-at-least-32-characters";
+    process.env.OAUTH_STATE_SECRET = secret;
+    process.env.LINKEDIN_CLIENT_ID = "linkedin-client";
+    process.env.LINKEDIN_CLIENT_SECRET = "linkedin-client-secret";
+    process.env.LINKEDIN_REDIRECT_URI = "https://api.example.test/api/v1/oauth/linkedin/callback";
+    process.env.APP_BASE_URL = "https://workspace.example.test";
+    const { state } = createOAuthState({ tenantId: "tenant-a", agentId: "agent-a" }, secret);
+    let providerCalls = 0;
+    let quotaCalls = 0;
+    const prisma = {
+      oAuthAttempt: {
+        findFirst: async () => ({ id: "attempt-a" }),
+        updateMany: async () => ({ count: 1 }),
+      },
+    } as unknown as PrismaClient;
+    const app = express();
+    app.use(createLinkedInRouter(
+      prisma,
+      (_request, _response, next) => next(),
+      async () => {
+        providerCalls += 1;
+        return new Response(JSON.stringify({ access_token: "linkedin-access-token", expires_in: 3600 }), {
+          status: 200, headers: { "content-type": "application/json" },
+        });
+      },
+      async (provider, operation) => {
+        quotaCalls += 1;
+        assert.equal(provider, "linkedin");
+        assert.equal(operation, "profile.verify");
+        throw new ProviderQuotaUnavailableError("linkedin");
+      },
+    ));
+    const server: Server = createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const address = server.address();
+      assert.ok(address && typeof address !== "string");
+      const response = await fetch("http://127.0.0.1:" + address.port + "/oauth/linkedin/callback?state=" + encodeURIComponent(state) + "&code=authorization-code", {
+        redirect: "manual",
+      });
+      assert.equal(response.status, 303);
+      assert.equal(providerCalls, 1, "only the token exchange may reach LinkedIn");
+      assert.equal(quotaCalls, 1);
+      const destination = new URL(response.headers.get("location")!);
+      assert.match(destination.searchParams.get("error") ?? "", /temporarily unavailable/i);
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    }
   });
 });
 
