@@ -111,6 +111,7 @@ describe("email OAuth account capacity", () => {
     const codeVerifierCipher = Buffer.from(JSON.stringify(encryptSecret("test-pkce-verifier", encryptionKey, "test-key")));
     let accountCreated = false;
     const transactionOrder: string[] = [];
+    const quotaIdentities: Array<{ provider: string; operation: string; account: string }> = [];
     let acquiredLockKey: string | undefined;
     globalThis.fetch = async (input) => {
       const url = String(input);
@@ -151,7 +152,13 @@ describe("email OAuth account capacity", () => {
       }),
     } as unknown as PrismaClient;
     const app = express();
-    app.use(createEmailOAuthRouter(prisma, ((_request, _response, next) => next()) as RequestHandler));
+    app.use(createEmailOAuthRouter(
+      prisma,
+      ((_request, _response, next) => next()) as RequestHandler,
+      async (provider, operation, identity) => {
+        quotaIdentities.push({ provider, operation, account: identity.account });
+      },
+    ));
     const server: Server = createServer(app);
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     try {
@@ -166,6 +173,10 @@ describe("email OAuth account capacity", () => {
       assert.equal(accountCreated, false);
       assert.equal(acquiredLockKey, "tenant-a:agent-a:gmail");
       assert.deepEqual(transactionOrder, ["lock", "capacity-count"]);
+      assert.deepEqual(quotaIdentities, [
+        { provider: "gmail", operation: "oauth.token.exchange", account: "oauth-setup:gmail" },
+        { provider: "gmail", operation: "profile.verify", account: "oauth-setup:gmail" },
+      ]);
     } finally {
       globalThis.fetch = originalFetch;
       await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
