@@ -187,7 +187,7 @@ export function createWhatsAppRouter(
                 emailAddress: profile.display_phone_number,
                 status: "CONNECTED",
                 capabilities: ["send_messages", "webhooks"] as Prisma.InputJsonValue,
-                metadata: { businessAccountId, displayPhoneNumber: profile.display_phone_number } as Prisma.InputJsonValue,
+                metadata: { ...(verifiedBusinessAccountId ? { verifiedBusinessAccountId } : {}), displayPhoneNumber: profile.display_phone_number } as Prisma.InputJsonValue,
                 connectedAt: new Date(),
               },
             });
