@@ -34,7 +34,7 @@ The full variable names are listed in `.env.example`.
 - Grant the application only the bucket/object operations it needs; do not grant bucket administration.
 - Keep credentials in the deployment secret manager, rotate them, and restrict access to the runtime identity.
 - Use HTTPS endpoints and a storage service with durable, replicated data. Validate the bucket's lifecycle, backup, and restore policies independently.
-- Configure the same storage mode, bucket, endpoint, and credentials on every API replica. Switching from local to S3 does not migrate existing local objects; migrate them and verify reads before changing the mode.
+- Configure the same storage mode, bucket, endpoint, and credentials on every API replica. Switching from local to S3 does not migrate existing local objects; migrate them and verify reads before changing the mode. The repository includes a dry-run-first copier: from `apps/api`, run `npm run media:migrate:s3` to inspect all referenced attachment objects, or `npm run media:migrate:s3 -- --execute` to copy and verify them. Use `--providers=whatsapp,telegram` (or another comma-separated subset) to limit the run. The command retains local files, skips byte-identical destination objects, refuses to overwrite conflicting objects, and verifies every copied object by reading it back.
 - Do not point multiple production replicas at ephemeral local disks. Local mode is not shared across replicas.
 - The current 20 MB download bound remains enforced while reading S3 objects. The object store's own lifecycle/retention policy must be configured separately; this code does not claim to implement a universal retention policy.
 
@@ -48,3 +48,19 @@ The full variable names are listed in `.env.example`.
 6. Verify restore procedures and monitoring before production rollout.
 
 No bucket, credentials, or production storage has been provisioned by this repository change.
+
+
+## Local-to-S3 migration command
+
+The migration script pages through database attachment records in batches of 100. It copies only objects referenced by attachment rows for the selected providers; it does not delete local files or database rows.
+
+Run from `apps/api` after configuring the source local directories and destination S3 credentials:
+
+```sh
+npm run media:migrate:s3
+npm run media:migrate:s3 -- --providers=whatsapp,telegram
+npm run media:migrate:s3 -- --execute
+npm run media:migrate:s3 -- --providers=whatsapp,telegram --execute
+```
+
+The default is a dry run. Execute mode is idempotent: an identical object already in S3 is skipped; a different object under the same key is a hard error and is never overwritten. Each new copy is read back and SHA-256 verified. Local files are deliberately retained so operators can validate application reads after switching the configured storage mode. Run the command again after resolving any source or destination errors.
