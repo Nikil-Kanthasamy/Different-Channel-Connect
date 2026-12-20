@@ -68,6 +68,7 @@ export function createWhatsAppRouter(
     const { phoneNumberId, businessAccountId, accessToken, displayName } = parsed.data;
     let profile: { id?: string; display_phone_number?: string; verified_name?: string };
     let verifiedBusinessAccountId: string | undefined;
+    let verifiedWabaMessagingLimit: string | undefined;
     try {
       const version = graphVersion();
       // Connection verification is a real Meta Graph API request and must share
@@ -125,6 +126,37 @@ export function createWhatsAppRouter(
           return;
         }
         verifiedBusinessAccountId = businessAccountId;
+
+        // Capture Meta's own Business Manager messaging-tier enum for visibility.
+        // This is informational only: it is not a local recipient ledger or a
+        // verified numeric allowance, and unknown future enum values are retained.
+        await quotaGate?.("waba.details", { tenant: auth.tenantId, account: businessAccountId });
+        const detailsUrl = new URL(`https://graph.facebook.com/${version}/${encodeURIComponent(businessAccountId)}`);
+        detailsUrl.searchParams.set("fields", "id,whatsapp_business_manager_messaging_limit");
+        const detailsResponse = await fetcher(detailsUrl, {
+          headers: { Authorization: "Bearer " + accessToken },
+          redirect: "error",
+          signal: AbortSignal.timeout(15_000),
+        });
+        const detailsBody = await readProviderErrorDetail(detailsResponse, 16 * 1024);
+        if (detailsResponse.status === 429) {
+          let detail = detailsBody || "Rate limit exceeded";
+          if (detailsBody) {
+            try { detail = (JSON.parse(detailsBody) as { error?: { message?: string } }).error?.message ?? detailsBody; }
+            catch { /* Keep the bounded raw response as diagnostic detail. */ }
+          }
+          throw new ProviderRateLimitError("WhatsApp", detailsResponse.headers.get("retry-after"), detail);
+        }
+        const details = detailsBody
+          ? JSON.parse(detailsBody) as { id?: string; whatsapp_business_manager_messaging_limit?: string }
+          : {};
+        if (!detailsResponse.ok || details.id !== businessAccountId) {
+          response.status(400).json({ error: "Meta could not verify the supplied WhatsApp Business Account." });
+          return;
+        }
+        if (typeof details.whatsapp_business_manager_messaging_limit === "string") {
+          verifiedWabaMessagingLimit = details.whatsapp_business_manager_messaging_limit;
+        }
       }
     } catch (error) {
       if (error instanceof ProviderRateLimitError) {
@@ -173,7 +205,7 @@ export function createWhatsAppRouter(
                 displayName: displayName ?? profile.verified_name ?? profile.display_phone_number ?? phoneNumberId,
                 emailAddress: profile.display_phone_number,
                 capabilities: ["send_messages", "webhooks"] as Prisma.InputJsonValue,
-                metadata: { ...(verifiedBusinessAccountId ? { verifiedBusinessAccountId } : {}), displayPhoneNumber: profile.display_phone_number } as Prisma.InputJsonValue,
+                metadata: { ...(verifiedBusinessAccountId ? { verifiedBusinessAccountId } : {}), ...(verifiedWabaMessagingLimit ? { verifiedWabaMessagingLimit, verifiedWabaMessagingLimitRetrievedAt: new Date().toISOString() } : {}), displayPhoneNumber: profile.display_phone_number } as Prisma.InputJsonValue,
                 connectedAt: new Date(),
               },
             })
@@ -187,7 +219,7 @@ export function createWhatsAppRouter(
                 emailAddress: profile.display_phone_number,
                 status: "CONNECTED",
                 capabilities: ["send_messages", "webhooks"] as Prisma.InputJsonValue,
-                metadata: { ...(verifiedBusinessAccountId ? { verifiedBusinessAccountId } : {}), displayPhoneNumber: profile.display_phone_number } as Prisma.InputJsonValue,
+                metadata: { ...(verifiedBusinessAccountId ? { verifiedBusinessAccountId } : {}), ...(verifiedWabaMessagingLimit ? { verifiedWabaMessagingLimit, verifiedWabaMessagingLimitRetrievedAt: new Date().toISOString() } : {}), displayPhoneNumber: profile.display_phone_number } as Prisma.InputJsonValue,
                 connectedAt: new Date(),
               },
             });
