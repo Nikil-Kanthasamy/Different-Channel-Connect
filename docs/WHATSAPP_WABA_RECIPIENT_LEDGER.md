@@ -2,7 +2,7 @@
 
 ## Status
 
-**Not implemented. Do not claim the Meta WABA unique-recipient tier is enforced.** The current Redis provider quota engine protects configured request/operation budgets, but it is not a unique-recipient ledger. The current WhatsApp send contract supports free-form text and media; it does not expose approved template-message metadata or classify customer-service-window traffic. The connection flow also treats `businessAccountId` as optional.
+**Not implemented. Do not claim the Meta WABA unique-recipient tier is enforced.** The current Redis provider quota engine protects configured request/operation budgets, but it is not a unique-recipient ledger. The current WhatsApp send contract supports free-form text and media; it does not expose approved template-message metadata or classify customer-service-window traffic. The connection flow also treats `businessAccountId` as optional and currently stores the submitted value as account metadata without independently proving that the WABA owns the verified phone-number ID. The client-supplied value is therefore not a trusted WABA identity and must not be used as the ledger partition key.
 
 This document records the implementation contract so a future change does not accidentally substitute request counts for recipient-tier enforcement.
 
@@ -50,7 +50,7 @@ The exact Prisma model and migration should be chosen only after confirming the 
 
 All reservation decisions for one WABA must serialize across API instances. Use a database transaction and a WABA-scoped PostgreSQL advisory lock (or an equivalently strong database primitive).
 
-1. Validate tenant ownership of the connected channel account and require its trusted WABA ID.
+1. Validate tenant ownership of the connected channel account and require its trusted WABA ID. At connection time, resolve/verify the WABA-to-phone-number relationship through Meta's authenticated API and persist the provider-verified WABA ID; never trust the optional client-supplied `businessAccountId` as proof. Existing connections without a verified WABA mapping must be migrated/reverified before enforce mode.
 2. Derive the service-window state from the latest inbound customer message in the target conversation.
 3. If the message is customer-service-window traffic, do not debit the WABA unique-recipient ledger. Enforce the provider's free-form-message eligibility separately.
 4. If the send starts a qualifying business-initiated conversation, require a validated approved template.
@@ -103,3 +103,8 @@ Official reference entry points (verify current rules and applicability before i
 - https://developers.facebook.com/docs/whatsapp/cloud-api/overview
 - https://developers.facebook.com/docs/whatsapp/cloud-api/guides/send-messages
 - https://developers.facebook.com/docs/whatsapp/cloud-api/guides/send-message-templates
+
+
+## Current repository-specific prerequisite
+
+The current WhatsApp connect request accepts an optional `businessAccountId` supplied by the client and writes it into `ChannelAccount.metadata`. The phone-number profile verification call checks the phone number ID but does not independently verify the submitted WABA relationship. Before adding the recipient ledger, extend the connection flow to retrieve and validate the owning WABA through Meta, persist a provider-verified identifier, and test mismatched/foreign WABA IDs. The existing metadata field must be treated as untrusted legacy input until reverified. Do not key ledger rows by that current client-provided value.
