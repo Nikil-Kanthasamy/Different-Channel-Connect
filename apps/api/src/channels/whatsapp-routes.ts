@@ -67,6 +67,7 @@ export function createWhatsAppRouter(
 
     const { phoneNumberId, businessAccountId, accessToken, displayName } = parsed.data;
     let profile: { id?: string; display_phone_number?: string; verified_name?: string };
+    let verifiedBusinessAccountId: string | undefined;
     try {
       const version = graphVersion();
       // Connection verification is a real Meta Graph API request and must share
@@ -94,6 +95,37 @@ export function createWhatsAppRouter(
         return;
       }
       profile = data;
+
+      // A client-provided WABA ID is only a claim. Verify that Meta lists this
+      // exact phone-number ID under that WABA before persisting it as trusted.
+      if (businessAccountId) {
+        await quotaGate?.("waba.phone_numbers", { tenant: auth.tenantId, account: businessAccountId });
+        const wabaUrl = new URL(`https://graph.facebook.com/${version}/${encodeURIComponent(businessAccountId)}/phone_numbers`);
+        wabaUrl.searchParams.set("fields", "id");
+        wabaUrl.searchParams.set("limit", "100");
+        const wabaResponse = await fetcher(wabaUrl, {
+          headers: { Authorization: "Bearer " + accessToken },
+          redirect: "error",
+          signal: AbortSignal.timeout(15_000),
+        });
+        const wabaBody = await readProviderErrorDetail(wabaResponse, 64 * 1024);
+        if (wabaResponse.status === 429) {
+          let detail = wabaBody || "Rate limit exceeded";
+          if (wabaBody) {
+            try { detail = (JSON.parse(wabaBody) as { error?: { message?: string } }).error?.message ?? wabaBody; }
+            catch { /* Keep the bounded raw response as diagnostic detail. */ }
+          }
+          throw new ProviderRateLimitError("WhatsApp", wabaResponse.headers.get("retry-after"), detail);
+        }
+        const wabaData = wabaBody
+          ? JSON.parse(wabaBody) as { data?: Array<{ id?: string }> }
+          : {};
+        if (!wabaResponse.ok || !Array.isArray(wabaData.data) || !wabaData.data.some((entry) => entry.id === phoneNumberId)) {
+          response.status(400).json({ error: "Meta could not verify that this phone number belongs to the supplied WhatsApp Business Account." });
+          return;
+        }
+        verifiedBusinessAccountId = businessAccountId;
+      }
     } catch (error) {
       if (error instanceof ProviderRateLimitError) {
         if (error.retryAfterMs !== undefined) response.setHeader("Retry-After", String(Math.max(0, Math.ceil(error.retryAfterMs / 1000))));
@@ -141,7 +173,7 @@ export function createWhatsAppRouter(
                 displayName: displayName ?? profile.verified_name ?? profile.display_phone_number ?? phoneNumberId,
                 emailAddress: profile.display_phone_number,
                 capabilities: ["send_messages", "webhooks"] as Prisma.InputJsonValue,
-                metadata: { businessAccountId, displayPhoneNumber: profile.display_phone_number } as Prisma.InputJsonValue,
+                metadata: { ...(verifiedBusinessAccountId ? { verifiedBusinessAccountId } : {}), displayPhoneNumber: profile.display_phone_number } as Prisma.InputJsonValue,
                 connectedAt: new Date(),
               },
             })
