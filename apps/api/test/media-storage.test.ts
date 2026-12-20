@@ -1,8 +1,44 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { createProviderMediaStorage, S3CompatibleMediaStorage } from "../src/channels/media-storage.js";
+import { copyMediaObject, createProviderMediaStorage, S3CompatibleMediaStorage, type MediaStorage } from "../src/channels/media-storage.js";
 
 describe("S3-compatible media storage", () => {
+  it("migrates objects with dry-run, verification, and conflict protection", async () => {
+    const key = "123e4567-e89b-12d3-a456-426614174000";
+    const sourceObjects = new Map([[key, Buffer.from("source-media")]]);
+    const destinationObjects = new Map<string, Buffer>();
+    const source: MediaStorage = {
+      get: async (objectKey) => {
+        const value = sourceObjects.get(objectKey);
+        if (!value) throw Object.assign(new Error("missing"), { code: "ENOENT" });
+        return Buffer.from(value);
+      },
+      put: async () => { throw new Error("source is read-only"); },
+      delete: async () => { throw new Error("source is read-only"); },
+    };
+    const destination: MediaStorage = {
+      get: async (objectKey) => {
+        const value = destinationObjects.get(objectKey);
+        if (!value) throw new Error("Object storage GET failed with HTTP 404");
+        return Buffer.from(value);
+      },
+      put: async (objectKey, bytes) => { destinationObjects.set(objectKey, Buffer.from(bytes)); },
+      delete: async () => undefined,
+    };
+
+    assert.equal(await copyMediaObject(source, destination, key, "image/jpeg"), "would_copy");
+    assert.equal(destinationObjects.size, 0);
+    assert.equal(await copyMediaObject(source, destination, key, "image/jpeg", true), "copied");
+    assert.deepEqual(destinationObjects.get(key), sourceObjects.get(key));
+    assert.equal(await copyMediaObject(source, destination, key, "image/jpeg", true), "already_present");
+    destinationObjects.set(key, Buffer.from("different-content"));
+    await assert.rejects(
+      () => copyMediaObject(source, destination, key, "image/jpeg", true),
+      /refusing to overwrite/,
+    );
+    assert.deepEqual(destinationObjects.get(key), Buffer.from("different-content"));
+  });
+
   it("selects S3-compatible storage independently for WhatsApp and Telegram", () => {
     const names = [
       "WHATSAPP_MEDIA_STORAGE", "WHATSAPP_MEDIA_S3_ENDPOINT", "WHATSAPP_MEDIA_S3_BUCKET",
