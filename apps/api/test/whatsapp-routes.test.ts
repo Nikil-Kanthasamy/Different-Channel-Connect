@@ -297,6 +297,54 @@ describe("WhatsApp connection verification rate limits", () => {
 
 
 describe("WhatsApp WABA ownership verification", () => {
+  it("blocks the WABA membership request before provider I/O when its quota gate denies", async () => {
+    process.env.WHATSAPP_GRAPH_API_VERSION = "v23.0";
+    let providerFetchCalls = 0;
+    const seenOperations: string[] = [];
+    const prisma = {
+      agent: { findFirst: async () => ({ id: "agent-a" }) },
+    } as unknown as PrismaClient;
+    const auth: RequestHandler = (request, _response, next) => {
+      request.auth = { tenantId: "tenant-a", userId: "user-a", sessionId: "session-a", email: "a@example.test" };
+      next();
+    };
+    const app = express();
+    app.use(express.json());
+    app.use(createWhatsAppRouter(
+      prisma,
+      auth,
+      async () => {
+        providerFetchCalls += 1;
+        return new Response(JSON.stringify({ id: "123456789" }), { status: 200 });
+      },
+      async (operation) => {
+        seenOperations.push(operation);
+        if (operation === "waba.phone_numbers") throw new ProviderRateLimitError("WhatsApp", "29", "quota exceeded");
+      },
+    ));
+    const server: Server = createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const address = server.address();
+      assert.ok(address && typeof address !== "string");
+      const response = await fetch(`http://127.0.0.1:${address.port}/agents/agent-a/providers/whatsapp/connect`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          phoneNumberId: "123456789",
+          businessAccountId: "987654321",
+          accessToken: "test-whatsapp-access-token-long-enough",
+        }),
+      });
+      assert.equal(response.status, 429);
+      assert.equal(response.headers.get("retry-after"), "29");
+      assert.deepEqual(seenOperations, ["phone_number.profile", "waba.phone_numbers"]);
+      assert.equal(providerFetchCalls, 1);
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    }
+  });
+
   it("rejects a WABA claim when Meta does not list the connected phone number under it", async () => {
     process.env.WHATSAPP_GRAPH_API_VERSION = "v23.0";
     let providerFetchCalls = 0;
