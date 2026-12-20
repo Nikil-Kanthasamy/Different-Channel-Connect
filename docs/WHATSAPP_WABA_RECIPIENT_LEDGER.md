@@ -2,7 +2,7 @@
 
 ## Status
 
-**Not implemented. Do not claim the Meta WABA unique-recipient tier is enforced.** The current Redis provider quota engine protects configured request/operation budgets, but it is not a unique-recipient ledger. The current WhatsApp send contract supports free-form text and media; it does not expose approved template-message metadata or classify customer-service-window traffic. The connection flow also treats `businessAccountId` as optional and currently stores the submitted value as account metadata without independently proving that the WABA owns the verified phone-number ID. The client-supplied value is therefore not a trusted WABA identity and must not be used as the ledger partition key.
+**Not implemented. Do not claim the Meta WABA unique-recipient tier is enforced.** The current Redis provider quota engine protects configured request/operation budgets, but it is not a unique-recipient ledger. The current WhatsApp send contract supports free-form text and media; it does not expose approved template-message metadata or classify customer-service-window traffic. The connection flow accepts an optional client-supplied `businessAccountId`, but only stores it as `verifiedBusinessAccountId` after Meta confirms that the connected phone-number ID is listed under that WABA. A missing WABA ID remains unverified and cannot be used for ledger enforcement. The verified WABA ID is still not the quota partition: the current Meta tier field is shared across phone numbers owned by the Business Manager.
 
 This document records the implementation contract so a future change does not accidentally substitute request counts for recipient-tier enforcement.
 
@@ -41,7 +41,7 @@ A minimal relational design should support:
 - `reservationState`: `RESERVED`, `ACCEPTED`, or `AMBIGUOUS`.
 - `reservedAt` and `reservationExpiresAt` for pending sends.
 - `channelAccountId` for traceability; it must not partition the WABA-wide unique-recipient count.
-- Unique constraint on `(wabaId, recipientHash)`, plus indexes supporting recent accepted recipients and pending reservations.
+- Unique constraint on `(businessManagerId, recipientHash)`, plus indexes supporting recent accepted recipients and pending reservations.
 
 Use a secret HMAC key with key-versioning/rotation support. A plain SHA-256 hash of a phone number is susceptible to enumeration because phone-number space is small.
 
@@ -55,7 +55,7 @@ All reservation decisions for one owning Business Manager must serialize across 
 2. Derive the service-window state from the latest inbound customer message in the target conversation.
 3. If the message is customer-service-window traffic, do not debit the WABA unique-recipient ledger. Enforce the provider's free-form-message eligibility separately.
 4. If the send starts a qualifying business-initiated conversation, require a validated approved template.
-5. Under the WABA lock, expire only reservations that are proven abandoned and count both accepted qualifying recipients in the current rolling window and live reservations for new recipients.
+5. Under the owning-Business-Manager lock, expire only reservations that are proven abandoned and count both accepted qualifying recipients in the current rolling window and live reservations for new recipients.
 6. If this recipient already has an accepted qualifying send in the window, do not consume a second unique-recipient slot. Otherwise reserve one slot before calling Meta.
 7. Persist the reservation owner against the existing outbound idempotency record, then perform provider I/O outside the database transaction.
 8. On provider acceptance, atomically mark the reservation accepted and set `lastAcceptedAt` using the provider acceptance timestamp (or a clearly documented local acceptance timestamp when Meta does not return one).
@@ -64,21 +64,21 @@ All reservation decisions for one owning Business Manager must serialize across 
 11. A retry with the same idempotency key must reuse/reconcile the same reservation. A retry from a second phone number under the same WABA must see the same recipient ledger row.
 12. A send accepted after a prior row has aged out of the rolling 24-hour window must count as a new unique recipient.
 
-Do not hold a database transaction open across the external Meta request. Do not update `lastAcceptedAt` before provider acceptance. Pending reservations must count toward capacity to prevent concurrent sends from oversubscribing the WABA tier.
+Do not hold a database transaction open across the external Meta request. Do not update `lastAcceptedAt` before provider acceptance. Pending reservations must count toward capacity to prevent concurrent sends from oversubscribing the Business Manager's shared unique-recipient allowance.
 
 ## Tier configuration and fail-safe behavior
 
 - Read the current `whatsapp_business_manager_messaging_limit` field from the verified WABA object using Meta Graph API (`GET /{WABA_ID}?fields=whatsapp_business_manager_messaging_limit`) and persist the exact provider enum, source URL, retrieval time, and verified Business Manager identity. Meta's current Graph API reference lists `TIER_50`, `TIER_250`, `TIER_2K`, `TIER_10K`, `TIER_100K`, `TIER_UNLIMITED`, and `UNTIERED`. Do not silently translate an unknown/new enum into a numeric allowance. Where the API field is unavailable, stale, or cannot be verified, require an explicitly approved operator override with provenance, effective date, last-verified date, and source URL.
 - Do not infer a messaging tier from a phone-number throughput setting, app request quota, or example documentation.
 - Do not hardcode a universal tier.
-- Do not enable enforcement until the connected WABA identity and its current tier are verified.
+- Do not enable enforcement until the connected WABA identity, owning Business Manager identity, and current provider tier are verified.
 - In enforce mode, missing/expired tier configuration must fail closed for qualifying business-initiated sends, with a clear operational error; it must not silently skip the ledger.
 - Shadow mode may record would-limit decisions but must not block sends. Shadow metrics must not contain raw phone numbers or recipient hashes.
 - A provider tier upgrade/downgrade must be an explicit configuration change with audit history.
 
 ## Required tests before enforcement
 
-- Two phone numbers under one WABA share a single recipient ledger.
+- Two phone numbers under one WABA share a single recipient ledger, and two WABAs owned by one Business Manager share the same ledger.
 - Two WABAs owned by the same Business Manager share a single recipient ledger.
 - Two different Business Managers remain isolated even if they are connected to the same application.
 - Two tenants cannot inspect or mutate one another's WABA ledger.
