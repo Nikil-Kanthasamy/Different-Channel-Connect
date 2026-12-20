@@ -28,6 +28,8 @@ describe("WhatsApp connection verification", () => {
     let verificationInit: RequestInit | undefined;
     let accountUpdate: Record<string, unknown> | undefined;
     let credentialUpsert: Record<string, unknown> | undefined;
+    let providerFetchCount = 0;
+    const quotaOperations: Array<{ operation: string; account: string }> = [];
     const transactionOrder: string[] = [];
     let acquiredLockKey: string | undefined;
     const prisma = {
@@ -66,11 +68,18 @@ describe("WhatsApp connection verification", () => {
     const app = express();
     app.use(express.json());
     app.use(createWhatsAppRouter(prisma, auth, async (input, init) => {
-      assert.equal(String(input), "https://graph.facebook.com/v23.0/123456789?fields=id%2Cdisplay_phone_number%2Cverified_name");
+      providerFetchCount += 1;
       verificationInit = init;
-      return new Response(JSON.stringify({
-        id: "123456789", display_phone_number: "+1 555 0100", verified_name: "Verified Business",
-      }), { status: 200 });
+      if (providerFetchCount === 1) {
+        assert.equal(String(input), "https://graph.facebook.com/v23.0/123456789?fields=id%2Cdisplay_phone_number%2Cverified_name");
+        return new Response(JSON.stringify({
+          id: "123456789", display_phone_number: "+1 555 0100", verified_name: "Verified Business",
+        }), { status: 200 });
+      }
+      assert.equal(String(input), "https://graph.facebook.com/v23.0/987654321/phone_numbers?fields=id&limit=100");
+      return new Response(JSON.stringify({ data: [{ id: "123456789" }] }), { status: 200 });
+    }, async (operation, identity) => {
+      quotaOperations.push({ operation, account: identity.account });
     }));
 
     const server: Server = createServer(app);
@@ -88,6 +97,15 @@ describe("WhatsApp connection verification", () => {
         }),
       });
       assert.equal(response.status, 201);
+      assert.equal(providerFetchCount, 2);
+      assert.deepEqual(quotaOperations, [
+        { operation: "phone_number.profile", account: "123456789" },
+        { operation: "waba.phone_numbers", account: "987654321" },
+      ]);
+      assert.deepEqual(accountUpdate?.metadata, {
+        verifiedBusinessAccountId: "987654321",
+        displayPhoneNumber: "+1 555 0100",
+      });
       assert.equal(acquiredLockKey, "tenant-a:agent-a:whatsapp");
       assert.deepEqual(transactionOrder, ["lock", "capacity-count"]);
       assert.equal(verificationInit?.redirect, "error");
