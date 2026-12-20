@@ -10,7 +10,7 @@ This document records the implementation contract so a future change does not ac
 
 1. **Graph API request throttling** — request/operation budgets scoped to the applicable Meta app and resource.
 2. **Phone-number throughput** — messages per second / throughput restrictions for a sender phone number.
-3. **WABA unique-recipient tier** — the distinct-recipient allowance over Meta's applicable rolling 24-hour period, shared across phone numbers under the same WABA.
+3. **Business-Manager unique-recipient tier** — the distinct-recipient allowance over Meta's applicable rolling 24-hour period, shared across all phone numbers and WABAs owned by the same Business Manager.
 4. **Customer-service-window eligibility** — whether a free-form message is permitted or an approved template is required.
 
 The first three are different limits. Passing the Redis request quota gate does not prove that a WABA has remaining unique-recipient capacity.
