@@ -127,18 +127,24 @@ export class S3CompatibleMediaStorage implements MediaStorage {
   }
 }
 
-export function createInstagramMediaStorage(options: { directory?: string; fetcher?: typeof fetch } = {}): MediaStorage {
-  const mode = (process.env.INSTAGRAM_MEDIA_STORAGE || "local").toLowerCase();
+export type MediaStorageProvider = "instagram" | "whatsapp" | "telegram";
+
+export function createProviderMediaStorage(
+  provider: MediaStorageProvider,
+  options: { directory?: string; fetcher?: typeof fetch } = {},
+): MediaStorage {
+  const prefix = provider.toUpperCase();
+  const mode = (process.env[`${prefix}_MEDIA_STORAGE`] || "local").toLowerCase();
   if (mode === "s3") {
-    const endpoint = process.env.INSTAGRAM_MEDIA_S3_ENDPOINT || "";
-    const bucket = process.env.INSTAGRAM_MEDIA_S3_BUCKET || "";
-    const region = process.env.INSTAGRAM_MEDIA_S3_REGION || "us-east-1";
-    const accessKey = process.env.INSTAGRAM_MEDIA_S3_ACCESS_KEY || "";
-    const secretKey = process.env.INSTAGRAM_MEDIA_S3_SECRET_KEY || "";
+    const endpoint = process.env[`${prefix}_MEDIA_S3_ENDPOINT`] || "";
+    const bucket = process.env[`${prefix}_MEDIA_S3_BUCKET`] || "";
+    const region = process.env[`${prefix}_MEDIA_S3_REGION`] || "us-east-1";
+    const accessKey = process.env[`${prefix}_MEDIA_S3_ACCESS_KEY`] || "";
+    const secretKey = process.env[`${prefix}_MEDIA_S3_SECRET_KEY`] || "";
     return new S3CompatibleMediaStorage({ endpoint, bucket, region, accessKey, secretKey, fetcher: options.fetcher });
   }
-  if (mode !== "local") throw new Error("INSTAGRAM_MEDIA_STORAGE must be local or s3");
-  const directory = path.resolve(options.directory || process.env.INSTAGRAM_MEDIA_DIR || "./var/instagram-media");
+  if (mode !== "local") throw new Error(`${prefix}_MEDIA_STORAGE must be local or s3`);
+  const directory = path.resolve(options.directory || process.env[`${prefix}_MEDIA_DIR`] || `./var/${provider}-media`);
   return {
     async put(key, bytes) {
       await mkdir(directory, { recursive: true });
@@ -155,4 +161,14 @@ export function createInstagramMediaStorage(options: { directory?: string; fetch
       }
     },
   };
+}
+
+export function createInstagramMediaStorage(options: { directory?: string; fetcher?: typeof fetch } = {}): MediaStorage {
+  return createProviderMediaStorage("instagram", options);
+}
+export function createWhatsAppMediaStorage(options: { directory?: string; fetcher?: typeof fetch } = {}): MediaStorage {
+  return createProviderMediaStorage("whatsapp", options);
+}
+export function createTelegramMediaStorage(options: { directory?: string; fetcher?: typeof fetch } = {}): MediaStorage {
+  return createProviderMediaStorage("telegram", options);
 }
