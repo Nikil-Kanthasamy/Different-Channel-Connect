@@ -101,6 +101,7 @@ describe("LinkedIn OAuth callback quota enforcement", () => {
     const { state } = createOAuthState({ tenantId: "tenant-a", agentId: "agent-a" }, secret);
     let providerCalls = 0;
     let quotaCalls = 0;
+    const quotaOperations: string[] = [];
     const prisma = {
       oAuthAttempt: {
         findFirst: async () => ({ id: "attempt-a" }),
@@ -119,9 +120,9 @@ describe("LinkedIn OAuth callback quota enforcement", () => {
       },
       async (provider, operation) => {
         quotaCalls += 1;
+        quotaOperations.push(operation);
         assert.equal(provider, "linkedin");
-        assert.equal(operation, "profile.verify");
-        throw new ProviderQuotaUnavailableError("linkedin");
+        if (operation === "profile.verify") throw new ProviderQuotaUnavailableError("linkedin");
       },
     ));
     const server: Server = createServer(app);
@@ -134,7 +135,8 @@ describe("LinkedIn OAuth callback quota enforcement", () => {
       });
       assert.equal(response.status, 303);
       assert.equal(providerCalls, 1, "only the token exchange may reach LinkedIn");
-      assert.equal(quotaCalls, 1);
+      assert.equal(quotaCalls, 2);
+      assert.deepEqual(quotaOperations, ["oauth.token.exchange", "profile.verify"]);
       const destination = new URL(response.headers.get("location")!);
       assert.match(destination.searchParams.get("error") ?? "", /temporarily unavailable/i);
     } finally {
@@ -215,6 +217,52 @@ describe("LinkedIn connection verification quota enforcement", () => {
       await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
     }
   });
+
+
+describe("LinkedIn OAuth token-exchange quota enforcement", () => {
+  it("denies token exchange before contacting LinkedIn", async () => {
+    const secret = "test-oauth-state-secret-with-at-least-32-characters";
+    process.env.OAUTH_STATE_SECRET = secret;
+    process.env.LINKEDIN_CLIENT_ID = "linkedin-client";
+    process.env.LINKEDIN_CLIENT_SECRET = "linkedin-client-secret";
+    process.env.LINKEDIN_REDIRECT_URI = "https://api.example.test/api/v1/oauth/linkedin/callback";
+    process.env.APP_BASE_URL = "https://workspace.example.test";
+    const { state } = createOAuthState({ tenantId: "tenant-a", agentId: "agent-a" }, secret);
+    let providerCalls = 0;
+    const prisma = {
+      oAuthAttempt: {
+        findFirst: async () => ({ id: "attempt-a" }),
+        updateMany: async () => ({ count: 1 }),
+      },
+    } as unknown as PrismaClient;
+    const app = express();
+    app.use(createLinkedInRouter(
+      prisma,
+      (_request, _response, next) => next(),
+      async () => { providerCalls += 1; return new Response("{}", { status: 200 }); },
+      async (provider, operation) => {
+        assert.equal(provider, "linkedin");
+        assert.equal(operation, "oauth.token.exchange");
+        throw new ProviderRateLimitError("LinkedIn", "45", "Configured quota exceeded");
+      },
+    ));
+    const server: Server = createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const address = server.address();
+      assert.ok(address && typeof address !== "string");
+      const response = await fetch("http://127.0.0.1:" + address.port + "/oauth/linkedin/callback?state=" + encodeURIComponent(state) + "&code=authorization-code", {
+        redirect: "manual",
+      });
+      assert.equal(response.status, 303);
+      assert.equal(providerCalls, 0);
+      const destination = new URL(response.headers.get("location")!);
+      assert.match(destination.searchParams.get("error") ?? "", /rate limiting connection setup/i);
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    }
+  });
+});
 
 describe("LinkedIn provider connection capacity locking", () => {
   it("acquires the provider lock before checking capacity for a new account", async () => {
