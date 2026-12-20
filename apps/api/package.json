@@ -14,7 +14,7 @@
     "db:migrate:initial": "node scripts/create-initial-migration.mjs",
     "db:migrate:deploy": "prisma migrate deploy --schema ../../prisma/schema.prisma",
     "db:migrate:status": "prisma migrate status --schema ../../prisma/schema.prisma",
-    "media:migrate:s3": "tsx scripts/migrate-media-to-s3.ts"
+    "media:migrate:s3": "tsx src/scripts/migrate-media-to-s3.ts"
   },
   "dependencies": {
     "@prisma/client": "^6.2.1",
