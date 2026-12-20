@@ -77,4 +77,30 @@ describe("session authentication middleware", () => {
     }
     assert.equal(lookups, 0);
   });
+  it("rejects expired sessions and deletes them idempotently", async () => {
+    let deleteCalls = 0;
+    const expiredAt = new Date("2020-01-01T00:00:00.000Z");
+    const fetchRoute = await start({
+      session: {
+        findUnique: async () => ({
+          id: "expired-session",
+          expiresAt: expiredAt,
+          user: { id: "user-1", tenantId: "tenant-1", email: "user@example.com" },
+        }),
+        deleteMany: async (args: { where: { id: string; expiresAt: { lte: Date } } }) => {
+          deleteCalls += 1;
+          assert.equal(args.where.id, "expired-session");
+          assert.ok(args.where.expiresAt.lte instanceof Date);
+          return { count: deleteCalls === 1 ? 1 : 0 };
+        },
+      },
+    } as unknown as Partial<PrismaClient>);
+
+    const first = await fetchRoute("Bearer " + createSessionToken().token);
+    assert.equal(first.status, 401);
+    const second = await fetchRoute("Bearer " + createSessionToken().token);
+    assert.equal(second.status, 401);
+    assert.equal(deleteCalls, 2);
+  });
+
 });
