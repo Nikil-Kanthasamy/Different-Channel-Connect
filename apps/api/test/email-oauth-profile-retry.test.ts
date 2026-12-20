@@ -290,7 +290,7 @@ describe("email OAuth profile retry", () => {
         provider: "gmail",
         operation: "oauth.token.exchange",
         tenant: "tenant-a",
-        account: "signed-attempt-hash",
+        account: "oauth-setup:gmail",
       });
       assert.equal(providerRequests, 0, "quota denial must happen before token exchange network I/O");
       assert.equal(attempt.accessTokenCipher, null);
