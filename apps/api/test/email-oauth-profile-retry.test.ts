@@ -218,7 +218,6 @@ describe("email OAuth profile retry", () => {
       assert.equal(profileLookups, 1);
       assert.equal(tokenExchanges, 0, "the consumed authorization code is not exchanged again");
       assert.equal(attempt.accessTokenCipher, null);
-      assert.equal(attempt.usedAt, null, "quota denial must release the one-time callback claim");
       assert.equal(attempt.refreshTokenCipher, null);
       assert.equal(attempt.tokenExpiresAt, null);
       assert.deepEqual(attempt.tokenScopes, []);
@@ -295,6 +294,7 @@ describe("email OAuth profile retry", () => {
       });
       assert.equal(providerRequests, 0, "quota denial must happen before token exchange network I/O");
       assert.equal(attempt.accessTokenCipher, null);
+      assert.equal(attempt.usedAt, null, "quota denial must release the one-time callback claim");
     } finally {
       await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
     }
