@@ -6,6 +6,7 @@ import { createServer, type Server } from "node:http";
 import { afterEach, describe, it } from "node:test";
 import { createLinkedInRouter, markLinkedInReconnectRequired, markLinkedInPostAccepted, markLinkedInPostOutcomeUnknown, reserveLinkedInPost } from "../src/channels/linkedin-routes.js";
 import { ProviderRateLimitError } from "../src/email/http-response.js";
+import { ProviderQuotaUnavailableError } from "../src/security/provider-quota.js";
 
 const originalAppBaseUrl = process.env.APP_BASE_URL;
 const originalEncryptionKey = process.env.TOKEN_ENCRYPTION_KEY;
@@ -114,6 +115,39 @@ describe("LinkedIn connection verification quota enforcement", () => {
     }
   });
 });
+
+
+  it("fails closed when quota infrastructure is unavailable before LinkedIn profile lookup", async () => {
+    let providerCalls = 0;
+    const prisma = { agent: { findFirst: async () => ({ id: "agent-a" }) } } as unknown as PrismaClient;
+    const auth: RequestHandler = (request, _response, next) => {
+      Object.assign(request, { auth: authContext });
+      next();
+    };
+    const app = express();
+    app.use(express.json());
+    app.use(createLinkedInRouter(
+      prisma,
+      auth,
+      async () => { providerCalls += 1; return new Response("{}", { status: 200 }); },
+      async () => { throw new ProviderQuotaUnavailableError("Quota service unavailable"); },
+    ));
+    const server: Server = createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const address = server.address();
+      assert.ok(address && typeof address !== "string");
+      const response = await fetch("http://127.0.0.1:" + address.port + "/agents/agent-a/providers/linkedin/connect-token", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ accessToken: "a-valid-linkedin-access-token-long-enough" }),
+      });
+      assert.equal(response.status, 503);
+      assert.equal(providerCalls, 0);
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    }
+  });
 
 describe("LinkedIn provider connection capacity locking", () => {
   it("acquires the provider lock before checking capacity for a new account", async () => {
