@@ -126,6 +126,27 @@ const microsoftGraphQuotaGate = async (operation: string, account: import("./cha
     );
   }
 };
+const emailOAuthQuotaGate = async (
+  provider: "gmail" | "microsoft_graph",
+  operation: "oauth.token.exchange" | "profile.verify",
+  identity: { tenant: string; account: string },
+) => {
+  const application = provider === "gmail" ? process.env.GOOGLE_CLOUD_PROJECT_ID : process.env.MICROSOFT_CLIENT_ID;
+  const decision = await consumeAndRecordProviderQuota(provider, operation, {
+    application,
+    tenant: identity.tenant,
+    account: identity.account,
+    resource: identity.account,
+  });
+  if (logProviderQuotaShadowLimit(provider, operation, decision)) return;
+  if (decision.status === "limited") {
+    throw new ProviderRateLimitError(
+      provider === "gmail" ? "Gmail OAuth" : "Microsoft OAuth",
+      String(Math.ceil(decision.retryAfterMs / 1000)),
+      "Configured application quota exceeded",
+    );
+  }
+};
 if ((providerQuotaService.requiresScope("whatsapp", "application") || providerQuotaService.requiresScope("instagram", "application")) && !process.env.META_APP_ID?.trim()) {
   throw new Error("META_APP_ID is required for enabled Meta messaging application-scope quota policies");
 }
@@ -418,7 +439,7 @@ const requireAuth: express.RequestHandler = (request, response, next) => {
 // All of these routes remain covered by the source-IP API limiter registered above.
 app.use("/api/v1", createUnipileRouter(prisma, requireAuth, fetch, messagingQuotaGate));
 app.use("/api/v1", createLinkedInRouter(prisma, requireAuth, fetch, messagingQuotaGate));
-app.use("/api/v1", createEmailOAuthRouter(prisma, requireAuth));
+app.use("/api/v1", createEmailOAuthRouter(prisma, requireAuth, emailOAuthQuotaGate));
 const tenantRateLimitPerMinute = configuredPositiveInteger("TENANT_API_RATE_LIMIT_PER_MINUTE", 600);
 const tenantApiRateLimit = redis
   ? createRedisTenantApiRateLimit(redis, { maxRequests: tenantRateLimitPerMinute })
